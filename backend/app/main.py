@@ -16,7 +16,18 @@ from .db import get_session
 from .models import Announcement, AuditLog, Blacklist, DiscordRole, Loa, ManagedAction, Member, Rank, Setting
 
 cfg = settings(); serializer = URLSafeTimedSerializer(cfg.session_secret, salt="phoenix-session")
-limiter = Limiter(key_func=get_remote_address)
+def rate_limit_key(request: Request) -> str:
+    """Rate-limit authenticated staff by Discord ID, public traffic by IP."""
+    raw=request.cookies.get("phoenix_session")
+    try:
+        user=serializer.loads(raw,max_age=28800) if raw else None
+        if user and user.get("id"):
+            return f"staff:{user['id']}"
+    except BadSignature:
+        pass
+    return f"ip:{get_remote_address(request)}"
+
+limiter = Limiter(key_func=rate_limit_key, storage_uri=cfg.rate_limit_storage_uri, strategy="moving-window", default_limits=["120/minute"])
 app = FastAPI(title="Phoenix Order API", version="1.0.0", docs_url="/api/docs", openapi_url="/api/openapi.json")
 app.add_middleware(SlowAPIMiddleware)
 app.add_middleware(CORSMiddleware, allow_origins=[cfg.frontend_origin], allow_credentials=True, allow_methods=["GET","POST","PUT","PATCH","DELETE"], allow_headers=["Content-Type"])
@@ -40,6 +51,28 @@ class AnnouncementPayload(BaseModel):
     title: str = Field(min_length=3, max_length=200)
     body: str = Field(min_length=3, max_length=10000)
     published: bool = False
+class ReasonUpdate(BaseModel):
+    reason: str = Field(min_length=3, max_length=1000)
+class LoaCreate(BaseModel):
+    member_id: int = Field(gt=0)
+    reason: str = Field(min_length=3, max_length=1000)
+    starts_at: datetime
+    ends_at: datetime
+class LoaUpdate(BaseModel):
+    reason: str = Field(min_length=3, max_length=1000)
+    starts_at: datetime
+    ends_at: datetime
+class BaseInfoUpdate(BaseModel):
+    party_name: str | None = Field(default=None, min_length=1, max_length=100)
+    party_password: str | None = Field(default=None, min_length=1, max_length=150)
+    base_location: str | None = Field(default=None, min_length=1, max_length=200)
+    reason: str = Field(min_length=3, max_length=1000)
+
+async def add_audit(db: AsyncSession, action: str, actor_id: int, target_id: int | None = None, old=None, new=None, reason: str | None = None) -> AuditLog:
+    row=AuditLog(action=action,actor_id=actor_id,target_id=target_id,old_value=old,new_value=new,reason=reason)
+    db.add(row)
+    await db.flush()
+    return row
 
 async def current_user(request: Request, db: AsyncSession = Depends(get_session)) -> dict:
     raw = request.cookies.get("phoenix_session")
@@ -53,7 +86,9 @@ async def current_user(request: Request, db: AsyncSession = Depends(get_session)
 
 def require(permission: str):
     async def checker(user: dict = Depends(current_user)):
-        if "admin" not in user["permissions"] and permission not in user["permissions"]: raise HTTPException(403, "Insufficient permission")
+        granted=user["permissions"]
+        implied=(permission=="loa.read" and "loa.manage" in granted)
+        if "admin" not in granted and permission not in granted and not implied: raise HTTPException(403, "Insufficient permission")
         return user
     return checker
 
@@ -142,14 +177,79 @@ async def rank_action(action:str,target_id:int,data:RankAction,user:dict,db:Asyn
     await db.commit(); return {"accepted":True,"message":"Queued for live Discord validation and execution."}
 
 @app.post("/api/members/{discord_id}/promote",status_code=202)
-async def promote(discord_id:int,data:RankAction,user:dict=Depends(require("members.rank")),db:AsyncSession=Depends(get_session)): return await rank_action("promote",discord_id,data,user,db)
+@limiter.limit("12/minute")
+async def promote(request:Request,discord_id:int,data:RankAction,user:dict=Depends(require("members.rank")),db:AsyncSession=Depends(get_session)): return await rank_action("promote",discord_id,data,user,db)
 @app.post("/api/members/{discord_id}/demote",status_code=202)
-async def demote(discord_id:int,data:RankAction,user:dict=Depends(require("members.rank")),db:AsyncSession=Depends(get_session)): return await rank_action("demote",discord_id,data,user,db)
+@limiter.limit("12/minute")
+async def demote(request:Request,discord_id:int,data:RankAction,user:dict=Depends(require("members.rank")),db:AsyncSession=Depends(get_session)): return await rank_action("demote",discord_id,data,user,db)
 
 @app.post("/api/blacklists",status_code=202)
-async def blacklist(data:BlacklistRequest,user:dict=Depends(require("blacklist.manage")),db:AsyncSession=Depends(get_session)):
+@limiter.limit("8/minute")
+async def blacklist(request:Request,data:BlacklistRequest,user:dict=Depends(require("blacklist.manage")),db:AsyncSession=Depends(get_session)):
     db.add(ManagedAction(action="blacklist",actor_id=user["id"],target_id=None,payload=data.model_dump()))
     await db.commit(); return {"accepted":True}
+
+@app.put("/api/blacklists/{public_id}",status_code=202)
+@limiter.limit("12/minute")
+async def edit_blacklist(request:Request,public_id:str,data:ReasonUpdate,user:dict=Depends(require("blacklist.manage")),db:AsyncSession=Depends(get_session)):
+    row=await db.scalar(select(Blacklist).where(Blacklist.public_id==public_id))
+    if not row: raise HTTPException(404,"Blacklist entry not found")
+    if not row.active: raise HTTPException(409,"Removed blacklist entries cannot be edited")
+    action=ManagedAction(action="blacklist_edit",actor_id=user["id"],target_id=row.id,payload={"reason":data.reason})
+    db.add(action); await db.flush(); action_id=action.id; await db.commit()
+    return {"accepted":True,"action_id":action_id,"message":"Reason update queued; the bot will edit the Discord blacklist embed."}
+
+@app.delete("/api/blacklists/{public_id}",status_code=202)
+@limiter.limit("8/minute")
+async def remove_blacklist(request:Request,public_id:str,user:dict=Depends(require("blacklist.manage")),db:AsyncSession=Depends(get_session)):
+    row=await db.scalar(select(Blacklist).where(Blacklist.public_id==public_id))
+    if not row: raise HTTPException(404,"Blacklist entry not found")
+    if not row.active: raise HTTPException(409,"Blacklist entry is already removed")
+    action=ManagedAction(action="blacklist_remove",actor_id=user["id"],target_id=row.id,payload={"reason":"Removed by authorized Phoenix Order staff"})
+    db.add(action); await db.flush(); action_id=action.id; await db.commit()
+    return {"accepted":True,"action_id":action_id,"message":"Removal queued; the original Discord embed will be marked removed."}
+
+@app.post("/api/loas",status_code=202)
+@limiter.limit("8/minute")
+async def create_loa(request:Request,data:LoaCreate,user:dict=Depends(require("loa.manage")),db:AsyncSession=Depends(get_session)):
+    if data.starts_at.tzinfo is None or data.ends_at.tzinfo is None or data.ends_at<=data.starts_at: raise HTTPException(422,"LOA dates must include a timezone and end after the start")
+    member=await db.get(Member,data.member_id)
+    if not member or member.left_at is not None: raise HTTPException(404,"Active Discord member not found")
+    existing=await db.scalar(select(Loa.id).where(Loa.member_id==data.member_id,Loa.active.is_(True)))
+    if existing: raise HTTPException(409,"This member already has an active LOA")
+    action=ManagedAction(action="loa_create",actor_id=user["id"],target_id=data.member_id,payload={"reason":data.reason,"starts_at":data.starts_at.isoformat(),"ends_at":data.ends_at.isoformat()})
+    db.add(action); await db.flush(); action_id=action.id; await db.commit()
+    return {"accepted":True,"action_id":action_id}
+
+@app.put("/api/loas/{loa_id}",status_code=202)
+@limiter.limit("12/minute")
+async def edit_loa(request:Request,loa_id:int,data:LoaUpdate,user:dict=Depends(require("loa.manage")),db:AsyncSession=Depends(get_session)):
+    row=await db.get(Loa,loa_id)
+    if not row: raise HTTPException(404,"LOA record not found")
+    if not row.active: raise HTTPException(409,"Inactive LOA records cannot be edited")
+    if data.starts_at.tzinfo is None or data.ends_at.tzinfo is None or data.ends_at<=data.starts_at: raise HTTPException(422,"LOA dates must include a timezone and end after the start")
+    action=ManagedAction(action="loa_edit",actor_id=user["id"],target_id=row.member_id,payload={"loa_id":loa_id,"reason":data.reason,"starts_at":data.starts_at.isoformat(),"ends_at":data.ends_at.isoformat()})
+    db.add(action); await db.flush(); action_id=action.id; await db.commit()
+    return {"accepted":True,"action_id":action_id}
+
+@app.delete("/api/loas/{loa_id}",status_code=202)
+@limiter.limit("8/minute")
+async def remove_loa(request:Request,loa_id:int,user:dict=Depends(require("loa.manage")),db:AsyncSession=Depends(get_session)):
+    row=await db.get(Loa,loa_id)
+    if not row: raise HTTPException(404,"LOA record not found")
+    if not row.active: raise HTTPException(409,"LOA is already inactive")
+    action=ManagedAction(action="loa_remove",actor_id=user["id"],target_id=row.member_id,payload={"loa_id":loa_id,"reason":"Ended by authorized Phoenix Order staff"})
+    db.add(action); await db.flush(); action_id=action.id; await db.commit()
+    return {"accepted":True,"action_id":action_id}
+
+@app.put("/api/base-info",status_code=202)
+@limiter.limit("10/minute")
+async def update_base_info(request:Request,data:BaseInfoUpdate,user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):
+    changes=data.model_dump(exclude={"reason"},exclude_none=True)
+    if not changes: raise HTTPException(422,"Provide at least one base information field to update")
+    action=ManagedAction(action="base_update",actor_id=user["id"],target_id=None,payload={**changes,"reason":data.reason})
+    db.add(action); await db.flush(); action_id=action.id; await db.commit()
+    return {"accepted":True,"action_id":action_id,"message":"Base embed update queued for the bot."}
 
 @app.get("/api/dashboard")
 async def dashboard(user:dict=Depends(current_user),db:AsyncSession=Depends(get_session)):
@@ -187,25 +287,27 @@ async def upsert_rank(role_id:int,data:RankPayload,user:dict=Depends(require("ad
     if not rank: rank=Rank(**data.model_dump()); db.add(rank)
     else:
         for key,value in data.model_dump().items(): setattr(rank,key,value)
-    db.add(AuditLog(action="rank_configured",actor_id=user["id"],target_id=None,old_value=None,new_value=data.model_dump(),reason=None))
-    await db.commit(); return {"ok":True}
+    audit=await add_audit(db,"rank_configured",user["id"],new=data.model_dump(),reason="Rank and staff permissions configured")
+    await db.commit(); return {"ok":True,"audit_id":audit.reference}
 
 @app.get("/api/audit-logs")
 async def audit_logs(limit:int=100,user:dict=Depends(require("audit.read")),db:AsyncSession=Depends(get_session)):
     rows=(await db.scalars(select(AuditLog).order_by(AuditLog.created_at.desc()).limit(min(max(limit,1),250)))).all()
-    return [{"action":r.action,"actor_id":r.actor_id,"target_id":r.target_id,"old":r.old_value,"new":r.new_value,"reason":r.reason,"at":r.created_at} for r in rows]
+    return [{"id":r.reference,"action":r.action,"actor_id":str(r.actor_id) if r.actor_id else None,"target_id":str(r.target_id) if r.target_id else None,"old":r.old_value,"new":r.new_value,"reason":r.reason,"at":r.created_at,"discord_status":r.discord_status,"discord_error":r.discord_error} for r in rows]
 
 @app.get("/api/blacklists")
 async def blacklists(q:str="",user:dict=Depends(require("blacklist.manage")),db:AsyncSession=Depends(get_session)):
     query=select(Blacklist).order_by(Blacklist.created_at.desc())
     if q: query=query.where(Blacklist.steam_id64.ilike(f"%{q[:100]}%"))
     rows=(await db.scalars(query.limit(250))).all()
-    return [{"id":r.public_id,"steam_id64":r.steam_id64,"in_game_name":r.in_game_name,"reason":r.reason,"active":r.active,"steam":r.steam_snapshot,"created_at":r.created_at} for r in rows]
+    return [{"id":r.public_id,"steam_id64":r.steam_id64,"in_game_name":r.in_game_name,"reason":r.reason,"active":r.active,"steam":r.steam_snapshot,"created_at":r.created_at,"created_by":str(r.created_by)} for r in rows]
 
 @app.get("/api/loas")
 async def loas(user:dict=Depends(require("loa.read")),db:AsyncSession=Depends(get_session)):
     rows=(await db.scalars(select(Loa).order_by(Loa.ends_at.desc()).limit(250))).all()
-    return [{"id":r.id,"member_id":r.member_id,"reason":r.reason,"starts_at":r.starts_at,"ends_at":r.ends_at,"active":r.active} for r in rows]
+    people=(await db.scalars(select(Member).where(Member.discord_id.in_({r.member_id for r in rows})))).all() if rows else []
+    names={m.discord_id:{"display_name":m.display_name,"username":m.username,"avatar_url":m.avatar_url} for m in people}
+    return [{"id":r.id,"reference":f"PO-LOA-{r.id:06d}","member_id":str(r.member_id),"member":names.get(r.member_id),"reason":r.reason,"starts_at":r.starts_at,"ends_at":r.ends_at,"active":r.active} for r in rows]
 
 @app.get("/api/announcements")
 async def announcements(db:AsyncSession=Depends(get_session)):
@@ -215,7 +317,7 @@ async def announcements(db:AsyncSession=Depends(get_session)):
 @app.post("/api/announcements")
 async def create_announcement(data:AnnouncementPayload,user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):
     row=Announcement(title=data.title,body=data.body,published=data.published,author_id=user["id"],published_at=datetime.now(timezone.utc) if data.published else None)
-    db.add(row); db.add(AuditLog(action="announcement_created",actor_id=user["id"],target_id=None,old_value=None,new_value={"title":data.title,"published":data.published},reason=None)); await db.commit(); await db.refresh(row); return {"id":row.id}
+    db.add(row); audit=await add_audit(db,"announcement_created",user["id"],new={"title":data.title,"published":data.published},reason="Announcement created"); await db.commit(); await db.refresh(row); return {"id":row.id,"audit_id":audit.reference}
 
 @app.patch("/api/announcements/{announcement_id}")
 async def update_announcement(announcement_id:int,data:AnnouncementPayload,user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):
@@ -223,15 +325,15 @@ async def update_announcement(announcement_id:int,data:AnnouncementPayload,user:
     if not row: raise HTTPException(404,"Announcement not found")
     row.title,row.body,row.published=data.title,data.body,data.published
     if data.published and not row.published_at: row.published_at=datetime.now(timezone.utc)
-    db.add(AuditLog(action="announcement_updated",actor_id=user["id"],target_id=None,old_value=None,new_value={"id":row.id,"published":row.published},reason=None)); await db.commit(); return {"ok":True}
+    audit=await add_audit(db,"announcement_updated",user["id"],new={"id":row.id,"published":row.published},reason="Announcement edited"); await db.commit(); return {"ok":True,"audit_id":audit.reference}
 
 @app.get("/api/admin/announcements")
 async def admin_announcements(user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):
     rows=(await db.scalars(select(Announcement).order_by(Announcement.id.desc()))).all()
     return [{"id":r.id,"title":r.title,"body":r.body,"published":r.published,"published_at":r.published_at} for r in rows]
 
-@app.delete("/api/announcements/{announcement_id}",status_code=204)
+@app.delete("/api/announcements/{announcement_id}",status_code=200)
 async def delete_announcement(announcement_id:int,user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):
     row=await db.get(Announcement,announcement_id)
     if not row: raise HTTPException(404,"Announcement not found")
-    await db.delete(row); db.add(AuditLog(action="announcement_deleted",actor_id=user["id"],target_id=None,old_value={"id":announcement_id,"title":row.title},new_value=None,reason=None)); await db.commit()
+    old={"id":row.id,"title":row.title,"published":row.published}; await db.delete(row); audit=await add_audit(db,"announcement_deleted",user["id"],old=old,reason="Announcement deleted"); await db.commit(); return {"audit_id":audit.reference}

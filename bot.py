@@ -2,7 +2,7 @@ import json
 import logging
 import os
 from dataclasses import asdict, dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
@@ -63,6 +63,7 @@ class BotConfig:
     blacklist_channel_id: int | None
     loa_application_channel_id: int | None
     loa_log_channel_id: int | None
+    audit_log_channel_id: int
     loa_role_id: int | None
     phoenix_logo_url: str
     command_prefix: str
@@ -80,6 +81,7 @@ config = BotConfig(
     blacklist_channel_id=optional_int_env("BLACKLIST_CHANNEL_ID"),
     loa_application_channel_id=optional_int_env("LOA_APPLICATION_CHANNEL_ID"),
     loa_log_channel_id=optional_int_env("LOA_LOG_CHANNEL_ID"),
+    audit_log_channel_id=optional_int_env("AUDIT_LOG_CHANNEL_ID") or 1555890491973963907,
     loa_role_id=optional_int_env("LOA_ROLE_ID"),
     phoenix_logo_url=os.getenv("PHOENIX_LOGO_URL", ""),
     command_prefix=os.getenv("COMMAND_PREFIX", "!"),
@@ -279,13 +281,15 @@ def build_blacklist_embed(
     in_game_name: str | None,
     reason: str,
     blacklisted_by: discord.abc.User,
+    active: bool = True,
+    removed_by: discord.abc.User | None = None,
 ) -> discord.Embed:
     time_label = now_label()
 
     embed = discord.Embed(
-        title="❌ Phoenix Order Blacklist",
-        description="This player is blacklisted from the Phoenix Order gang/base.",
-        color=BLACKLIST_COLOR,
+        title="❌ Phoenix Order Blacklist" if active else "✅ Phoenix Order Blacklist Removed",
+        description="This player is blacklisted from the Phoenix Order gang/base." if active else "This blacklist entry has been removed by Phoenix Order staff.",
+        color=BLACKLIST_COLOR if active else discord.Color.dark_grey(),
     )
     embed.add_field(name="Blacklist ID", value=blacklist_id, inline=True)
     embed.add_field(name="🎮 Steam Name", value=player.persona_name, inline=True)
@@ -298,6 +302,9 @@ def build_blacklist_embed(
     )
     embed.add_field(name="Reason", value=reason, inline=False)
     embed.add_field(name="🛡️ Blacklisted By", value=blacklisted_by.mention, inline=False)
+    embed.add_field(name="Status", value="Active" if active else "Removed", inline=True)
+    if removed_by:
+        embed.add_field(name="Removed By", value=removed_by.mention, inline=True)
     embed.add_field(name="🕘 Time", value=time_label, inline=False)
     embed.set_thumbnail(url=player.avatar_url)
     embed.set_footer(text=f"Phoenix Order blacklist system • {footer_time_label()}")
@@ -380,17 +387,22 @@ def build_loa_log_embed(
     end_date: str,
     notes: str,
     expires_at: datetime,
+    status: str = "Active",
+    action_by: discord.abc.User | None = None,
 ) -> discord.Embed:
     embed = discord.Embed(
-        title="📅 Member On LOA",
-        description=f"{member.mention} is now marked as on LOA.",
-        color=LOA_ACTIVE_COLOR,
+        title="📅 Member On LOA" if status == "Active" else "📅 LOA Updated" if status == "Updated" else "📅 LOA Ended",
+        description=f"{member.mention} is {('now marked as on LOA' if status == 'Active' else 'still marked as on LOA' if status == 'Updated' else 'no longer marked as on LOA')}.",
+        color=LOA_ACTIVE_COLOR if status != "Ended" else discord.Color.dark_grey(),
     )
     embed.add_field(name="Member", value=f"{member.display_name}, ({member.id})", inline=False)
     embed.add_field(name="Nickname", value=member.nick or "No nickname set", inline=False)
     embed.add_field(name="📅 Start Date", value=start_date, inline=True)
     embed.add_field(name="📅 End Date", value=end_date, inline=True)
     embed.add_field(name="📝 Notes", value=notes or reason, inline=False)
+    embed.add_field(name="Status", value=status, inline=True)
+    if action_by:
+        embed.add_field(name="Managed By", value=action_by.mention, inline=True)
     embed.add_field(
         name="LOA Role Expires",
         value=expires_at.strftime("%d/%m/%Y at %H:%M"),
@@ -458,11 +470,6 @@ class LOARequestModal(discord.ui.Modal, title="Request LOA"):
         expires_at = datetime.now(LOCAL_TZ) + timedelta(days=LOA_DAYS)
         await interaction.user.add_roles(role, reason="Phoenix Order LOA request")
         save_loa_expiry(interaction.user, expires_at)
-        if bot_sync:
-            await bot_sync.record_loa(
-                interaction.user.id, str(self.reason.value), None, expires_at
-            )
-
         embed = build_loa_log_embed(
             member=interaction.user,
             reason=str(self.reason.value),
@@ -472,7 +479,17 @@ class LOARequestModal(discord.ui.Modal, title="Request LOA"):
             expires_at=expires_at,
         )
         channel = await get_messageable_channel(interaction.guild, config.loa_log_channel_id)
-        await channel.send(embed=embed)
+        message = await channel.send(embed=embed)
+        if bot_sync:
+            await bot_sync.record_loa(
+                interaction.user.id,
+                str(self.reason.value),
+                None,
+                expires_at,
+                interaction.user.id,
+                config.loa_log_channel_id,
+                message.id,
+            )
 
         await interaction.response.send_message(
             f"LOA submitted. You have been given the {role.mention} role for {LOA_DAYS} days.",
@@ -638,7 +655,140 @@ async def sync_member_to_platform(member: discord.Member) -> None:
             logger.exception("Platform member sync failed for %s", member.id)
 
 
-@tasks.loop(minutes=1)
+async def update_or_send_record_embed(
+    guild: discord.Guild,
+    channel_id: int | None,
+    message_id: int | None,
+    embed: discord.Embed,
+) -> tuple[int, int]:
+    """Edit the original operational record whenever it is still available."""
+    if channel_id and message_id:
+        try:
+            channel = await get_messageable_channel(guild, channel_id)
+            message = await channel.fetch_message(message_id)
+            await message.edit(embed=embed)
+            return channel_id, message.id
+        except (discord.NotFound, discord.Forbidden, discord.HTTPException, discord.InvalidData, TypeError):
+            pass
+    if not channel_id:
+        raise RuntimeError("The original Discord log channel was not recorded")
+    channel = await get_messageable_channel(guild, channel_id)
+    message = await channel.send(embed=embed)
+    return channel_id, message.id
+
+
+def steam_player_from_snapshot(steam_id64: str, snapshot: dict) -> SteamPlayer:
+    return SteamPlayer(
+        steam_id64=steam_id64,
+        persona_name=str(snapshot.get("persona_name") or "Unknown Steam User"),
+        profile_url=str(snapshot.get("profile_url") or f"https://steamcommunity.com/profiles/{steam_id64}"),
+        avatar_url=str(snapshot.get("avatar_url") or get_phoenix_logo_url()),
+    )
+
+
+async def handle_blacklist_action(guild: discord.Guild, actor: discord.Member, action: dict) -> None:
+    from backend.app.db import SessionLocal
+    from backend.app.models import Blacklist
+
+    async with SessionLocal() as db:
+        record = await db.get(Blacklist, action["target_id"])
+        if not record:
+            raise RuntimeError("Blacklist record no longer exists")
+        old_reason = record.reason
+        if action["action"] == "blacklist_edit":
+            if not record.active:
+                raise RuntimeError("Removed blacklist entries cannot be edited")
+            record.reason = str(action["payload"]["reason"])
+            operation = "blacklist_updated"
+        else:
+            if not record.active:
+                raise RuntimeError("Blacklist entry is already removed")
+            record.active = False
+            record.removed_by = actor.id
+            record.removed_at = datetime.now(timezone.utc)
+            operation = "blacklist_removed"
+        player = steam_player_from_snapshot(record.steam_id64, record.steam_snapshot or {})
+        issued_by = guild.get_member(record.created_by) or actor
+        embed = build_blacklist_embed(
+            record.public_id, player, record.in_game_name, record.reason, issued_by,
+            active=record.active, removed_by=actor if not record.active else None,
+        )
+        channel_id, message_id = await update_or_send_record_embed(guild, record.channel_id or config.blacklist_channel_id, record.message_id, embed)
+        record.channel_id, record.message_id = channel_id, message_id
+        await db.commit()
+    await bot_sync.log(
+        operation, actor.id, None,
+        str(action["payload"].get("reason") or "Blacklist record changed"),
+        {"blacklist_id": record.public_id, "reason": old_reason, "active": operation != "blacklist_removed"},
+        {"blacklist_id": record.public_id, "reason": record.reason, "active": record.active},
+    )
+
+
+async def handle_loa_action(guild: discord.Guild, actor: discord.Member, action: dict) -> None:
+    from backend.app.db import SessionLocal
+    from backend.app.models import Loa
+
+    target = guild.get_member(action["target_id"])
+    if not target:
+        raise RuntimeError("LOA member is no longer in the guild")
+    if not config.loa_log_channel_id or not config.loa_role_id:
+        raise RuntimeError("LOA_LOG_CHANNEL_ID and LOA_ROLE_ID must be configured")
+    role = guild.get_role(config.loa_role_id)
+    if not role:
+        raise RuntimeError("LOA_ROLE_ID does not match a role in this server")
+    if guild.me and role >= guild.me.top_role:
+        raise RuntimeError("Bot role hierarchy prevents LOA role management")
+
+    async with SessionLocal() as db:
+        record = await db.get(Loa, action["payload"].get("loa_id")) if action["action"] != "loa_create" else None
+        old = None
+        if action["action"] == "loa_create":
+            if role not in target.roles:
+                await target.add_roles(role, reason=f"Phoenix Order LOA: {action['payload']['reason']}")
+            starts_at = datetime.fromisoformat(action["payload"]["starts_at"])
+            ends_at = datetime.fromisoformat(action["payload"]["ends_at"])
+            embed = build_loa_log_embed(target, action["payload"]["reason"], starts_at.strftime("%d/%m/%Y"), ends_at.strftime("%d/%m/%Y"), action["payload"]["reason"], ends_at, "Active", actor)
+            channel_id, message_id = await update_or_send_record_embed(guild, config.loa_log_channel_id, None, embed)
+            await bot_sync.record_loa(target.id, action["payload"]["reason"], starts_at, ends_at, actor.id, channel_id, message_id)
+            save_loa_expiry(target, ends_at.astimezone(LOCAL_TZ))
+            return
+        if not record or not record.active:
+            raise RuntimeError("Active LOA record no longer exists")
+        old = {"reason": record.reason, "starts_at": record.starts_at.isoformat() if record.starts_at else None, "ends_at": record.ends_at.isoformat()}
+        if action["action"] == "loa_edit":
+            record.reason = action["payload"]["reason"]
+            record.starts_at = datetime.fromisoformat(action["payload"]["starts_at"])
+            record.ends_at = datetime.fromisoformat(action["payload"]["ends_at"])
+            status, operation = "Updated", "loa_updated"
+            save_loa_expiry(target, record.ends_at.astimezone(LOCAL_TZ))
+        else:
+            record.active = False
+            record.ends_at = datetime.now(timezone.utc)
+            status, operation = "Ended", "loa_ended"
+            if role in target.roles:
+                await target.remove_roles(role, reason="Phoenix Order LOA ended by staff")
+            state = load_loa_state(); state.pop(f"{guild.id}:{target.id}", None); save_loa_state(state)
+        embed = build_loa_log_embed(target, record.reason, record.starts_at.strftime("%d/%m/%Y") if record.starts_at else "Not recorded", record.ends_at.strftime("%d/%m/%Y"), record.reason, record.ends_at, status, actor)
+        channel_id, message_id = await update_or_send_record_embed(guild, record.channel_id or config.loa_log_channel_id, record.message_id, embed)
+        record.channel_id, record.message_id = channel_id, message_id
+        await db.commit()
+    await bot_sync.log(operation, actor.id, target.id, str(action["payload"].get("reason") or "LOA record changed"), old, {"reason": record.reason, "active": record.active, "ends_at": record.ends_at.isoformat()})
+
+
+async def handle_base_update(guild: discord.Guild, actor: discord.Member, action: dict) -> None:
+    previous = asdict(load_base_info())
+    info = load_base_info()
+    for field in ("party_name", "party_password", "base_location"):
+        if field in action["payload"]:
+            setattr(info, field, str(action["payload"][field]))
+    info.updated_by = actor.display_name
+    info.updated_at = now_label()
+    save_base_info(info)
+    operation = await post_or_update_base_embed(guild, info)
+    await bot_sync.record_base_info(asdict(info), actor.id, "/website base-info", operation, previous)
+
+
+@tasks.loop(seconds=5)
 async def process_platform_actions() -> None:
     """Execute dashboard requests after re-checking live Discord hierarchy."""
     if not bot_sync or not config.guild_id:
@@ -649,22 +799,34 @@ async def process_platform_actions() -> None:
     for action in await bot_sync.pending_actions():
         try:
             actor = guild.get_member(action["actor_id"])
+            if not actor:
+                raise RuntimeError("Requesting staff member is no longer in the guild")
             if action["action"] == "blacklist":
                 payload = action["payload"]
-                if not actor:
-                    raise RuntimeError("Requesting staff member is no longer in the guild")
                 if not config.blacklist_channel_id:
                     raise RuntimeError("BLACKLIST_CHANNEL_ID is not configured")
                 player = await fetch_steam_player(payload["steam_id64"])
                 blacklist_id = next_blacklist_id()
                 embed = build_blacklist_embed(blacklist_id, player, payload.get("in_game_name"), payload["reason"], actor)
                 channel = await get_messageable_channel(guild, config.blacklist_channel_id)
-                await channel.send(embed=embed)
-                await bot_sync.record_blacklist(blacklist_id, payload["steam_id64"], payload.get("in_game_name"), payload["reason"], actor.id, {"persona_name":player.persona_name,"profile_url":player.profile_url,"avatar_url":player.avatar_url})
+                message = await channel.send(embed=embed)
+                await bot_sync.record_blacklist(blacklist_id, payload["steam_id64"], payload.get("in_game_name"), payload["reason"], actor.id, {"persona_name":player.persona_name,"profile_url":player.profile_url,"avatar_url":player.avatar_url}, config.blacklist_channel_id, message.id)
+                await bot_sync.finish_action(action["id"])
+                continue
+            if action["action"] in {"blacklist_edit", "blacklist_remove"}:
+                await handle_blacklist_action(guild, actor, action)
+                await bot_sync.finish_action(action["id"])
+                continue
+            if action["action"] in {"loa_create", "loa_edit", "loa_remove"}:
+                await handle_loa_action(guild, actor, action)
+                await bot_sync.finish_action(action["id"])
+                continue
+            if action["action"] == "base_update":
+                await handle_base_update(guild, actor, action)
                 await bot_sync.finish_action(action["id"])
                 continue
             target = guild.get_member(action["target_id"]) if action["target_id"] else None
-            if action["action"] not in {"promote", "demote"} or not actor or not target:
+            if action["action"] not in {"promote", "demote"} or not target:
                 raise RuntimeError("Unsupported action or member is no longer in the guild")
             role = guild.get_role(int(action["payload"]["new_rank_role_id"]))
             if not role or role >= actor.top_role or target.top_role >= actor.top_role:
@@ -681,14 +843,6 @@ async def process_platform_actions() -> None:
             await target.add_roles(role, reason=action["payload"]["reason"])
             await sync_member_to_platform(target)
             await bot_sync.log(action["action"], actor.id, target.id, action["payload"]["reason"], {"roles":[r.id for r in old_roles]}, {"role":role.id})
-            if config.loa_log_channel_id:
-                channel = await get_messageable_channel(guild, config.loa_log_channel_id)
-                embed = discord.Embed(title=f"Phoenix Order {action['action'].title()}", color=PHOENIX_COLOR)
-                embed.add_field(name="Member", value=target.mention)
-                embed.add_field(name="New rank", value=role.mention)
-                embed.add_field(name="By", value=actor.mention)
-                embed.add_field(name="Reason", value=action["payload"]["reason"], inline=False)
-                await channel.send(embed=embed)
             await bot_sync.finish_action(action["id"])
         except Exception as exc:
             logger.exception("Platform action %s failed", action["id"])
@@ -697,6 +851,66 @@ async def process_platform_actions() -> None:
 
 @process_platform_actions.before_loop
 async def before_process_platform_actions() -> None:
+    await bot.wait_until_ready()
+
+
+def audit_value(value: object) -> str:
+    if value is None:
+        return "—"
+    text = json.dumps(value, ensure_ascii=False, default=str) if isinstance(value, (dict, list)) else str(value)
+    return text[:1000] + ("…" if len(text) > 1000 else "")
+
+
+async def audit_member_label(guild: discord.Guild, member_id: int | None) -> str:
+    if not member_id:
+        return "System"
+    member = guild.get_member(member_id)
+    if member is None:
+        try:
+            member = await guild.fetch_member(member_id)
+        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+            return f"Unknown Discord member (`{member_id}`)"
+    return f"{member.mention}\n`{member.display_name}` · `{member.id}`"
+
+
+@tasks.loop(seconds=8)
+async def deliver_audit_logs() -> None:
+    """Deliver database-backed audit events slowly enough to avoid channel spam."""
+    if not bot_sync or not config.guild_id:
+        return
+    guild = bot.get_guild(config.guild_id)
+    if guild is None:
+        return
+    try:
+        channel = await get_messageable_channel(guild, config.audit_log_channel_id)
+    except (discord.NotFound, discord.Forbidden, discord.HTTPException, discord.InvalidData, TypeError) as exc:
+        logger.error("Audit channel %s is unavailable: %s", config.audit_log_channel_id, exc)
+        return
+    for event in await bot_sync.pending_audits():
+        try:
+            embed = discord.Embed(
+                title=f"Phoenix Order Audit · {event['reference']}",
+                description=f"**{event['action'].replace('_', ' ').title()}**",
+                color=PHOENIX_COLOR if not event["action"].endswith("_failed") else BLACKLIST_COLOR,
+                timestamp=datetime.now(timezone.utc),
+            )
+            embed.add_field(name="Actor", value=await audit_member_label(guild, event["actor_id"]), inline=True)
+            embed.add_field(name="Target", value=await audit_member_label(guild, event["target_id"]), inline=True)
+            embed.add_field(name="Reason", value=(event["reason"] or "No reason recorded")[:1024], inline=False)
+            if event["old"] is not None:
+                embed.add_field(name="Previous", value=audit_value(event["old"]), inline=False)
+            if event["new"] is not None:
+                embed.add_field(name="New", value=audit_value(event["new"]), inline=False)
+            embed.set_footer(text=f"Generated audit ID: {event['reference']} · Attempt {event['attempts']}")
+            message = await channel.send(embed=embed)
+            await bot_sync.finish_audit(event["id"], message.id)
+        except Exception as exc:
+            logger.exception("Failed to deliver audit event %s", event["id"])
+            await bot_sync.finish_audit(event["id"], error=str(exc)[:1000])
+
+
+@deliver_audit_logs.before_loop
+async def before_deliver_audit_logs() -> None:
     await bot.wait_until_ready()
 
 
@@ -755,6 +969,8 @@ async def on_ready() -> None:
         expire_loa_roles.start()
     if not process_platform_actions.is_running():
         process_platform_actions.start()
+    if not deliver_audit_logs.is_running():
+        deliver_audit_logs.start()
 
     if config.guild_id:
         live_guild = bot.get_guild(config.guild_id)
@@ -936,7 +1152,7 @@ async def postloa(interaction: discord.Interaction) -> None:
 
 
 @bot.tree.command(name="configurerank", description="Configure a Discord role as a Phoenix Order rank.", guild=COMMAND_GUILD)
-@app_commands.describe(role="Discord role to treat as a rank", position="Higher number means more authority", staff_access="Can this rank access the dashboard?", permissions="Comma-separated: admin,members.read,members.rank,blacklist.manage,loa.read,audit.read")
+@app_commands.describe(role="Discord role to treat as a rank", position="Higher number means more authority", staff_access="Can this rank access the dashboard?", permissions="Comma-separated: admin,members.read,members.rank,blacklist.manage,loa.read,loa.manage,audit.read")
 @app_commands.checks.has_permissions(manage_guild=True)
 async def configure_rank(
     interaction: discord.Interaction,
@@ -948,7 +1164,7 @@ async def configure_rank(
     if not bot_sync:
         await interaction.response.send_message("Platform database dependencies are not installed.", ephemeral=True)
         return
-    allowed = {"admin", "members.read", "members.rank", "blacklist.manage", "loa.read", "audit.read"}
+    allowed = {"admin", "members.read", "members.rank", "blacklist.manage", "loa.read", "loa.manage", "audit.read"}
     requested = [item.strip() for item in permissions.split(",") if item.strip()]
     invalid = set(requested) - allowed
     if invalid:
@@ -1022,11 +1238,6 @@ async def blacklist(
         return
 
     blacklist_id = next_blacklist_id()
-    if bot_sync:
-        await bot_sync.record_blacklist(
-            blacklist_id, steam_id64, in_game_name, reason, interaction.user.id,
-            {"persona_name": player.persona_name, "profile_url": player.profile_url, "avatar_url": player.avatar_url},
-        )
     embed = build_blacklist_embed(
         blacklist_id=blacklist_id,
         player=player,
@@ -1036,7 +1247,13 @@ async def blacklist(
     )
     try:
         channel = await get_messageable_channel(interaction.guild, config.blacklist_channel_id)
-        await channel.send(embed=embed)
+        message = await channel.send(embed=embed)
+        if bot_sync:
+            await bot_sync.record_blacklist(
+                blacklist_id, steam_id64, in_game_name, reason, interaction.user.id,
+                {"persona_name": player.persona_name, "profile_url": player.profile_url, "avatar_url": player.avatar_url},
+                config.blacklist_channel_id, message.id,
+            )
     except (discord.Forbidden, discord.HTTPException, TypeError) as error:
         await interaction.followup.send(
             f"Could not post in <#{config.blacklist_channel_id}>: {error}",

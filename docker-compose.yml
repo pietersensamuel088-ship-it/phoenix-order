@@ -12,12 +12,23 @@ services:
       timeout: 5s
       retries: 5
     restart: unless-stopped
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [redis_data:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
   api:
     build: ./backend
     command: ["/bin/sh", "-c", "alembic upgrade head && uvicorn backend.app.main:app --host 0.0.0.0 --port 8000"]
     env_file: .env
     depends_on:
       db: { condition: service_healthy }
+      redis: { condition: service_healthy }
     restart: unless-stopped
   bot:
     build: .
@@ -50,3 +61,4 @@ services:
 volumes:
   postgres_data:
   postgres_backups:
+  redis_data:

@@ -82,19 +82,43 @@ async def finish_action(action_id: int, error: str | None = None) -> None:
             row.status = ActionStatus.failed if error else ActionStatus.completed
             row.error = error
             row.completed_at = datetime.now(timezone.utc)
+            if error:
+                db.add(AuditLog(action=f"{row.action}_failed",actor_id=row.actor_id,target_id=row.target_id,old_value=None,new_value={"action_id":row.id,"payload":row.payload,"error":error},reason=error))
         await db.commit()
 
 
-async def record_loa(member_id: int, reason: str, starts_at: datetime | None, ends_at: datetime) -> None:
+async def pending_audits() -> list[dict]:
     async with SessionLocal() as db:
-        db.add(Loa(member_id=member_id, reason=reason, starts_at=starts_at, ends_at=ends_at, active=True))
-        db.add(AuditLog(action="loa_started", actor_id=member_id, target_id=member_id, old_value=None, new_value={"ends_at": ends_at.isoformat()}, reason=reason))
+        rows=(await db.scalars(select(AuditLog).where(AuditLog.discord_status.in_(["pending","sending"]),AuditLog.discord_attempts<5).order_by(AuditLog.id).with_for_update(skip_locked=True).limit(25))).all()
+        result=[]
+        for row in rows:
+            row.discord_status="sending"
+            row.discord_attempts+=1
+            result.append({"id":row.id,"reference":row.reference,"action":row.action,"actor_id":row.actor_id,"target_id":row.target_id,"old":row.old_value,"new":row.new_value,"reason":row.reason,"attempts":row.discord_attempts})
+        await db.commit()
+        return result
+
+
+async def finish_audit(audit_id: int, message_id: int | None = None, error: str | None = None) -> None:
+    async with SessionLocal() as db:
+        row=await db.get(AuditLog,audit_id)
+        if row:
+            row.discord_message_id=message_id
+            row.discord_error=error
+            row.discord_status="sent" if not error else ("failed" if row.discord_attempts>=5 else "pending")
         await db.commit()
 
 
-async def record_blacklist(public_id: str, steam_id64: str, in_game_name: str | None, reason: str, actor_id: int, snapshot: dict) -> None:
+async def record_loa(member_id: int, reason: str, starts_at: datetime | None, ends_at: datetime, actor_id: int | None = None, channel_id: int | None = None, message_id: int | None = None) -> None:
     async with SessionLocal() as db:
-        db.add(Blacklist(public_id=public_id, steam_id64=steam_id64, in_game_name=in_game_name, reason=reason, created_by=actor_id, steam_snapshot=snapshot))
+        db.add(Loa(member_id=member_id, reason=reason, starts_at=starts_at, ends_at=ends_at, active=True, channel_id=channel_id, message_id=message_id))
+        db.add(AuditLog(action="loa_started", actor_id=actor_id or member_id, target_id=member_id, old_value=None, new_value={"starts_at":starts_at.isoformat() if starts_at else None,"ends_at": ends_at.isoformat()}, reason=reason))
+        await db.commit()
+
+
+async def record_blacklist(public_id: str, steam_id64: str, in_game_name: str | None, reason: str, actor_id: int, snapshot: dict, channel_id: int | None = None, message_id: int | None = None) -> None:
+    async with SessionLocal() as db:
+        db.add(Blacklist(public_id=public_id, steam_id64=steam_id64, in_game_name=in_game_name, reason=reason, created_by=actor_id, steam_snapshot=snapshot, channel_id=channel_id, message_id=message_id))
         db.add(AuditLog(action="blacklist_added", actor_id=actor_id, target_id=None, old_value=None, new_value={"blacklist_id": public_id, "steam_id64": steam_id64}, reason=reason))
         await db.commit()
 

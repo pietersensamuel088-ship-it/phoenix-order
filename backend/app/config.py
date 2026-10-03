@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     public_app_url: str = "http://localhost:5173"
     cookie_secure: bool = True
     steam_api_key: str = ""
+    rate_limit_storage_uri: str = "memory://"
 
 
 @lru_cache

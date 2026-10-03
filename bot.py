@@ -97,6 +97,7 @@ intents.members = True
 intents.message_content = True
 
 bot = commands.Bot(command_prefix=config.command_prefix, intents=intents)
+COMMAND_GUILD = discord.Object(id=config.guild_id) if config.guild_id else None
 loa_view_registered = False
 
 
@@ -765,8 +766,11 @@ async def on_ready() -> None:
 
     if config.guild_id:
         guild = discord.Object(id=config.guild_id)
-        bot.tree.copy_global_to(guild=guild)
         synced = await bot.tree.sync(guild=guild)
+        # Commands are declared for this guild when DISCORD_GUILD_ID is set.
+        # Syncing the empty global tree removes older global registrations,
+        # which otherwise appear beside the guild commands as duplicates.
+        await bot.tree.sync()
         logger.info("Synced %s slash command(s) to guild %s", len(synced), config.guild_id)
     else:
         synced = await bot.tree.sync()
@@ -810,7 +814,7 @@ async def on_guild_role_delete(role: discord.Role) -> None:
         await bot_sync.sync_roles(role.guild)
 
 
-@bot.tree.command(name="base", description="Post the Phoenix Order base information embed.")
+@bot.tree.command(name="base", description="Post the Phoenix Order base information embed.", guild=COMMAND_GUILD)
 @app_commands.checks.has_permissions(manage_guild=True)
 async def base(interaction: discord.Interaction) -> None:
     if not interaction.guild:
@@ -849,7 +853,7 @@ async def base(interaction: discord.Interaction) -> None:
     )
 
 
-@bot.tree.command(name="updatebase", description="Update the Phoenix Order base information embed.")
+@bot.tree.command(name="updatebase", description="Update the Phoenix Order base information embed.", guild=COMMAND_GUILD)
 @app_commands.describe(
     party_name="New party name to show on the base information embed.",
     party_password="New party password to show on the base information embed.",
@@ -903,7 +907,7 @@ async def updatebase(
     await interaction.response.send_message(message, ephemeral=True)
 
 
-@bot.tree.command(name="postloa", description="Post the Phoenix Order LOA request embed.")
+@bot.tree.command(name="postloa", description="Post the Phoenix Order LOA request embed.", guild=COMMAND_GUILD)
 @app_commands.checks.has_permissions(manage_guild=True)
 async def postloa(interaction: discord.Interaction) -> None:
     if not interaction.guild:
@@ -931,7 +935,7 @@ async def postloa(interaction: discord.Interaction) -> None:
     )
 
 
-@bot.tree.command(name="configurerank", description="Configure a Discord role as a Phoenix Order rank.")
+@bot.tree.command(name="configurerank", description="Configure a Discord role as a Phoenix Order rank.", guild=COMMAND_GUILD)
 @app_commands.describe(role="Discord role to treat as a rank", position="Higher number means more authority", staff_access="Can this rank access the dashboard?", permissions="Comma-separated: admin,members.read,members.rank,blacklist.manage,loa.read,audit.read")
 @app_commands.checks.has_permissions(manage_guild=True)
 async def configure_rank(
@@ -954,7 +958,7 @@ async def configure_rank(
     await interaction.response.send_message(f"Configured {role.mention} as rank position {position}.", ephemeral=True)
 
 
-@bot.tree.command(name="looksteam", description="Look up a SteamID64 deep profile.")
+@bot.tree.command(name="looksteam", description="Look up a SteamID64 deep profile.", guild=COMMAND_GUILD)
 @app_commands.describe(steam_id64="The player's 17-digit SteamID64.")
 async def looksteam(interaction: discord.Interaction, steam_id64: str) -> None:
     if not steam_id64.isdigit() or len(steam_id64) != 17:
@@ -975,7 +979,7 @@ async def looksteam(interaction: discord.Interaction, steam_id64: str) -> None:
     await interaction.followup.send(embed=build_steam_deep_profile_embed(profile))
 
 
-@bot.tree.command(name="blacklist", description="Post a Phoenix Order blacklist embed.")
+@bot.tree.command(name="blacklist", description="Post a Phoenix Order blacklist embed.", guild=COMMAND_GUILD)
 @app_commands.describe(
     steam_id64="The player's 17-digit SteamID64.",
     reason="Why this player is blacklisted.",

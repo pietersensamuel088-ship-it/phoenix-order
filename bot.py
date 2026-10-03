@@ -584,13 +584,25 @@ async def post_or_update_base_embed(
     if not config.base_information_channel_id:
         raise RuntimeError("BASE_INFORMATION_CHANNEL_ID is not set in the bot .env file.")
 
-    if info.channel_id and info.message_id:
+    # The JSON state can survive a server move or be copied between deployments.
+    # Only attempt to edit the saved message when it belongs to this configured
+    # base channel; otherwise republish in the current guild's configured channel.
+    if (
+        info.channel_id == config.base_information_channel_id
+        and info.message_id
+    ):
         try:
             channel = await get_messageable_channel(guild, info.channel_id)
             message = await channel.fetch_message(info.message_id)
             await message.edit(embed=build_base_embed(info))
             return "updated"
-        except (discord.NotFound, discord.Forbidden, discord.HTTPException, TypeError):
+        except (
+            discord.NotFound,
+            discord.Forbidden,
+            discord.HTTPException,
+            discord.InvalidData,
+            TypeError,
+        ):
             pass
 
     channel = await get_messageable_channel(guild, config.base_information_channel_id)
@@ -823,7 +835,7 @@ async def base(interaction: discord.Interaction) -> None:
     info = load_base_info()
     try:
         action = await post_or_update_base_embed(interaction.guild, info)
-    except (discord.Forbidden, discord.HTTPException, TypeError, RuntimeError) as error:
+    except (discord.Forbidden, discord.HTTPException, discord.InvalidData, TypeError, RuntimeError) as error:
         if bot_sync:
             await bot_sync.record_base_info(asdict(info), interaction.user.id, "/base", "failed", error=str(error))
         await interaction.response.send_message(f"Could not post the base embed: {error}", ephemeral=True)
@@ -872,7 +884,7 @@ async def updatebase(
 
     try:
         action = await post_or_update_base_embed(interaction.guild, info)
-    except (discord.Forbidden, discord.HTTPException, TypeError, RuntimeError) as error:
+    except (discord.Forbidden, discord.HTTPException, discord.InvalidData, TypeError, RuntimeError) as error:
         if bot_sync:
             await bot_sync.record_base_info(asdict(info), interaction.user.id, "/updatebase", "failed", previous_info, str(error))
         await interaction.response.send_message(

@@ -87,14 +87,14 @@ async def logout():
     response=Response(status_code=204); response.delete_cookie("phoenix_session",path="/"); return response
 
 @app.get("/api/me")
-async def me(user: dict=Depends(current_user)): return {"discord_id":user["id"],"permissions":list(user["permissions"]),"rank_position":user["rank_position"]}
+async def me(user: dict=Depends(current_user)): return {"discord_id":str(user["id"]),"permissions":list(user["permissions"]),"rank_position":user["rank_position"]}
 
 @app.get("/api/public/members")
 async def public_members(q: str="", rank: int|None=None, db: AsyncSession=Depends(get_session)):
     query=select(Member).where(Member.left_at.is_(None))
     if q: query=query.where(Member.display_name.ilike(f"%{q[:100]}%"))
     rows=(await db.scalars(query.order_by(Member.display_name).limit(100))).all()
-    return [{"discord_id":m.discord_id,"display_name":m.display_name,"avatar_url":m.avatar_url,"roles":m.discord_roles} for m in rows]
+    return [{"discord_id":str(m.discord_id),"display_name":m.display_name,"avatar_url":m.avatar_url,"roles":[str(x) for x in (m.discord_roles or [])]} for m in rows]
 
 @app.get("/api/members")
 async def members(q: str="", status: str="", rank: int|None=None, role: int|None=None, loa: bool|None=None, blacklisted: bool|None=None, user:dict=Depends(require("members.read")), db:AsyncSession=Depends(get_session)):
@@ -114,7 +114,7 @@ async def members(q: str="", status: str="", rank: int|None=None, role: int|None
         if blacklisted is not None and blacklisted != is_blacklisted: continue
         if status == "online" and not m.is_online: continue
         if status == "offline" and m.is_online: continue
-        result.append({"discord_id":m.discord_id,"username":m.username,"display_name":m.display_name,"avatar_url":m.avatar_url,"roles":m.discord_roles,"joined_at":m.joined_at,"online":m.is_online,"steam_id64":m.steam_id64,"rank":{"role_id":current.discord_role_id,"name":current.name,"position":current.position} if current else None,"loa":is_loa,"blacklisted":is_blacklisted})
+        result.append({"discord_id":str(m.discord_id),"username":m.username,"display_name":m.display_name,"avatar_url":m.avatar_url,"roles":[str(x) for x in (m.discord_roles or [])],"joined_at":m.joined_at,"online":m.is_online,"steam_id64":m.steam_id64,"rank":{"role_id":str(current.discord_role_id),"name":current.name,"position":current.position} if current else None,"loa":is_loa,"blacklisted":is_blacklisted})
     return result
 
 @app.get("/api/members/{discord_id}")
@@ -126,7 +126,7 @@ async def member_profile(discord_id:int,user:dict=Depends(require("members.read"
     steam_blacklists=[] if not m.steam_id64 else (await db.scalars(select(Blacklist).where(Blacklist.steam_id64==m.steam_id64).order_by(Blacklist.created_at.desc()))).all()
     ranks=(await db.scalars(select(Rank).where(Rank.discord_role_id.in_(m.discord_roles or []),Rank.active.is_(True)))).all()
     current=max(ranks,key=lambda r:r.position,default=None)
-    return {"member":{"discord_id":m.discord_id,"username":m.username,"display_name":m.display_name,"avatar_url":m.avatar_url,"roles":m.discord_roles,"joined_at":m.joined_at,"steam_id64":m.steam_id64,"rank":{"name":current.name,"role_id":current.discord_role_id} if current else None},"loas":[{"reason":x.reason,"starts_at":x.starts_at,"ends_at":x.ends_at,"active":x.active} for x in loas],"blacklists":[{"id":x.public_id,"reason":x.reason,"active":x.active,"steam":x.steam_snapshot,"at":x.created_at} for x in steam_blacklists],"history":[{"action":x.action,"reason":x.reason,"at":x.created_at,"old":x.old_value,"new":x.new_value} for x in logs]}
+    return {"member":{"discord_id":str(m.discord_id),"username":m.username,"display_name":m.display_name,"avatar_url":m.avatar_url,"roles":[str(x) for x in (m.discord_roles or [])],"joined_at":m.joined_at,"steam_id64":m.steam_id64,"rank":{"name":current.name,"role_id":str(current.discord_role_id)} if current else None},"loas":[{"reason":x.reason,"starts_at":x.starts_at,"ends_at":x.ends_at,"active":x.active} for x in loas],"blacklists":[{"id":x.public_id,"reason":x.reason,"active":x.active,"steam":x.steam_snapshot,"at":x.created_at} for x in steam_blacklists],"history":[{"action":x.action,"reason":x.reason,"at":x.created_at,"old":x.old_value,"new":x.new_value} for x in logs]}
 
 async def rank_action(action:str,target_id:int,data:RankAction,user:dict,db:AsyncSession):
     if target_id==user["id"]: raise HTTPException(400,"You cannot change your own rank")
@@ -159,13 +159,13 @@ async def dashboard(user:dict=Depends(current_user),db:AsyncSession=Depends(get_
 @app.get("/api/ranks")
 async def ranks(user:dict=Depends(current_user),db:AsyncSession=Depends(get_session)):
     rows=(await db.scalars(select(Rank).order_by(Rank.position.desc()))).all()
-    return [{"role_id":r.discord_role_id,"name":r.name,"position":r.position,"staff_access":r.staff_access,"permissions":r.permissions,"active":r.active} for r in rows]
+    return [{"role_id":str(r.discord_role_id),"name":r.name,"position":r.position,"staff_access":r.staff_access,"permissions":r.permissions,"active":r.active} for r in rows]
 
 @app.get("/api/discord-roles")
 async def discord_roles(user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):
     rows=(await db.scalars(select(DiscordRole).order_by(DiscordRole.position.desc()))).all()
     rank_ids=set((await db.scalars(select(Rank.discord_role_id).where(Rank.active.is_(True)))).all())
-    return [{"role_id":r.discord_role_id,"name":r.name,"position":r.position,"color":r.color,"managed":r.managed,"is_rank":r.discord_role_id in rank_ids} for r in rows]
+    return [{"role_id":str(r.discord_role_id),"name":r.name,"position":r.position,"color":r.color,"managed":r.managed,"is_rank":r.discord_role_id in rank_ids} for r in rows]
 
 @app.put("/api/ranks/{role_id}")
 async def upsert_rank(role_id:int,data:RankPayload,user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):

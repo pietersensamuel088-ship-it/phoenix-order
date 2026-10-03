@@ -1,0 +1,39 @@
+name: Deploy production
+
+# Every push to `production` (normally a merged PR from main) redeploys the website and the bot.
+on:
+  push:
+    branches: [production]
+  workflow_dispatch: # "Run workflow" in the Actions tab redeploys the current production branch
+
+# One deploy at a time; a newer push waits for the running deploy instead of interrupting it.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Redeploy website and bot
+    # The self-hosted runner installed on the production VM (see README, "Automatic deployment").
+    runs-on: [self-hosted, phoenix-production]
+    environment: production
+    timeout-minutes: 20
+    env:
+      DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/opt/phoenix-order' }}
+    steps:
+      # Only the deploy script is checked out here, so the version from this push is the one that runs.
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/deploy.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Deploy
+        run: bash scripts/deploy.sh
+
+      - name: Show logs on failure
+        if: failure()
+        working-directory: ${{ env.DEPLOY_PATH }}
+        run: docker compose ps && docker compose logs --tail 100 api bot web

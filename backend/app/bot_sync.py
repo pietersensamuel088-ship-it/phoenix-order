@@ -1,6 +1,6 @@
 """Database bridge used only by the Discord bot; it never contains web credentials."""
 from datetime import datetime, timezone
-from sqlalchemy import select
+from sqlalchemy import select, text
 from .db import SessionLocal
 from .models import ActionStatus, AuditLog, Blacklist, DiscordRole, Loa, ManagedAction, Member, Rank, Setting
 
@@ -121,6 +121,28 @@ async def record_blacklist(public_id: str, steam_id64: str, in_game_name: str | 
         db.add(Blacklist(public_id=public_id, steam_id64=steam_id64, in_game_name=in_game_name, reason=reason, created_by=actor_id, steam_snapshot=snapshot, channel_id=channel_id, message_id=message_id))
         db.add(AuditLog(action="blacklist_added", actor_id=actor_id, target_id=None, old_value=None, new_value={"blacklist_id": public_id, "steam_id64": steam_id64}, reason=reason))
         await db.commit()
+
+
+async def allocate_blacklist_id() -> str:
+    """Reserve a durable blacklist number that survives bot container rebuilds."""
+    async with SessionLocal() as db:
+        # A transaction-scoped PostgreSQL lock prevents simultaneous slash and
+        # website requests from reserving the same public ID.
+        await db.execute(text("SELECT pg_advisory_xact_lock(1516016433)"))
+        setting = await db.get(Setting, "blacklist_sequence")
+        existing = (await db.scalars(select(Blacklist.public_id))).all()
+        highest = max(
+            (int(value.rsplit("-", 1)[-1]) for value in existing if value.rsplit("-", 1)[-1].isdigit()),
+            default=0,
+        )
+        configured = int((setting.value or {}).get("next_id", 1)) if setting else 1
+        current = max(configured, highest + 1)
+        if setting is None:
+            db.add(Setting(key="blacklist_sequence", value={"next_id": current + 1}))
+        else:
+            setting.value = {"next_id": current + 1}
+        await db.commit()
+        return f"PO-BL-{current:04d}"
 
 
 async def configure_rank(role_id: int, name: str, position: int, staff_access: bool, permissions: list[str], actor_id: int) -> None:

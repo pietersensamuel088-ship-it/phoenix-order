@@ -48,6 +48,8 @@ Use `/configurerank` to make existing Discord roles into Phoenix ranks. Higher `
 
 Staff can add, amend, and remove blacklist records; create, amend, and end LOAs; and update Base Information from the Command Center. The bot updates the original linked Discord embed whenever possible. Each action is stored with its old and new values and is sent to the audit channel with a generated reference such as `PO-AUD-000123`, the Discord actor name, and their Discord ID.
 
+The Command Center refreshes live data every 15 seconds while visible, refreshes when the browser regains focus, and includes a manual Refresh control. Queue-backed actions also schedule a follow-up refresh after the bot has processed them. Blacklist public IDs are reserved in PostgreSQL, so rebuilding the bot container cannot reset or duplicate their counter.
+
 Audit delivery is durable, batched, rate-limited, and retried up to five times. The audit channel must allow the bot to view it, send messages, and embed links.
 
 Blacklist removals, LOA actions, Base changes, and channel purges are routed to their dedicated channel IDs. Other events continue to use `AUDIT_LOG_CHANNEL_ID`. `/purge` requires Discord Administrator, an explicit `confirm:true`, and has a per-admin cooldown. The bot needs Manage Messages and Read Message History in any channel it purges.

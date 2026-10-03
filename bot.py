@@ -814,7 +814,7 @@ async def process_platform_actions() -> None:
                 if not config.blacklist_channel_id:
                     raise RuntimeError("BLACKLIST_CHANNEL_ID is not configured")
                 player = await fetch_steam_player(payload["steam_id64"])
-                blacklist_id = next_blacklist_id()
+                blacklist_id = await bot_sync.allocate_blacklist_id()
                 embed = build_blacklist_embed(blacklist_id, player, payload.get("in_game_name"), payload["reason"], actor)
                 channel = await get_messageable_channel(guild, config.blacklist_channel_id)
                 message = await channel.send(embed=embed)
@@ -1258,7 +1258,7 @@ async def blacklist(
         await interaction.followup.send(str(error), ephemeral=True)
         return
 
-    blacklist_id = next_blacklist_id()
+    blacklist_id = await bot_sync.allocate_blacklist_id() if bot_sync else next_blacklist_id()
     embed = build_blacklist_embed(
         blacklist_id=blacklist_id,
         player=player,

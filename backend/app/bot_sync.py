@@ -2,7 +2,7 @@
 from datetime import datetime, timezone
 from sqlalchemy import select
 from .db import SessionLocal
-from .models import ActionStatus, AuditLog, Blacklist, Loa, ManagedAction, Member, Rank
+from .models import ActionStatus, AuditLog, Blacklist, DiscordRole, Loa, ManagedAction, Member, Rank
 
 
 def member_payload(member) -> dict:
@@ -21,6 +21,21 @@ async def upsert_member(member) -> None:
         if record:
             for key, value in values.items(): setattr(record, key, value)
         else: db.add(Member(**values))
+        await db.commit()
+
+
+async def sync_roles(guild) -> None:
+    """Mirror Discord role metadata; Discord remains the source of truth."""
+    async with SessionLocal() as db:
+        for role in guild.roles:
+            if role.is_default():
+                continue
+            record = await db.get(DiscordRole, role.id)
+            values = {"name": role.name, "position": role.position, "color": role.color.value, "managed": role.managed}
+            if record:
+                for key, value in values.items(): setattr(record, key, value)
+            else:
+                db.add(DiscordRole(discord_role_id=role.id, **values))
         await db.commit()
 
 

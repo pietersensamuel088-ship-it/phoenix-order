@@ -35,6 +35,16 @@ class Rank(Base):
     active: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
+class DiscordRole(Base):
+    __tablename__ = "discord_roles"
+    discord_role_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    name: Mapped[str] = mapped_column(String(100))
+    position: Mapped[int] = mapped_column(Integer)
+    color: Mapped[int] = mapped_column(Integer, default=0)
+    managed: Mapped[bool] = mapped_column(Boolean, default=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
 class Loa(Base):
     __tablename__ = "loas"
     id: Mapped[int] = mapped_column(primary_key=True)

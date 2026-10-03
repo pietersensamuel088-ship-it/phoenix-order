@@ -746,6 +746,8 @@ async def on_ready() -> None:
     if config.guild_id:
         live_guild = bot.get_guild(config.guild_id)
         if live_guild:
+            if bot_sync:
+                await bot_sync.sync_roles(live_guild)
             for member in live_guild.members:
                 await sync_member_to_platform(member)
 
@@ -776,6 +778,24 @@ async def on_member_update(before: discord.Member, after: discord.Member) -> Non
 async def on_member_remove(member: discord.Member) -> None:
     if bot_sync:
         await bot_sync.mark_left(member.id)
+
+
+@bot.event
+async def on_guild_role_create(role: discord.Role) -> None:
+    if bot_sync:
+        await bot_sync.sync_roles(role.guild)
+
+
+@bot.event
+async def on_guild_role_update(before: discord.Role, after: discord.Role) -> None:
+    if bot_sync:
+        await bot_sync.sync_roles(after.guild)
+
+
+@bot.event
+async def on_guild_role_delete(role: discord.Role) -> None:
+    if bot_sync:
+        await bot_sync.sync_roles(role.guild)
 
 
 @bot.tree.command(name="base", description="Post the Phoenix Order base information embed.")

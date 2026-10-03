@@ -1,0 +1,52 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-phoenix}
+      POSTGRES_USER: ${POSTGRES_USER:-phoenix}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes: [postgres_data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+  api:
+    build: ./backend
+    command: ["/bin/sh", "-c", "alembic upgrade head && uvicorn backend.app.main:app --host 0.0.0.0 --port 8000"]
+    env_file: .env
+    depends_on:
+      db: { condition: service_healthy }
+    restart: unless-stopped
+  bot:
+    build: .
+    command: ["python", "bot.py"]
+    env_file: .env
+    depends_on:
+      db: { condition: service_healthy }
+    restart: unless-stopped
+  web:
+    build: ./web
+    depends_on: [api]
+    ports: ["${WEB_PORT:-8080}:80"]
+    restart: unless-stopped
+  backups:
+    image: postgres:16-alpine
+    env_file: .env
+    environment:
+      PGHOST: db
+      PGDATABASE: ${POSTGRES_DB:-phoenix}
+      PGUSER: ${POSTGRES_USER:-phoenix}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+    volumes:
+      - postgres_backups:/backups
+      - ./scripts/backup.sh:/backup.sh:ro
+    entrypoint: ["/bin/sh", "/backup.sh"]
+    depends_on:
+      db: { condition: service_healthy }
+    restart: unless-stopped
+volumes:
+  postgres_data:
+  postgres_backups:

@@ -1,0 +1,82 @@
+"""Database bridge used only by the Discord bot; it never contains web credentials."""
+from datetime import datetime, timezone
+from sqlalchemy import select
+from .db import SessionLocal
+from .models import ActionStatus, AuditLog, Blacklist, Loa, ManagedAction, Member, Rank
+
+
+def member_payload(member) -> dict:
+    return {
+        "discord_id": member.id, "username": member.name, "display_name": member.display_name,
+        "avatar_url": str(member.display_avatar.url), "joined_at": member.joined_at,
+        "left_at": None, "is_online": str(member.status) != "offline",
+        "discord_roles": [role.id for role in member.roles if not role.is_default()],
+    }
+
+
+async def upsert_member(member) -> None:
+    values = member_payload(member)
+    async with SessionLocal() as db:
+        record = await db.get(Member, member.id)
+        if record:
+            for key, value in values.items(): setattr(record, key, value)
+        else: db.add(Member(**values))
+        await db.commit()
+
+
+async def mark_left(member_id: int) -> None:
+    async with SessionLocal() as db:
+        record = await db.get(Member, member_id)
+        if record: record.left_at = datetime.now(timezone.utc)
+        db.add(AuditLog(action="member_left", actor_id=None, target_id=member_id, old_value=None, new_value=None, reason=None))
+        await db.commit()
+
+
+async def log(action: str, actor_id: int | None, target_id: int | None, reason: str | None, old=None, new=None) -> None:
+    async with SessionLocal() as db:
+        db.add(AuditLog(action=action, actor_id=actor_id, target_id=target_id, reason=reason, old_value=old, new_value=new))
+        await db.commit()
+
+
+async def pending_actions() -> list[ManagedAction]:
+    async with SessionLocal() as db:
+        rows = (await db.scalars(select(ManagedAction).where(ManagedAction.status == ActionStatus.pending).order_by(ManagedAction.id).with_for_update(skip_locked=True).limit(20))).all()
+        for row in rows: row.status = ActionStatus.processing
+        await db.commit()
+        return [{"id":x.id,"action":x.action,"actor_id":x.actor_id,"target_id":x.target_id,"payload":x.payload} for x in rows]
+
+
+async def finish_action(action_id: int, error: str | None = None) -> None:
+    async with SessionLocal() as db:
+        row = await db.get(ManagedAction, action_id)
+        if row:
+            row.status = ActionStatus.failed if error else ActionStatus.completed
+            row.error = error
+            row.completed_at = datetime.now(timezone.utc)
+        await db.commit()
+
+
+async def record_loa(member_id: int, reason: str, starts_at: datetime | None, ends_at: datetime) -> None:
+    async with SessionLocal() as db:
+        db.add(Loa(member_id=member_id, reason=reason, starts_at=starts_at, ends_at=ends_at, active=True))
+        db.add(AuditLog(action="loa_started", actor_id=member_id, target_id=member_id, old_value=None, new_value={"ends_at": ends_at.isoformat()}, reason=reason))
+        await db.commit()
+
+
+async def record_blacklist(public_id: str, steam_id64: str, in_game_name: str | None, reason: str, actor_id: int, snapshot: dict) -> None:
+    async with SessionLocal() as db:
+        db.add(Blacklist(public_id=public_id, steam_id64=steam_id64, in_game_name=in_game_name, reason=reason, created_by=actor_id, steam_snapshot=snapshot))
+        db.add(AuditLog(action="blacklist_added", actor_id=actor_id, target_id=None, old_value=None, new_value={"blacklist_id": public_id, "steam_id64": steam_id64}, reason=reason))
+        await db.commit()
+
+
+async def configure_rank(role_id: int, name: str, position: int, staff_access: bool, permissions: list[str], actor_id: int) -> None:
+    async with SessionLocal() as db:
+        rank = await db.scalar(select(Rank).where(Rank.discord_role_id == role_id))
+        if not rank:
+            rank = Rank(discord_role_id=role_id, name=name, position=position, staff_access=staff_access, permissions=permissions)
+            db.add(rank)
+        else:
+            rank.name, rank.position, rank.staff_access, rank.permissions, rank.active = name, position, staff_access, permissions, True
+        db.add(AuditLog(action="rank_configured", actor_id=actor_id, target_id=None, old_value=None, new_value={"role_id":role_id,"position":position}, reason=None))
+        await db.commit()

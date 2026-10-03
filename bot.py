@@ -1,0 +1,1018 @@
+import json
+import logging
+import os
+from dataclasses import asdict, dataclass
+from datetime import datetime, timedelta
+from pathlib import Path
+from urllib.parse import urlparse
+from zoneinfo import ZoneInfo
+
+import discord
+import aiohttp
+from discord import app_commands
+from discord.ext import commands, tasks
+from dotenv import load_dotenv
+
+# The bridge is deliberately optional for existing single-bot deployments.  In
+# Docker it is installed and gives the website a durable, token-free Discord API.
+try:
+    from backend.app import bot_sync
+except ImportError:  # pragma: no cover - legacy bot-only installation
+    bot_sync = None
+
+
+load_dotenv()
+
+STATE_PATH = Path(__file__).with_name("base_info_state.json")
+BLACKLIST_STATE_PATH = Path(__file__).with_name("blacklist_state.json")
+LOA_STATE_PATH = Path(__file__).with_name("loa_state.json")
+PHOENIX_COLOR = discord.Color.from_rgb(255, 104, 31)
+BLACKLIST_COLOR = discord.Color.from_rgb(224, 54, 54)
+LOA_COLOR = discord.Color.from_rgb(88, 101, 242)
+LOA_ACTIVE_COLOR = discord.Color.from_rgb(46, 204, 113)
+LOA_DAYS = 20
+LOCAL_TZ = ZoneInfo("Africa/Johannesburg")
+
+
+def required_env(name: str) -> str:
+    value = os.getenv(name)
+    if not value:
+        raise RuntimeError(f"Missing required environment variable: {name}")
+    return value
+
+
+def optional_int_env(name: str) -> int | None:
+    value = os.getenv(name)
+    if not value:
+        return None
+    try:
+        return int(value)
+    except ValueError as exc:
+        raise RuntimeError(f"{name} must be a Discord ID number.") from exc
+
+
+@dataclass(frozen=True)
+class BotConfig:
+    token: str
+    steam_api_key: str
+    guild_id: int | None
+    welcome_channel_id: int | None
+    rules_channel_id: int | None
+    application_channel_id: int | None
+    base_information_channel_id: int | None
+    blacklist_channel_id: int | None
+    loa_application_channel_id: int | None
+    loa_log_channel_id: int | None
+    loa_role_id: int | None
+    phoenix_logo_url: str
+    command_prefix: str
+    log_level: str
+
+
+config = BotConfig(
+    token=required_env("DISCORD_TOKEN"),
+    steam_api_key=os.getenv("STEAM_API_KEY", ""),
+    guild_id=optional_int_env("DISCORD_GUILD_ID"),
+    welcome_channel_id=optional_int_env("WELCOME_CHANNEL_ID"),
+    rules_channel_id=optional_int_env("RULES_CHANNEL_ID"),
+    application_channel_id=optional_int_env("APPLICATION_CHANNEL_ID"),
+    base_information_channel_id=optional_int_env("BASE_INFORMATION_CHANNEL_ID"),
+    blacklist_channel_id=optional_int_env("BLACKLIST_CHANNEL_ID"),
+    loa_application_channel_id=optional_int_env("LOA_APPLICATION_CHANNEL_ID"),
+    loa_log_channel_id=optional_int_env("LOA_LOG_CHANNEL_ID"),
+    loa_role_id=optional_int_env("LOA_ROLE_ID"),
+    phoenix_logo_url=os.getenv("PHOENIX_LOGO_URL", ""),
+    command_prefix=os.getenv("COMMAND_PREFIX", "!"),
+    log_level=os.getenv("LOG_LEVEL", "INFO").upper(),
+)
+
+logging.basicConfig(
+    level=getattr(logging, config.log_level, logging.INFO),
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+logger = logging.getLogger("phoenix-order-bot")
+
+intents = discord.Intents.default()
+intents.members = True
+intents.message_content = True
+
+bot = commands.Bot(command_prefix=config.command_prefix, intents=intents)
+loa_view_registered = False
+
+
+@dataclass
+class BaseInfo:
+    party_name: str = "Phoenix Order"
+    party_password: str = "Ask a Phoenix Order leader"
+    base_location: str = "Phoenix Order base"
+    message_id: int | None = None
+    channel_id: int | None = None
+    updated_by: str = "Phoenix Order Bot"
+    updated_at: str = ""
+
+
+@dataclass(frozen=True)
+class SteamPlayer:
+    steam_id64: str
+    persona_name: str
+    profile_url: str
+    avatar_url: str
+
+
+@dataclass(frozen=True)
+class SteamDeepProfile:
+    steam_id64: str
+    persona_name: str
+    real_name: str
+    status: str
+    last_online: str
+    game: str
+    game_id: str
+    server_ip: str
+    visibility: str
+    profile_state: str
+    created: str
+    country: str
+    region: str
+    city_id: str
+    avatar_url: str
+
+
+def now_label() -> str:
+    return datetime.now(LOCAL_TZ).strftime("%d/%m/%Y at %H:%M")
+
+
+def footer_time_label() -> str:
+    return datetime.now(LOCAL_TZ).strftime("Today at %H:%M")
+
+
+def load_base_info() -> BaseInfo:
+    if not STATE_PATH.exists():
+        info = BaseInfo(updated_at=now_label())
+        save_base_info(info)
+        return info
+
+    with STATE_PATH.open("r", encoding="utf-8") as state_file:
+        data = json.load(state_file)
+
+    defaults = asdict(BaseInfo())
+    known_data = {key: value for key, value in data.items() if key in defaults}
+    return BaseInfo(**{**defaults, **known_data})
+
+
+def save_base_info(info: BaseInfo) -> None:
+    with STATE_PATH.open("w", encoding="utf-8") as state_file:
+        json.dump(asdict(info), state_file, indent=2)
+
+
+def load_blacklist_state() -> dict[str, int]:
+    if not BLACKLIST_STATE_PATH.exists():
+        return {"next_id": 1}
+
+    with BLACKLIST_STATE_PATH.open("r", encoding="utf-8") as state_file:
+        data = json.load(state_file)
+
+    next_id = data.get("next_id", 1)
+    if not isinstance(next_id, int) or next_id < 1:
+        next_id = 1
+    return {"next_id": next_id}
+
+
+def next_blacklist_id() -> str:
+    state = load_blacklist_state()
+    current_id = state["next_id"]
+    state["next_id"] = current_id + 1
+
+    with BLACKLIST_STATE_PATH.open("w", encoding="utf-8") as state_file:
+        json.dump(state, state_file, indent=2)
+
+    return f"PO-BL-{current_id:04d}"
+
+
+def load_loa_state() -> dict[str, str]:
+    if not LOA_STATE_PATH.exists():
+        return {}
+
+    with LOA_STATE_PATH.open("r", encoding="utf-8") as state_file:
+        data = json.load(state_file)
+
+    if not isinstance(data, dict):
+        return {}
+    return {str(key): str(value) for key, value in data.items()}
+
+
+def save_loa_state(state: dict[str, str]) -> None:
+    with LOA_STATE_PATH.open("w", encoding="utf-8") as state_file:
+        json.dump(state, state_file, indent=2)
+
+
+def loa_state_key(guild_id: int, member_id: int) -> str:
+    return f"{guild_id}:{member_id}"
+
+
+def save_loa_expiry(member: discord.Member, expires_at: datetime) -> None:
+    state = load_loa_state()
+    state[loa_state_key(member.guild.id, member.id)] = expires_at.isoformat()
+    save_loa_state(state)
+
+
+def is_valid_url(value: str) -> bool:
+    parsed = urlparse(value)
+    return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
+
+
+def channel_mention(channel_id: int | None, fallback: str) -> str:
+    return f"<#{channel_id}>" if channel_id else fallback
+
+
+def get_phoenix_logo_url() -> str:
+    if config.phoenix_logo_url and is_valid_url(config.phoenix_logo_url):
+        return config.phoenix_logo_url
+    if bot.user:
+        return bot.user.display_avatar.url
+    return ""
+
+
+def build_welcome_embed(member: discord.Member) -> discord.Embed:
+    rules_channel = channel_mention(config.rules_channel_id, "the rules channel")
+    application_channel = channel_mention(
+        config.application_channel_id,
+        "the applications channel",
+    )
+
+    embed = discord.Embed(
+        title="Welcome to the Phoenix Order gang",
+        description=(
+            f"{member.mention}, read the rules below in {rules_channel}, "
+            f"and complete your application in {application_channel}."
+        ),
+        color=discord.Color.orange(),
+    )
+    embed.set_thumbnail(url=member.display_avatar.url)
+    embed.set_footer(text=f"Member #{member.guild.member_count}")
+    return embed
+
+
+def build_base_embed(info: BaseInfo) -> discord.Embed:
+    embed = discord.Embed(
+        title="🦅 Phoenix Order Base Information",
+        color=PHOENIX_COLOR,
+    )
+    embed.description = (
+        f"🎉 **Party Name**\n{info.party_name}\n\n"
+        f"🔐 **Party Password**\n{info.party_password}\n\n"
+        f"📍 **Base Location**\n{info.base_location}"
+    )
+    logo_url = get_phoenix_logo_url()
+    if logo_url:
+        embed.set_thumbnail(url=logo_url)
+    embed.set_footer(
+        text=f"Use /updatebase to change this information • Last updated • {info.updated_at}"
+    )
+    return embed
+
+
+def build_blacklist_embed(
+    blacklist_id: str,
+    player: SteamPlayer,
+    in_game_name: str | None,
+    reason: str,
+    blacklisted_by: discord.abc.User,
+) -> discord.Embed:
+    time_label = now_label()
+
+    embed = discord.Embed(
+        title="❌ Phoenix Order Blacklist",
+        description="This player is blacklisted from the Phoenix Order gang/base.",
+        color=BLACKLIST_COLOR,
+    )
+    embed.add_field(name="Blacklist ID", value=blacklist_id, inline=True)
+    embed.add_field(name="🎮 Steam Name", value=player.persona_name, inline=True)
+    embed.add_field(name="In-game Name", value=in_game_name or "Not provided", inline=True)
+    embed.add_field(name="SteamID64", value=f"`{player.steam_id64}`", inline=False)
+    embed.add_field(
+        name="Steam Profile",
+        value=f"[Open Profile]({player.profile_url})",
+        inline=False,
+    )
+    embed.add_field(name="Reason", value=reason, inline=False)
+    embed.add_field(name="🛡️ Blacklisted By", value=blacklisted_by.mention, inline=False)
+    embed.add_field(name="🕘 Time", value=time_label, inline=False)
+    embed.set_thumbnail(url=player.avatar_url)
+    embed.set_footer(text=f"Phoenix Order blacklist system • {footer_time_label()}")
+    return embed
+
+
+def steam_status_label(value: int | None) -> str:
+    statuses = {
+        0: "Offline",
+        1: "Online",
+        2: "Busy",
+        3: "Away",
+        4: "Snooze",
+        5: "Looking to trade",
+        6: "Looking to play",
+    }
+    return statuses.get(value, "Hidden")
+
+
+def steam_timestamp_label(value: int | None) -> str:
+    if not value:
+        return "Hidden"
+    timestamp = datetime.fromtimestamp(value, tz=ZoneInfo("UTC"))
+    return timestamp.strftime("%Y-%m-%d %H:%M UTC")
+
+
+def steam_text(value: object, fallback: str = "Hidden") -> str:
+    if value is None or value == "":
+        return fallback
+    return str(value)
+
+
+def build_steam_deep_profile_embed(profile: SteamDeepProfile) -> discord.Embed:
+    embed = discord.Embed(
+        title="🔍 Phoenix Steam Deep Profile",
+        description=f"**{profile.persona_name}**",
+        color=PHOENIX_COLOR,
+    )
+    embed.add_field(name="👤 Name", value=profile.persona_name, inline=True)
+    embed.add_field(name="🆔 SteamID64", value=profile.steam_id64, inline=True)
+    embed.add_field(name="🔴 Real Name", value=profile.real_name, inline=True)
+    embed.add_field(name="🟢 Status", value=profile.status, inline=True)
+    embed.add_field(name="⌚ Last Online", value=profile.last_online, inline=True)
+    embed.add_field(name="🎮 Game", value=profile.game, inline=True)
+    embed.add_field(name="🎮 Game ID", value=profile.game_id, inline=True)
+    embed.add_field(name="🌐 Server IP", value=profile.server_ip, inline=True)
+    embed.add_field(name="🔒 Visibility", value=profile.visibility, inline=True)
+    embed.add_field(name="📊 Profile State", value=profile.profile_state, inline=True)
+    embed.add_field(name="📅 Created", value=profile.created, inline=True)
+    embed.add_field(name="🌍 Country", value=profile.country, inline=True)
+    embed.add_field(name="🗺️ Region", value=profile.region, inline=True)
+    embed.add_field(name="📍 City ID", value=profile.city_id, inline=True)
+    if profile.avatar_url:
+        embed.set_thumbnail(url=profile.avatar_url)
+    embed.set_footer(text="Phoenix Order Steam API Deep Intelligence System")
+    return embed
+
+
+def build_loa_request_embed() -> discord.Embed:
+    embed = discord.Embed(
+        title="📅 Phoenix Order LOA Applications",
+        description=(
+            "Need time away? Click the button below to request LOA.\n\n"
+            "Please include a clear reason, start date, end date, and any extra "
+            "notes staff should know."
+        ),
+        color=LOA_COLOR,
+    )
+    logo_url = get_phoenix_logo_url()
+    if logo_url:
+        embed.set_thumbnail(url=logo_url)
+    embed.set_footer(text=f"Use the button below to request LOA • {now_label()}")
+    return embed
+
+
+def build_loa_log_embed(
+    member: discord.Member,
+    reason: str,
+    start_date: str,
+    end_date: str,
+    notes: str,
+    expires_at: datetime,
+) -> discord.Embed:
+    embed = discord.Embed(
+        title="📅 Member On LOA",
+        description=f"{member.mention} is now marked as on LOA.",
+        color=LOA_ACTIVE_COLOR,
+    )
+    embed.add_field(name="Member", value=f"{member.display_name}, ({member.id})", inline=False)
+    embed.add_field(name="Nickname", value=member.nick or "No nickname set", inline=False)
+    embed.add_field(name="📅 Start Date", value=start_date, inline=True)
+    embed.add_field(name="📅 End Date", value=end_date, inline=True)
+    embed.add_field(name="📝 Notes", value=notes or reason, inline=False)
+    embed.add_field(
+        name="LOA Role Expires",
+        value=expires_at.strftime("%d/%m/%Y at %H:%M"),
+        inline=False,
+    )
+    embed.set_thumbnail(url=member.display_avatar.url)
+    embed.set_footer(text=f"LOA status posted by Phoenix Order Bot • {now_label()}")
+    return embed
+
+
+class LOARequestModal(discord.ui.Modal, title="Request LOA"):
+    reason = discord.ui.TextInput(
+        label="Reason for LOA",
+        style=discord.TextStyle.paragraph,
+        required=True,
+        max_length=900,
+    )
+    start_date = discord.ui.TextInput(
+        label="Start date",
+        placeholder="Example: 2026-05-25",
+        required=True,
+        max_length=20,
+    )
+    end_date = discord.ui.TextInput(
+        label="End date",
+        placeholder="Example: 2026-05-30",
+        required=True,
+        max_length=20,
+    )
+    notes = discord.ui.TextInput(
+        label="Notes",
+        style=discord.TextStyle.paragraph,
+        required=False,
+        max_length=900,
+    )
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        if not interaction.guild or not isinstance(interaction.user, discord.Member):
+            await interaction.response.send_message(
+                "This form can only be submitted inside a server.",
+                ephemeral=True,
+            )
+            return
+
+        missing = []
+        if not config.loa_log_channel_id:
+            missing.append("LOA_LOG_CHANNEL_ID")
+        if not config.loa_role_id:
+            missing.append("LOA_ROLE_ID")
+        if missing:
+            await interaction.response.send_message(
+                f"Missing config in .env: {', '.join(missing)}.",
+                ephemeral=True,
+            )
+            return
+
+        role = interaction.guild.get_role(config.loa_role_id)
+        if role is None:
+            await interaction.response.send_message(
+                "LOA_ROLE_ID does not match a role in this server.",
+                ephemeral=True,
+            )
+            return
+
+        expires_at = datetime.now(LOCAL_TZ) + timedelta(days=LOA_DAYS)
+        await interaction.user.add_roles(role, reason="Phoenix Order LOA request")
+        save_loa_expiry(interaction.user, expires_at)
+        if bot_sync:
+            await bot_sync.record_loa(
+                interaction.user.id, str(self.reason.value), None, expires_at
+            )
+
+        embed = build_loa_log_embed(
+            member=interaction.user,
+            reason=str(self.reason.value),
+            start_date=str(self.start_date.value),
+            end_date=str(self.end_date.value),
+            notes=str(self.notes.value),
+            expires_at=expires_at,
+        )
+        channel = await get_messageable_channel(interaction.guild, config.loa_log_channel_id)
+        await channel.send(embed=embed)
+
+        await interaction.response.send_message(
+            f"LOA submitted. You have been given the {role.mention} role for {LOA_DAYS} days.",
+            ephemeral=True,
+        )
+
+
+class LOARequestView(discord.ui.View):
+    def __init__(self) -> None:
+        super().__init__(timeout=None)
+
+    @discord.ui.button(
+        label="Request LOA",
+        style=discord.ButtonStyle.primary,
+        emoji="📅",
+        custom_id="phoenix_order:request_loa",
+    )
+    async def request_loa(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        await interaction.response.send_modal(LOARequestModal())
+
+
+async def fetch_steam_summary(steam_id64: str) -> dict:
+    if not config.steam_api_key:
+        raise RuntimeError("STEAM_API_KEY is not set in the bot .env file.")
+
+    params = {
+        "key": config.steam_api_key,
+        "steamids": steam_id64,
+    }
+    async with aiohttp.ClientSession() as session:
+        async with session.get(
+            "https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v0002/",
+            params=params,
+            timeout=aiohttp.ClientTimeout(total=10),
+        ) as response:
+            if response.status != 200:
+                raise RuntimeError(f"Steam API returned status {response.status}.")
+            data = await response.json()
+
+    players = data.get("response", {}).get("players", [])
+    if not players:
+        raise RuntimeError("Steam could not find a public profile for that SteamID64.")
+
+    return players[0]
+
+
+async def fetch_steam_player(steam_id64: str) -> SteamPlayer:
+    player = await fetch_steam_summary(steam_id64)
+    persona_name = player.get("personaname") or "Unknown Steam User"
+    profile_url = player.get("profileurl") or f"https://steamcommunity.com/profiles/{steam_id64}"
+    avatar_url = player.get("avatarfull") or player.get("avatarmedium") or player.get("avatar")
+
+    if not avatar_url or not is_valid_url(avatar_url):
+        avatar_url = get_phoenix_logo_url()
+
+    return SteamPlayer(
+        steam_id64=steam_id64,
+        persona_name=persona_name,
+        profile_url=profile_url,
+        avatar_url=avatar_url,
+    )
+
+
+async def fetch_steam_deep_profile(steam_id64: str) -> SteamDeepProfile:
+    player = await fetch_steam_summary(steam_id64)
+    avatar_url = player.get("avatarfull") or player.get("avatarmedium") or player.get("avatar")
+    if not avatar_url or not is_valid_url(avatar_url):
+        avatar_url = get_phoenix_logo_url()
+
+    return SteamDeepProfile(
+        steam_id64=steam_id64,
+        persona_name=steam_text(player.get("personaname"), "Unknown Steam User"),
+        real_name=steam_text(player.get("realname")),
+        status=steam_status_label(player.get("personastate")),
+        last_online=steam_timestamp_label(player.get("lastlogoff")),
+        game=steam_text(player.get("gameextrainfo")),
+        game_id=steam_text(player.get("gameid")),
+        server_ip=steam_text(player.get("gameserverip")),
+        visibility=steam_text(player.get("communityvisibilitystate")),
+        profile_state=steam_text(player.get("profilestate")),
+        created=steam_timestamp_label(player.get("timecreated")),
+        country=steam_text(player.get("loccountrycode")),
+        region=steam_text(player.get("locstatecode")),
+        city_id=steam_text(player.get("loccityid")),
+        avatar_url=avatar_url,
+    )
+
+
+async def get_messageable_channel(
+    guild: discord.Guild,
+    channel_id: int,
+) -> discord.abc.Messageable:
+    channel = guild.get_channel(channel_id)
+    if channel is None:
+        channel = await guild.fetch_channel(channel_id)
+
+    if not isinstance(channel, discord.abc.Messageable):
+        raise TypeError("Configured channel is not messageable.")
+    return channel
+
+
+async def post_or_update_base_embed(
+    guild: discord.Guild,
+    info: BaseInfo,
+) -> str:
+    if not config.base_information_channel_id:
+        raise RuntimeError("BASE_INFORMATION_CHANNEL_ID is not set in the bot .env file.")
+
+    if info.channel_id and info.message_id:
+        try:
+            channel = await get_messageable_channel(guild, info.channel_id)
+            message = await channel.fetch_message(info.message_id)
+            await message.edit(embed=build_base_embed(info))
+            return "updated"
+        except (discord.NotFound, discord.Forbidden, discord.HTTPException, TypeError):
+            pass
+
+    channel = await get_messageable_channel(guild, config.base_information_channel_id)
+    message = await channel.send(embed=build_base_embed(info))
+    info.message_id = message.id
+    info.channel_id = config.base_information_channel_id
+    save_base_info(info)
+    return "posted"
+
+
+async def send_welcome(member: discord.Member) -> None:
+    if not config.welcome_channel_id:
+        logger.warning("WELCOME_CHANNEL_ID is not set; cannot send welcome message.")
+        return
+
+    channel = member.guild.get_channel(config.welcome_channel_id)
+    if channel is None:
+        channel = await member.guild.fetch_channel(config.welcome_channel_id)
+
+    if not isinstance(channel, discord.abc.Messageable):
+        logger.warning("WELCOME_CHANNEL_ID does not point to a messageable channel.")
+        return
+
+    await channel.send(embed=build_welcome_embed(member))
+
+
+async def sync_member_to_platform(member: discord.Member) -> None:
+    if bot_sync:
+        try:
+            await bot_sync.upsert_member(member)
+        except Exception:
+            logger.exception("Platform member sync failed for %s", member.id)
+
+
+@tasks.loop(minutes=1)
+async def process_platform_actions() -> None:
+    """Execute dashboard requests after re-checking live Discord hierarchy."""
+    if not bot_sync or not config.guild_id:
+        return
+    guild = bot.get_guild(config.guild_id)
+    if guild is None:
+        return
+    for action in await bot_sync.pending_actions():
+        try:
+            actor = guild.get_member(action["actor_id"])
+            if action["action"] == "blacklist":
+                payload = action["payload"]
+                if not actor:
+                    raise RuntimeError("Requesting staff member is no longer in the guild")
+                if not config.blacklist_channel_id:
+                    raise RuntimeError("BLACKLIST_CHANNEL_ID is not configured")
+                player = await fetch_steam_player(payload["steam_id64"])
+                blacklist_id = next_blacklist_id()
+                embed = build_blacklist_embed(blacklist_id, player, payload.get("in_game_name"), payload["reason"], actor)
+                channel = await get_messageable_channel(guild, config.blacklist_channel_id)
+                await channel.send(embed=embed)
+                await bot_sync.record_blacklist(blacklist_id, payload["steam_id64"], payload.get("in_game_name"), payload["reason"], actor.id, {"persona_name":player.persona_name,"profile_url":player.profile_url,"avatar_url":player.avatar_url})
+                await bot_sync.finish_action(action["id"])
+                continue
+            target = guild.get_member(action["target_id"]) if action["target_id"] else None
+            if action["action"] not in {"promote", "demote"} or not actor or not target:
+                raise RuntimeError("Unsupported action or member is no longer in the guild")
+            role = guild.get_role(int(action["payload"]["new_rank_role_id"]))
+            if not role or role >= actor.top_role or target.top_role >= actor.top_role:
+                raise RuntimeError("Discord role hierarchy prevents this action")
+            # Replace configured rank roles only; other Discord roles are retained.
+            from backend.app.db import SessionLocal
+            from backend.app.models import Rank
+            from sqlalchemy import select
+            async with SessionLocal() as db:
+                ranks = (await db.scalars(select(Rank).where(Rank.active.is_(True)))).all()
+            rank_roles = {rank.discord_role_id for rank in ranks}
+            old_roles = [candidate for candidate in target.roles if candidate.id in rank_roles]
+            await target.remove_roles(*old_roles, reason=action["payload"]["reason"])
+            await target.add_roles(role, reason=action["payload"]["reason"])
+            await sync_member_to_platform(target)
+            await bot_sync.log(action["action"], actor.id, target.id, action["payload"]["reason"], {"roles":[r.id for r in old_roles]}, {"role":role.id})
+            if config.loa_log_channel_id:
+                channel = await get_messageable_channel(guild, config.loa_log_channel_id)
+                embed = discord.Embed(title=f"Phoenix Order {action['action'].title()}", color=PHOENIX_COLOR)
+                embed.add_field(name="Member", value=target.mention)
+                embed.add_field(name="New rank", value=role.mention)
+                embed.add_field(name="By", value=actor.mention)
+                embed.add_field(name="Reason", value=action["payload"]["reason"], inline=False)
+                await channel.send(embed=embed)
+            await bot_sync.finish_action(action["id"])
+        except Exception as exc:
+            logger.exception("Platform action %s failed", action["id"])
+            await bot_sync.finish_action(action["id"], str(exc)[:1000])
+
+
+@process_platform_actions.before_loop
+async def before_process_platform_actions() -> None:
+    await bot.wait_until_ready()
+
+
+@tasks.loop(hours=1)
+async def expire_loa_roles() -> None:
+    state = load_loa_state()
+    if not state or not config.loa_role_id:
+        return
+
+    now = datetime.now(LOCAL_TZ)
+    updated_state = dict(state)
+
+    for key, expires_at_value in state.items():
+        try:
+            guild_id_text, member_id_text = key.split(":", 1)
+            expires_at = datetime.fromisoformat(expires_at_value)
+        except ValueError:
+            updated_state.pop(key, None)
+            continue
+
+        if expires_at > now:
+            continue
+
+        guild = bot.get_guild(int(guild_id_text))
+        if guild is None:
+            continue
+
+        role = guild.get_role(config.loa_role_id)
+        member = guild.get_member(int(member_id_text))
+        if role and member and role in member.roles:
+            try:
+                await member.remove_roles(role, reason="Phoenix Order LOA expired")
+            except discord.HTTPException:
+                logger.exception("Failed to remove expired LOA role from %s", member.id)
+                continue
+
+        updated_state.pop(key, None)
+
+    if updated_state != state:
+        save_loa_state(updated_state)
+
+
+@expire_loa_roles.before_loop
+async def before_expire_loa_roles() -> None:
+    await bot.wait_until_ready()
+
+
+@bot.event
+async def on_ready() -> None:
+    global loa_view_registered
+    logger.info("Logged in as %s", bot.user)
+    if not loa_view_registered:
+        bot.add_view(LOARequestView())
+        loa_view_registered = True
+    if not expire_loa_roles.is_running():
+        expire_loa_roles.start()
+    if not process_platform_actions.is_running():
+        process_platform_actions.start()
+
+    if config.guild_id:
+        live_guild = bot.get_guild(config.guild_id)
+        if live_guild:
+            for member in live_guild.members:
+                await sync_member_to_platform(member)
+
+    if config.guild_id:
+        guild = discord.Object(id=config.guild_id)
+        bot.tree.copy_global_to(guild=guild)
+        synced = await bot.tree.sync(guild=guild)
+        logger.info("Synced %s slash command(s) to guild %s", len(synced), config.guild_id)
+    else:
+        synced = await bot.tree.sync()
+        logger.info("Synced %s global slash command(s)", len(synced))
+
+
+@bot.event
+async def on_member_join(member: discord.Member) -> None:
+    await send_welcome(member)
+    await sync_member_to_platform(member)
+
+
+@bot.event
+async def on_member_update(before: discord.Member, after: discord.Member) -> None:
+    await sync_member_to_platform(after)
+    if bot_sync and [role.id for role in before.roles] != [role.id for role in after.roles]:
+        await bot_sync.log("role_change", None, after.id, "Discord role change", {"roles":[r.id for r in before.roles]}, {"roles":[r.id for r in after.roles]})
+
+
+@bot.event
+async def on_member_remove(member: discord.Member) -> None:
+    if bot_sync:
+        await bot_sync.mark_left(member.id)
+
+
+@bot.tree.command(name="base", description="Post the Phoenix Order base information embed.")
+@app_commands.checks.has_permissions(manage_guild=True)
+async def base(interaction: discord.Interaction) -> None:
+    if not interaction.guild:
+        await interaction.response.send_message(
+            "This command can only be used inside a server.",
+            ephemeral=True,
+        )
+        return
+
+    if not config.base_information_channel_id:
+        await interaction.response.send_message(
+            "BASE_INFORMATION_CHANNEL_ID is not set in the bot .env file.",
+            ephemeral=True,
+        )
+        return
+
+    info = load_base_info()
+    action = await post_or_update_base_embed(interaction.guild, info)
+
+    await interaction.response.send_message(
+        f"Phoenix Order base information {action} in <#{config.base_information_channel_id}>.",
+        ephemeral=True,
+    )
+
+
+@bot.tree.command(name="updatebase", description="Update the Phoenix Order base information embed.")
+@app_commands.describe(
+    party_name="New party name to show on the base information embed.",
+    party_password="New party password to show on the base information embed.",
+    base_location="New base location to show on the base information embed.",
+)
+@app_commands.checks.has_permissions(manage_guild=True)
+async def updatebase(
+    interaction: discord.Interaction,
+    party_name: str | None = None,
+    party_password: str | None = None,
+    base_location: str | None = None,
+) -> None:
+    if not interaction.guild:
+        await interaction.response.send_message(
+            "This command can only be used inside a server.",
+            ephemeral=True,
+        )
+        return
+
+    info = load_base_info()
+    if party_name is not None:
+        info.party_name = party_name
+    if party_password is not None:
+        info.party_password = party_password
+    if base_location is not None:
+        info.base_location = base_location
+
+    info.updated_by = interaction.user.display_name
+    info.updated_at = now_label()
+    save_base_info(info)
+
+    try:
+        action = await post_or_update_base_embed(interaction.guild, info)
+    except RuntimeError as error:
+        await interaction.response.send_message(
+            str(error),
+            ephemeral=True,
+        )
+        return
+
+    if action == "updated":
+        message = "Phoenix Order base information updated."
+    else:
+        message = f"Phoenix Order base information posted in <#{config.base_information_channel_id}>."
+    await interaction.response.send_message(message, ephemeral=True)
+
+
+@bot.tree.command(name="postloa", description="Post the Phoenix Order LOA request embed.")
+@app_commands.checks.has_permissions(manage_guild=True)
+async def postloa(interaction: discord.Interaction) -> None:
+    if not interaction.guild:
+        await interaction.response.send_message(
+            "This command can only be used inside a server.",
+            ephemeral=True,
+        )
+        return
+
+    if not config.loa_application_channel_id:
+        await interaction.response.send_message(
+            "LOA_APPLICATION_CHANNEL_ID is not set in the bot .env file.",
+            ephemeral=True,
+        )
+        return
+
+    channel = await get_messageable_channel(
+        interaction.guild,
+        config.loa_application_channel_id,
+    )
+    await channel.send(embed=build_loa_request_embed(), view=LOARequestView())
+    await interaction.response.send_message(
+        f"LOA request embed posted in <#{config.loa_application_channel_id}>.",
+        ephemeral=True,
+    )
+
+
+@bot.tree.command(name="configurerank", description="Configure a Discord role as a Phoenix Order rank.")
+@app_commands.describe(role="Discord role to treat as a rank", position="Higher number means more authority", staff_access="Can this rank access the dashboard?", permissions="Comma-separated: admin,members.read,members.rank,blacklist.manage,loa.read,audit.read")
+@app_commands.checks.has_permissions(manage_guild=True)
+async def configure_rank(
+    interaction: discord.Interaction,
+    role: discord.Role,
+    position: app_commands.Range[int, 0, 10000],
+    staff_access: bool = False,
+    permissions: str = "",
+) -> None:
+    if not bot_sync:
+        await interaction.response.send_message("Platform database dependencies are not installed.", ephemeral=True)
+        return
+    allowed = {"admin", "members.read", "members.rank", "blacklist.manage", "loa.read", "audit.read"}
+    requested = [item.strip() for item in permissions.split(",") if item.strip()]
+    invalid = set(requested) - allowed
+    if invalid:
+        await interaction.response.send_message(f"Unknown permission(s): {', '.join(sorted(invalid))}", ephemeral=True)
+        return
+    await bot_sync.configure_rank(role.id, role.name, position, staff_access, requested, interaction.user.id)
+    await interaction.response.send_message(f"Configured {role.mention} as rank position {position}.", ephemeral=True)
+
+
+@bot.tree.command(name="looksteam", description="Look up a SteamID64 deep profile.")
+@app_commands.describe(steam_id64="The player's 17-digit SteamID64.")
+async def looksteam(interaction: discord.Interaction, steam_id64: str) -> None:
+    if not steam_id64.isdigit() or len(steam_id64) != 17:
+        await interaction.response.send_message(
+            "SteamID64 must be a 17-digit number.",
+            ephemeral=True,
+        )
+        return
+
+    await interaction.response.defer(thinking=True)
+
+    try:
+        profile = await fetch_steam_deep_profile(steam_id64)
+    except RuntimeError as error:
+        await interaction.followup.send(str(error), ephemeral=True)
+        return
+
+    await interaction.followup.send(embed=build_steam_deep_profile_embed(profile))
+
+
+@bot.tree.command(name="blacklist", description="Post a Phoenix Order blacklist embed.")
+@app_commands.describe(
+    steam_id64="The player's 17-digit SteamID64.",
+    reason="Why this player is blacklisted.",
+    in_game_name="Optional in-game name, shown separately from the Steam name.",
+)
+@app_commands.checks.has_permissions(manage_guild=True)
+async def blacklist(
+    interaction: discord.Interaction,
+    steam_id64: str,
+    reason: str,
+    in_game_name: str | None = None,
+) -> None:
+    if not interaction.guild:
+        await interaction.response.send_message(
+            "This command can only be used inside a server.",
+            ephemeral=True,
+        )
+        return
+
+    if not steam_id64.isdigit() or len(steam_id64) != 17:
+        await interaction.response.send_message(
+            "SteamID64 must be a 17-digit number.",
+            ephemeral=True,
+        )
+        return
+
+    if not config.blacklist_channel_id:
+        await interaction.response.send_message(
+            "BLACKLIST_CHANNEL_ID is not set in the bot .env file.",
+            ephemeral=True,
+        )
+        return
+
+    await interaction.response.defer(thinking=True, ephemeral=True)
+
+    try:
+        player = await fetch_steam_player(steam_id64)
+    except RuntimeError as error:
+        await interaction.followup.send(str(error), ephemeral=True)
+        return
+
+    blacklist_id = next_blacklist_id()
+    if bot_sync:
+        await bot_sync.record_blacklist(
+            blacklist_id, steam_id64, in_game_name, reason, interaction.user.id,
+            {"persona_name": player.persona_name, "profile_url": player.profile_url, "avatar_url": player.avatar_url},
+        )
+    embed = build_blacklist_embed(
+        blacklist_id=blacklist_id,
+        player=player,
+        in_game_name=in_game_name,
+        reason=reason,
+        blacklisted_by=interaction.user,
+    )
+    try:
+        channel = await get_messageable_channel(interaction.guild, config.blacklist_channel_id)
+        await channel.send(embed=embed)
+    except (discord.Forbidden, discord.HTTPException, TypeError) as error:
+        await interaction.followup.send(
+            f"Could not post in <#{config.blacklist_channel_id}>: {error}",
+            ephemeral=True,
+        )
+        return
+
+    await interaction.followup.send(
+        f"Blacklist posted in <#{config.blacklist_channel_id}>.",
+        ephemeral=True,
+    )
+
+
+@base.error
+@updatebase.error
+@postloa.error
+@configure_rank.error
+@looksteam.error
+@blacklist.error
+async def base_command_error(
+    interaction: discord.Interaction,
+    error: app_commands.AppCommandError,
+) -> None:
+    if isinstance(error, app_commands.MissingPermissions):
+        await interaction.response.send_message(
+            "You need Manage Server permission to use this command.",
+            ephemeral=True,
+        )
+        return
+    raise error
+
+
+if __name__ == "__main__":
+    bot.run(config.token)

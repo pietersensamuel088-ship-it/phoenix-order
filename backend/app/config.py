@@ -1,0 +1,21 @@
+from functools import lru_cache
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    database_url: str
+    discord_guild_id: int = 1516016433773936750
+    discord_client_id: str
+    discord_client_secret: str
+    discord_redirect_uri: str
+    session_secret: str
+    frontend_origin: str = "http://localhost:5173"
+    public_app_url: str = "http://localhost:5173"
+    cookie_secure: bool = True
+    steam_api_key: str = ""
+
+
+@lru_cache
+def settings() -> Settings:
+    return Settings()

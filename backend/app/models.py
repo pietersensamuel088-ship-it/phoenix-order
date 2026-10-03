@@ -19,6 +19,7 @@ class Member(Base):
     joined_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     left_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     is_online: Mapped[bool | None] = mapped_column(Boolean)
+    status: Mapped[str | None] = mapped_column(String(16))  # online, idle, dnd, offline
     discord_roles: Mapped[list] = mapped_column(JSON, default=list)
     steam_id64: Mapped[str | None] = mapped_column(String(17), index=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
@@ -33,6 +34,7 @@ class Rank(Base):
     staff_access: Mapped[bool] = mapped_column(Boolean, default=False)
     permissions: Mapped[list] = mapped_column(JSON, default=list)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+    auto: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")  # synced from a 『<roman> role name
 
 
 class DiscordRole(Base):
@@ -42,6 +44,7 @@ class DiscordRole(Base):
     position: Mapped[int] = mapped_column(Integer)
     color: Mapped[int] = mapped_column(Integer, default=0)
     managed: Mapped[bool] = mapped_column(Boolean, default=False)
+    permissions: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")  # Discord permission bits
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
 
@@ -114,6 +117,8 @@ class Announcement(Base):
     title: Mapped[str] = mapped_column(String(200))
     body: Mapped[str] = mapped_column(Text)
     published: Mapped[bool] = mapped_column(Boolean, default=False)
+    kind: Mapped[str] = mapped_column(String(20), default="general", server_default="general")  # general | meeting
+    details: Mapped[dict | None] = mapped_column(JSON)  # structured meeting notes, re-editable
     author_id: Mapped[int] = mapped_column(BigInteger)
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
@@ -131,5 +136,6 @@ class Wheel(Base):
     title: Mapped[str] = mapped_column(String(200))
     names: Mapped[list] = mapped_column(JSON, default=list)
     source: Mapped[str] = mapped_column(String(32), default="website")
+    winners: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
     created_by: Mapped[int | None] = mapped_column(BigInteger)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)

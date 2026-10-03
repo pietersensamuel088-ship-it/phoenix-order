@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import re
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -106,6 +107,7 @@ logger = logging.getLogger("phoenix-order-bot")
 
 intents = discord.Intents.default()
 intents.members = True
+intents.presences = True  # needs Presence Intent enabled in the Developer Portal
 intents.message_content = True
 
 bot = commands.Bot(command_prefix=config.command_prefix, intents=intents)
@@ -799,6 +801,82 @@ async def handle_base_update(guild: discord.Guild, actor: discord.Member, action
     await bot_sync.record_base_info(asdict(info), actor.id, "/website base-info", operation, previous)
 
 
+STEAM_ID = re.compile(r"\b\d{17}\b")
+
+
+def blacklist_record(message: discord.Message, **values) -> dict:
+    return {"public_id": None, "in_game_name": None, "active": True, "created_by": message.author.id, "submitted_by": None,
+            "created_at": message.created_at, "steam_snapshot": {}, "channel_id": message.channel.id, "message_id": message.id, **values}
+
+
+def labelled_sections(text: str) -> dict[str, str]:
+    """Split "**👤 Name**\nvalue\n\n**🆔 SteamID64**\nvalue" into {"name": ..., "steamid64": ...}."""
+    sections, label = {}, None
+    for line in text.splitlines():
+        heading = re.fullmatch(r"\*\*(.+?)\*\*\s*", line.strip())
+        if heading:
+            label = re.sub(r"[^a-z0-9 ]", "", heading.group(1).lower()).strip()
+            sections[label] = ""
+        elif label and line.strip():
+            sections[label] = (sections[label] + "\n" + line.strip()).strip()
+    return sections
+
+
+def parse_blacklist_message(message: discord.Message) -> dict | None:
+    """Read an existing blacklist post back into a record.
+
+    Handles this bot's embeds (fields with a Blacklist ID), the older Phoenix Bot
+    embeds (labelled description, no ID) and plain-text posts written by staff.
+    """
+    for embed in message.embeds:
+        fields = {re.sub(r"[^A-Za-z0-9 ]", "", field.name).strip().lower(): field.value for field in embed.fields}
+        if fields.get("blacklist id"):
+            steam = STEAM_ID.search(fields.get("steamid64", ""))
+            if not steam:
+                continue
+            profile = re.search(r"\((https?://[^)]+)\)", fields.get("steam profile", ""))
+            actor = re.search(r"<@!?(\d+)>", fields.get("blacklisted by", ""))
+            status = fields.get("status") or ("Removed" if "Removed" in (embed.title or "") else "Active")
+            in_game = fields.get("ingame name")
+            return blacklist_record(
+                message, public_id=fields["blacklist id"].strip(), steam_id64=steam.group(0),
+                in_game_name=None if not in_game or in_game == "Not provided" else in_game[:100],
+                reason=fields.get("reason") or "No reason recorded", active=status.strip().lower() == "active",
+                created_by=int(actor.group(1)) if actor else message.author.id,
+                steam_snapshot={"persona_name": fields.get("steam name"), "profile_url": profile.group(1) if profile else None, "avatar_url": embed.thumbnail.url if embed.thumbnail else None},
+            )
+        sections = labelled_sections(embed.description or "")
+        if "steamid64" in sections or "blacklist" in (embed.title or "").lower():
+            steam = STEAM_ID.search(sections.get("steamid64", ""))
+            return blacklist_record(
+                message, steam_id64=steam.group(0) if steam else None, in_game_name=(sections.get("name") or None) and sections["name"][:100],
+                reason=sections.get("reason") or "No reason recorded", submitted_by=sections.get("submitted by"),
+            )
+    content = message.content or ""
+    if re.search(r"steamid64\s*:", content, re.IGNORECASE):
+        def value(label: str) -> str | None:
+            match = re.search(rf"{label}\s*:\s*\**(.+?)\**\s*$", content, re.IGNORECASE | re.MULTILINE)
+            return match.group(1).strip() if match else None
+        steam = STEAM_ID.search(value("steamid64") or "")
+        return blacklist_record(
+            message, steam_id64=steam.group(0) if steam else None, in_game_name=(value("username") or value("name") or None),
+            reason=value("reason") or "No reason recorded",
+        )
+    return None
+
+
+async def sync_blacklist_from_channel(guild: discord.Guild, actor: discord.Member) -> dict:
+    if not config.blacklist_channel_id:
+        raise RuntimeError("BLACKLIST_CHANNEL_ID is not configured")
+    channel = await get_messageable_channel(guild, config.blacklist_channel_id)
+    records = []
+    async for message in channel.history(limit=None, oldest_first=True):  # oldest first so new IDs follow post order
+        record = parse_blacklist_message(message)
+        if record:
+            records.append(record)
+    return await bot_sync.import_blacklists(records, actor.id)
+
+
 @tasks.loop(seconds=5)
 async def process_platform_actions() -> None:
     """Execute dashboard requests after re-checking live Discord hierarchy."""
@@ -823,6 +901,10 @@ async def process_platform_actions() -> None:
                 message = await channel.send(embed=embed)
                 await bot_sync.record_blacklist(blacklist_id, payload["steam_id64"], payload.get("in_game_name"), payload["reason"], actor.id, {"persona_name":player.persona_name,"profile_url":player.profile_url,"avatar_url":player.avatar_url}, config.blacklist_channel_id, message.id)
                 await bot_sync.finish_action(action["id"])
+                continue
+            if action["action"] == "blacklist_sync":
+                result = await sync_blacklist_from_channel(guild, actor)
+                await bot_sync.finish_action(action["id"], result=result)
                 continue
             if action["action"] in {"blacklist_edit", "blacklist_remove"}:
                 await handle_blacklist_action(guild, actor, action)
@@ -1032,9 +1114,26 @@ async def on_member_update(before: discord.Member, after: discord.Member) -> Non
 
 
 @bot.event
+async def on_presence_update(before: discord.Member, after: discord.Member) -> None:
+    # Activity changes fire this too; only the online status matters to the platform.
+    if before.status != after.status and after.guild.id == config.guild_id:
+        await sync_member_to_platform(after)
+
+
+@bot.event
 async def on_member_remove(member: discord.Member) -> None:
-    if bot_sync:
-        await bot_sync.mark_left(member.id)
+    if not bot_sync:
+        return
+    # A kick shows up in the guild audit log; anything else is a voluntary leave.
+    kicked_by, reason = None, None
+    try:
+        async for entry in member.guild.audit_logs(limit=5, action=discord.AuditLogAction.kick):
+            if entry.target and entry.target.id == member.id and (datetime.now(timezone.utc) - entry.created_at).total_seconds() < 60:
+                kicked_by, reason = entry.user.id if entry.user else None, entry.reason
+                break
+    except discord.HTTPException:
+        logger.warning("Cannot read the audit log to detect kicks (needs View Audit Log)")
+    await bot_sync.mark_left(member.id, kicked_by, reason)
 
 
 async def sync_voice_to_platform(guild: discord.Guild) -> None:

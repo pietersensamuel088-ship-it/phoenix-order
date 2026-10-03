@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { notify } from './ui';
 
 // A Wheel of Names style picker. The pointer sits on the right (angle 0); a
 // segment wins when it is under the pointer once the wheel stops.
@@ -82,7 +83,7 @@ function launchConfetti() {
   requestAnimationFrame(frame);
 }
 
-export function WheelOfNames({ initialNames = [], initialTitle = 'Giveaway wheel', onShare }: { initialNames?: string[]; initialTitle?: string; onShare?: (title: string, names: string[]) => Promise<string> }) {
+export function WheelOfNames({ initialNames = [], initialTitle = 'Giveaway wheel', onShare, onWinner }: { initialNames?: string[]; initialTitle?: string; onShare?: (title: string, names: string[]) => Promise<string>; onWinner?: (winner: string, title: string, names: string[]) => void }) {
   const [text, setText] = useState(initialNames.join('\n')), [title, setTitle] = useState(initialTitle);
   const [spinning, setSpinning] = useState(false), [winner, setWinner] = useState<string>(), [history, setHistory] = useState<string[]>([]);
   const [muted, setMuted] = useState(false), [shareLink, setShareLink] = useState('');
@@ -117,7 +118,7 @@ export function WheelOfNames({ initialNames = [], initialTitle = 'Giveaway wheel
       const index = indexAt(rotation.current, count); if (index !== lastIndex) { lastIndex = index; tick(); }
       if (t < 1) { requestAnimationFrame(frame); return; }
       const won = entries[indexAt(rotation.current, count)];
-      setSpinning(false); setWinner(won); setHistory(old => [won, ...old].slice(0, 20)); launchConfetti();
+      setSpinning(false); setWinner(won); setHistory(old => [won, ...old].slice(0, 20)); launchConfetti(); onWinner?.(won, title, entries);
     };
     requestAnimationFrame(frame);
   };
@@ -133,7 +134,7 @@ export function WheelOfNames({ initialNames = [], initialTitle = 'Giveaway wheel
   const sort = () => setText([...names].sort((a, b) => a.localeCompare(b)).join('\n'));
   const share = async () => {
     if (!onShare || !names.length) return;
-    try { const link = await onShare(title, names); setShareLink(link); await navigator.clipboard?.writeText(link).catch(() => {}); } catch (e: any) { alert(e.message); }
+    try { const link = await onShare(title, names); setShareLink(link); await navigator.clipboard?.writeText(link).catch(() => {}); } catch (e: any) { notify.error(e.message); }
   };
 
   return <div className="wheel-app">

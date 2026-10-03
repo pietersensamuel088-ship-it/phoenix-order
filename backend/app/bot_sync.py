@@ -1,8 +1,9 @@
 """Database bridge used only by the Discord bot; it never contains web credentials."""
 import secrets
 from datetime import datetime, timezone
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from .db import SessionLocal
+from .permissions import granted_by_discord, rank_number, rank_position
 from .models import ActionStatus, AuditLog, Blacklist, DiscordRole, Loa, ManagedAction, Member, Rank, Setting, Wheel
 
 
@@ -10,7 +11,7 @@ def member_payload(member) -> dict:
     return {
         "discord_id": member.id, "username": member.name, "display_name": member.display_name,
         "avatar_url": str(member.display_avatar.url), "joined_at": member.joined_at,
-        "left_at": None, "is_online": str(member.status) != "offline",
+        "left_at": None, "is_online": str(member.status) != "offline", "status": str(member.status),
         "discord_roles": [role.id for role in member.roles if not role.is_default()],
     }
 
@@ -32,19 +33,48 @@ async def sync_roles(guild) -> None:
             if role.is_default():
                 continue
             record = await db.get(DiscordRole, role.id)
-            values = {"name": role.name, "position": role.position, "color": role.color.value, "managed": role.managed}
+            values = {"name": role.name, "position": role.position, "color": role.color.value, "managed": role.managed, "permissions": role.permissions.value}
             if record:
                 for key, value in values.items(): setattr(record, key, value)
             else:
                 db.add(DiscordRole(discord_role_id=role.id, **values))
+        await sync_auto_ranks(db, guild)
         await db.commit()
 
 
-async def mark_left(member_id: int) -> None:
+async def sync_auto_ranks(db, guild) -> None:
+    """Roles named like "Eternal Flame 『I" become ranks automatically.
+
+    A new rank gets a suggested position (from the numeral) and suggested
+    permissions (from the role's Discord permissions). Ranks that already
+    exist keep whatever staff configured; only the name follows Discord.
+    """
+    matched: set[int] = set()
+    for role in guild.roles:
+        number = rank_number(role.name)
+        if number is None:
+            continue
+        matched.add(role.id)
+        rank = await db.scalar(select(Rank).where(Rank.discord_role_id == role.id))
+        if rank:
+            rank.name = role.name  # everything else stays as staff configured it, including "active"
+            continue
+        position = rank_position(number)
+        if await db.scalar(select(Rank).where(Rank.position == position)):
+            continue  # position taken by a configured rank; staff can set this one with /configurerank
+        suggested = sorted(granted_by_discord([role.permissions.value]))
+        db.add(Rank(discord_role_id=role.id, name=role.name, position=position, staff_access=bool(suggested), permissions=suggested, active=True, auto=True))
+        await db.flush()
+    for rank in (await db.scalars(select(Rank).where(Rank.auto.is_(True), Rank.active.is_(True)))).all():
+        if rank.discord_role_id not in matched:
+            rank.active = False
+
+
+async def mark_left(member_id: int, kicked_by: int | None = None, reason: str | None = None) -> None:
     async with SessionLocal() as db:
         record = await db.get(Member, member_id)
         if record: record.left_at = datetime.now(timezone.utc)
-        db.add(AuditLog(action="member_left", actor_id=None, target_id=member_id, old_value=None, new_value=None, reason=None))
+        db.add(AuditLog(action="member_kicked" if kicked_by else "member_left", actor_id=kicked_by, target_id=member_id, old_value=None, new_value=None, reason=reason))
         await db.commit()
 
 
@@ -76,12 +106,14 @@ async def pending_actions() -> list[ManagedAction]:
         return [{"id":x.id,"action":x.action,"actor_id":x.actor_id,"target_id":x.target_id,"payload":x.payload} for x in rows]
 
 
-async def finish_action(action_id: int, error: str | None = None) -> None:
+async def finish_action(action_id: int, error: str | None = None, result: dict | None = None) -> None:
     async with SessionLocal() as db:
         row = await db.get(ManagedAction, action_id)
         if row:
             row.status = ActionStatus.failed if error else ActionStatus.completed
             row.error = error
+            if result is not None:
+                row.payload = {**(row.payload or {}), "result": result}
             row.completed_at = datetime.now(timezone.utc)
             if error:
                 db.add(AuditLog(action=f"{row.action}_failed",actor_id=row.actor_id,target_id=row.target_id,old_value=None,new_value={"action_id":row.id,"payload":row.payload,"error":error},reason=error))
@@ -182,3 +214,46 @@ async def sync_voice_channels(guild) -> None:
         else:
             setting.value = value
         await db.commit()
+
+
+async def import_blacklists(records: list[dict], actor_id: int) -> dict:
+    """Upsert blacklist records parsed from the Discord blacklist channel.
+
+    Records with a Blacklist ID match on it; older posts without one match on
+    their source message, so re-syncing never duplicates them. Posts without a
+    valid SteamID64, or for a SteamID64 that is already blacklisted, are skipped.
+    """
+    added = updated = skipped = 0
+    for record in records:
+        submitted_by = record.pop("submitted_by", None)
+        async with SessionLocal() as db:
+            row = None
+            if record["public_id"]:
+                row = await db.scalar(select(Blacklist).where(Blacklist.public_id == record["public_id"]))
+            if row is None:
+                row = await db.scalar(select(Blacklist).where(Blacklist.message_id == record["message_id"]))
+            if row is not None:
+                changed = False
+                for key in ("reason", "active", "in_game_name", "steam_snapshot"):
+                    if record.get(key) and getattr(row, key) != record[key]:
+                        setattr(row, key, record[key])
+                        changed = True
+                updated += changed
+                await db.commit()
+                continue
+            if not record["steam_id64"] or await db.scalar(select(Blacklist).where(Blacklist.steam_id64 == record["steam_id64"], Blacklist.active.is_(True))):
+                skipped += 1
+                continue
+            if submitted_by:
+                member = await db.scalar(select(Member).where(func.lower(Member.username) == submitted_by.lower()))
+                if member:
+                    record["created_by"] = member.discord_id
+                record["steam_snapshot"] = {**record["steam_snapshot"], "submitted_by": submitted_by}
+        record["public_id"] = record["public_id"] or await allocate_blacklist_id()
+        async with SessionLocal() as db:
+            db.add(Blacklist(**record))
+            await db.commit()
+        added += 1
+    result = {"found": len(records), "added": added, "updated": updated, "skipped": skipped}
+    await log("blacklist_synced", actor_id, None, f"Blacklist synced from Discord: {added} added, {updated} updated, {skipped} skipped", new=result)
+    return result

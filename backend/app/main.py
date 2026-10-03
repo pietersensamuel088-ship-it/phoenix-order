@@ -1,4 +1,5 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from typing import Literal
 from urllib.parse import urlencode
 import secrets
 import httpx
@@ -15,7 +16,8 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from .config import settings
 from .db import get_session
-from .models import Announcement, AuditLog, Blacklist, DiscordRole, Loa, ManagedAction, Member, Rank, Setting, Wheel
+from .permissions import granted_by_discord
+from .models import ActionStatus, Announcement, AuditLog, Blacklist, DiscordRole, Loa, ManagedAction, Member, Rank, Setting, Wheel
 
 cfg = settings(); serializer = URLSafeTimedSerializer(cfg.session_secret, salt="phoenix-session")
 def rate_limit_key(request: Request) -> str:
@@ -49,10 +51,15 @@ class RankPayload(BaseModel):
     position: int = Field(ge=0, le=10000)
     staff_access: bool = False
     permissions: list[str] = Field(default_factory=list, max_length=20)
+    active: bool = True
 class AnnouncementPayload(BaseModel):
     title: str = Field(min_length=3, max_length=200)
     body: str = Field(min_length=3, max_length=10000)
     published: bool = False
+    kind: Literal["general", "meeting"] = "general"
+    details: dict | None = None
+class WinnerPayload(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
 class ReasonUpdate(BaseModel):
     reason: str = Field(min_length=3, max_length=1000)
 class LoaCreate(BaseModel):
@@ -72,6 +79,7 @@ class BaseInfoUpdate(BaseModel):
 class WheelPayload(BaseModel):
     title: str = Field(default="Giveaway wheel", min_length=1, max_length=200)
     names: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(min_length=1, max_length=1000)
+    winners: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(default_factory=list, max_length=50)
 
 async def add_audit(db: AsyncSession, action: str, actor_id: int, target_id: int | None = None, old=None, new=None, reason: str | None = None) -> AuditLog:
     row=AuditLog(action=action,actor_id=actor_id,target_id=target_id,old_value=old,new_value=new,reason=reason)
@@ -84,6 +92,9 @@ async def current_user(request: Request, db: AsyncSession = Depends(get_session)
     try: user = serializer.loads(raw, max_age=28800) if raw else None
     except BadSignature: user = None
     if not user: raise HTTPException(401, "Login required")
+    # Roles come from the bot-synced member record, so Discord role changes apply without a new login.
+    member = await db.get(Member, user["id"])
+    if member: user = {**user, "roles": member.discord_roles or []}
     ranks = (await db.scalars(select(Rank).where(Rank.active.is_(True), Rank.discord_role_id.in_(user["roles"])))).all()
     highest = max(ranks, key=lambda r: r.position, default=None)
     if not highest or not highest.staff_access: raise HTTPException(403, "Phoenix Order staff access required")
@@ -154,7 +165,7 @@ async def members(q: str="", status: str="", rank: int|None=None, role: int|None
         if blacklisted is not None and blacklisted != is_blacklisted: continue
         if status == "online" and not m.is_online: continue
         if status == "offline" and m.is_online: continue
-        result.append({"discord_id":str(m.discord_id),"username":m.username,"display_name":m.display_name,"avatar_url":m.avatar_url,"roles":[str(x) for x in (m.discord_roles or [])],"joined_at":m.joined_at,"online":m.is_online,"steam_id64":m.steam_id64,"rank":{"role_id":str(current.discord_role_id),"name":current.name,"position":current.position} if current else None,"loa":is_loa,"blacklisted":is_blacklisted})
+        result.append({"discord_id":str(m.discord_id),"username":m.username,"display_name":m.display_name,"avatar_url":m.avatar_url,"roles":[str(x) for x in (m.discord_roles or [])],"joined_at":m.joined_at,"online":m.is_online,"status":m.status or ("online" if m.is_online else "offline"),"steam_id64":m.steam_id64,"rank":{"role_id":str(current.discord_role_id),"name":current.name,"position":current.position} if current else None,"loa":is_loa,"blacklisted":is_blacklisted})
     return result
 
 @app.get("/api/members/{discord_id}")
@@ -166,7 +177,8 @@ async def member_profile(discord_id:int,user:dict=Depends(require("members.read"
     steam_blacklists=[] if not m.steam_id64 else (await db.scalars(select(Blacklist).where(Blacklist.steam_id64==m.steam_id64).order_by(Blacklist.created_at.desc()))).all()
     ranks=(await db.scalars(select(Rank).where(Rank.discord_role_id.in_(m.discord_roles or []),Rank.active.is_(True)))).all()
     current=max(ranks,key=lambda r:r.position,default=None)
-    return {"member":{"discord_id":str(m.discord_id),"username":m.username,"display_name":m.display_name,"avatar_url":m.avatar_url,"roles":[str(x) for x in (m.discord_roles or [])],"joined_at":m.joined_at,"steam_id64":m.steam_id64,"rank":{"name":current.name,"role_id":str(current.discord_role_id)} if current else None},"loas":[{"reason":x.reason,"starts_at":x.starts_at,"ends_at":x.ends_at,"active":x.active} for x in loas],"blacklists":[{"id":x.public_id,"reason":x.reason,"active":x.active,"steam":x.steam_snapshot,"at":x.created_at} for x in steam_blacklists],"history":[{"action":x.action,"reason":x.reason,"at":x.created_at,"old":x.old_value,"new":x.new_value} for x in logs]}
+    role_rows=(await db.scalars(select(DiscordRole).where(DiscordRole.discord_role_id.in_(m.discord_roles or [])).order_by(DiscordRole.position.desc()))).all()
+    return {"member":{"discord_id":str(m.discord_id),"username":m.username,"display_name":m.display_name,"avatar_url":m.avatar_url,"roles":[{"id":str(r.discord_role_id),"name":r.name,"color":r.color} for r in role_rows],"joined_at":m.joined_at,"steam_id64":m.steam_id64,"rank":{"name":current.name,"role_id":str(current.discord_role_id),"position":current.position} if current else None},"loas":[{"id":x.id,"reason":x.reason,"starts_at":x.starts_at,"ends_at":x.ends_at,"active":x.active} for x in loas],"blacklists":[{"id":x.public_id,"reason":x.reason,"active":x.active,"steam":x.steam_snapshot,"at":x.created_at} for x in steam_blacklists],"history":[{"action":x.action,"reason":x.reason,"at":x.created_at,"old":x.old_value,"new":x.new_value} for x in logs]}
 
 async def rank_action(action:str,target_id:int,data:RankAction,user:dict,db:AsyncSession):
     if target_id==user["id"]: raise HTTPException(400,"You cannot change your own rank")
@@ -193,6 +205,19 @@ async def demote(request:Request,discord_id:int,data:RankAction,user:dict=Depend
 async def blacklist(request:Request,data:BlacklistRequest,user:dict=Depends(require("blacklist.manage")),db:AsyncSession=Depends(get_session)):
     db.add(ManagedAction(action="blacklist",actor_id=user["id"],target_id=None,payload=data.model_dump()))
     await db.commit(); return {"accepted":True}
+
+@app.post("/api/blacklists/sync",status_code=202)
+@limiter.limit("4/minute")
+async def sync_blacklists(request:Request,user:dict=Depends(require("blacklist.manage")),db:AsyncSession=Depends(get_session)):
+    """Ask the bot to re-read the Discord blacklist channel and import what is there."""
+    row=ManagedAction(action="blacklist_sync",actor_id=user["id"],target_id=None,payload={})
+    db.add(row); await db.commit(); await db.refresh(row); return {"action_id":row.id}
+
+@app.get("/api/actions/{action_id}")
+async def action_status(action_id:int,user:dict=Depends(current_user),db:AsyncSession=Depends(get_session)):
+    row=await db.get(ManagedAction,action_id)
+    if not row or row.actor_id!=user["id"]: raise HTTPException(404,"Action not found")
+    return {"id":row.id,"action":row.action,"status":row.status.value,"error":row.error,"result":(row.payload or {}).get("result")}
 
 @app.put("/api/blacklists/{public_id}",status_code=202)
 @limiter.limit("12/minute")
@@ -264,13 +289,13 @@ async def dashboard(user:dict=Depends(current_user),db:AsyncSession=Depends(get_
 @app.get("/api/ranks")
 async def ranks(user:dict=Depends(current_user),db:AsyncSession=Depends(get_session)):
     rows=(await db.scalars(select(Rank).order_by(Rank.position.desc()))).all()
-    return [{"role_id":str(r.discord_role_id),"name":r.name,"position":r.position,"staff_access":r.staff_access,"permissions":r.permissions,"active":r.active} for r in rows]
+    return [{"role_id":str(r.discord_role_id),"name":r.name,"position":r.position,"staff_access":r.staff_access,"permissions":r.permissions,"active":r.active,"auto":r.auto} for r in rows]
 
 @app.get("/api/discord-roles")
 async def discord_roles(user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):
     rows=(await db.scalars(select(DiscordRole).order_by(DiscordRole.position.desc()))).all()
     rank_ids=set((await db.scalars(select(Rank.discord_role_id).where(Rank.active.is_(True)))).all())
-    return [{"role_id":str(r.discord_role_id),"name":r.name,"position":r.position,"color":r.color,"managed":r.managed,"is_rank":r.discord_role_id in rank_ids} for r in rows]
+    return [{"role_id":str(r.discord_role_id),"name":r.name,"position":r.position,"color":r.color,"managed":r.managed,"is_rank":r.discord_role_id in rank_ids,"suggested":", ".join(sorted(granted_by_discord([r.permissions or 0])))} for r in rows]
 
 @app.get("/api/base-info")
 async def base_info(user:dict=Depends(current_user),db:AsyncSession=Depends(get_session)):
@@ -319,23 +344,54 @@ async def announcements(db:AsyncSession=Depends(get_session)):
     rows=(await db.scalars(select(Announcement).where(Announcement.published.is_(True)).order_by(Announcement.published_at.desc()))).all()
     return [{"id":r.id,"title":r.title,"body":r.body,"published_at":r.published_at} for r in rows]
 
+async def apply_meeting_ranks(details:dict|None,title:str,user:dict,db:AsyncSession) -> dict:
+    """Queue the promotions/demotions listed in published meeting notes.
+
+    Uses the same bot action as Elevate/Demote (old rank roles removed, new one added,
+    live Discord hierarchy re-checked). Members who already hold the rank, or already
+    have that change queued, are skipped, so re-saving never repeats a change.
+    """
+    queued,already,failed=0,0,[]
+    pending=(await db.scalars(select(ManagedAction).where(ManagedAction.action.in_(["promote","demote"]),ManagedAction.status.in_([ActionStatus.pending,ActionStatus.processing])))).all()
+    queued_keys={(a.target_id,int(a.payload.get("new_rank_role_id",0))) for a in pending}
+    for key,action in (("promotions","promote"),("demotions","demote")):
+        for row in (details or {}).get(key,[]) or []:
+            member_id,role_id=str(row.get("member_id") or ""),str(row.get("to_id") or "")
+            if not (member_id.isdigit() and role_id.isdigit()):
+                continue  # typed-in names or ranks: listed in the notes only
+            label=row.get("member") or member_id
+            target=await db.get(Member,int(member_id))
+            rank=await db.scalar(select(Rank).where(Rank.discord_role_id==int(role_id),Rank.active.is_(True)))
+            if not target or target.left_at: failed.append(f"{label}: not in the Discord"); continue
+            if not rank: failed.append(f"{label}: {row.get('to') or role_id} is not an active rank"); continue
+            if int(role_id) in (target.discord_roles or []) or (target.discord_id,int(role_id)) in queued_keys: already+=1; continue
+            if target.discord_id==user["id"]: failed.append(f"{label}: you cannot change your own rank"); continue
+            held=(await db.scalars(select(Rank).where(Rank.discord_role_id.in_(target.discord_roles or []),Rank.active.is_(True)))).all()
+            current=max(held,key=lambda r:r.position,default=None)
+            if rank.position>=user["rank_position"] or (current and current.position>=user["rank_position"]): failed.append(f"{label}: above your rank"); continue
+            db.add(ManagedAction(action=action,actor_id=user["id"],target_id=target.discord_id,payload={"new_rank_role_id":int(role_id),"reason":f"Meeting notes: {title}"[:1000]}))
+            queued_keys.add((target.discord_id,int(role_id))); queued+=1
+    return {"queued":queued,"already":already,"failed":failed}
+
 @app.post("/api/announcements")
 async def create_announcement(data:AnnouncementPayload,user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):
-    row=Announcement(title=data.title,body=data.body,published=data.published,author_id=user["id"],published_at=datetime.now(timezone.utc) if data.published else None)
-    db.add(row); audit=await add_audit(db,"announcement_created",user["id"],new={"title":data.title,"published":data.published},reason="Announcement created"); await db.commit(); await db.refresh(row); return {"id":row.id,"audit_id":audit.reference}
+    row=Announcement(title=data.title,body=data.body,published=data.published,kind=data.kind,details=data.details,author_id=user["id"],published_at=datetime.now(timezone.utc) if data.published else None)
+    ranks=await apply_meeting_ranks(data.details,data.title,user,db) if data.kind=="meeting" and data.published else None
+    db.add(row); audit=await add_audit(db,"announcement_created",user["id"],new={"title":data.title,"published":data.published},reason="Announcement created"); await db.commit(); await db.refresh(row); return {"id":row.id,"audit_id":audit.reference,"rank_changes":ranks}
 
 @app.patch("/api/announcements/{announcement_id}")
 async def update_announcement(announcement_id:int,data:AnnouncementPayload,user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):
     row=await db.get(Announcement,announcement_id)
     if not row: raise HTTPException(404,"Announcement not found")
-    row.title,row.body,row.published=data.title,data.body,data.published
+    row.title,row.body,row.published,row.kind,row.details=data.title,data.body,data.published,data.kind,data.details
     if data.published and not row.published_at: row.published_at=datetime.now(timezone.utc)
-    audit=await add_audit(db,"announcement_updated",user["id"],new={"id":row.id,"published":row.published},reason="Announcement edited"); await db.commit(); return {"ok":True,"audit_id":audit.reference}
+    ranks=await apply_meeting_ranks(data.details,data.title,user,db) if data.kind=="meeting" and data.published else None
+    audit=await add_audit(db,"announcement_updated",user["id"],new={"id":row.id,"published":row.published},reason="Announcement edited"); await db.commit(); return {"ok":True,"audit_id":audit.reference,"rank_changes":ranks}
 
 @app.get("/api/admin/announcements")
 async def admin_announcements(user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):
     rows=(await db.scalars(select(Announcement).order_by(Announcement.id.desc()))).all()
-    return [{"id":r.id,"title":r.title,"body":r.body,"published":r.published,"published_at":r.published_at} for r in rows]
+    return [{"id":r.id,"title":r.title,"body":r.body,"published":r.published,"published_at":r.published_at,"kind":r.kind,"details":r.details} for r in rows]
 
 @app.delete("/api/announcements/{announcement_id}",status_code=200)
 async def delete_announcement(announcement_id:int,user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):
@@ -345,7 +401,7 @@ async def delete_announcement(announcement_id:int,user:dict=Depends(require("adm
 
 
 def wheel_payload(row: Wheel) -> dict:
-    return {"id":row.id,"title":row.title,"names":row.names,"source":row.source,"created_by":str(row.created_by) if row.created_by else None,"created_at":row.created_at}
+    return {"id":row.id,"title":row.title,"names":row.names,"winners":row.winners or [],"source":row.source,"created_by":str(row.created_by) if row.created_by else None,"created_at":row.created_at}
 
 @app.get("/api/voice-channels")
 async def voice_channels(user:dict=Depends(current_user),db:AsyncSession=Depends(get_session)):
@@ -368,5 +424,48 @@ async def wheel(wheel_id:str,db:AsyncSession=Depends(get_session)):
 @app.post("/api/wheels",status_code=201)
 @limiter.limit("20/minute")
 async def create_wheel(request:Request,data:WheelPayload,user:dict=Depends(current_user),db:AsyncSession=Depends(get_session)):
-    row=Wheel(id=secrets.token_urlsafe(6),title=data.title,names=data.names,source="website",created_by=user["id"])
+    now=datetime.now(timezone.utc).isoformat()
+    row=Wheel(id=secrets.token_urlsafe(6),title=data.title,names=data.names,winners=[{"name":n,"at":now} for n in data.winners],source="website",created_by=user["id"])
     db.add(row); await db.commit(); await db.refresh(row); return wheel_payload(row)
+
+
+@app.post("/api/wheels/{wheel_id}/winners")
+@limiter.limit("30/minute")
+async def add_wheel_winner(request:Request,wheel_id:str,data:WinnerPayload,user:dict=Depends(current_user),db:AsyncSession=Depends(get_session)):
+    row=await db.get(Wheel,wheel_id)
+    if not row: raise HTTPException(404,"Wheel not found")
+    row.winners=[*(row.winners or []),{"name":data.name,"at":datetime.now(timezone.utc).isoformat()}]
+    await db.commit(); return wheel_payload(row)
+
+def week_start() -> datetime:
+    today=datetime.now(timezone.utc).replace(hour=0,minute=0,second=0,microsecond=0)
+    return today-timedelta(days=today.weekday())
+
+@app.get("/api/meeting-notes/prefill")
+async def meeting_prefill(since:datetime|None=None,user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):
+    """What happened since `since` (default: Monday of this week), to pre-fill a meeting notes template."""
+    since=since or week_start()
+    if since.tzinfo is None: since=since.replace(tzinfo=timezone.utc)
+    ranks={r.discord_role_id:r for r in (await db.scalars(select(Rank))).all()}
+    def top_rank(role_ids):
+        held=[ranks[int(x)] for x in (role_ids or []) if int(x) in ranks and ranks[int(x)].active]
+        return max(held,key=lambda r:r.position,default=None)
+    logs=(await db.scalars(select(AuditLog).where(AuditLog.created_at>=since,AuditLog.action.in_(["role_change","member_kicked"])).order_by(AuditLog.created_at))).all()
+    ids={x.target_id for x in logs if x.target_id}|{x.actor_id for x in logs if x.actor_id}
+    names={m.discord_id:m.display_name for m in (await db.scalars(select(Member).where(Member.discord_id.in_(ids)))).all()} if ids else {}
+    # Several role changes in one week collapse into first rank -> last rank per member.
+    changes:dict[int,dict]={}
+    for log in (x for x in logs if x.action=="role_change" and x.target_id):
+        before,after=top_rank((log.old_value or {}).get("roles")),top_rank((log.new_value or {}).get("roles"))
+        entry=changes.setdefault(log.target_id,{"from":before,"at":log.created_at})
+        entry["to"],entry["at"]=after,log.created_at
+    promotions,demotions=[],[]
+    for member_id,c in changes.items():
+        old,new=c["from"],c.get("to")
+        if old is new or (old and new and old.id==new.id) or new is None: continue
+        item={"member_id":str(member_id),"member":names.get(member_id,str(member_id)),"from":old.name if old else "Unranked","from_id":str(old.discord_role_id) if old else "","to":new.name,"to_id":str(new.discord_role_id),"at":c["at"]}
+        (promotions if old is None or new.position>old.position else demotions).append(item)
+    kicks=[{"member_id":str(x.target_id),"member":names.get(x.target_id,str(x.target_id)),"reason":x.reason or "","by":names.get(x.actor_id) if x.actor_id else None,"at":x.created_at} for x in logs if x.action=="member_kicked"]
+    wheels=(await db.scalars(select(Wheel).where(Wheel.created_at>=since).order_by(Wheel.created_at))).all()
+    giveaways=[{"wheel_id":w.id,"title":w.title,"entries":len(w.names or []),"winners":[x["name"] for x in (w.winners or [])],"at":w.created_at} for w in wheels if w.winners]
+    return {"since":since,"promotions":promotions,"demotions":demotions,"kicks":kicks,"giveaways":giveaways}

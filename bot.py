@@ -13,6 +13,8 @@ from discord import app_commands
 from discord.ext import commands, tasks
 from dotenv import load_dotenv
 
+from spin import spin_group
+
 # The bridge is deliberately optional for existing single-bot deployments.  In
 # Docker it is installed and gives the website a durable, token-free Discord API.
 try:
@@ -108,6 +110,7 @@ intents.message_content = True
 
 bot = commands.Bot(command_prefix=config.command_prefix, intents=intents)
 COMMAND_GUILD = discord.Object(id=config.guild_id) if config.guild_id else None
+bot.tree.add_command(spin_group, guild=COMMAND_GUILD)
 loa_view_registered = False
 
 

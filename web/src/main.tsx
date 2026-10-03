@@ -3,7 +3,12 @@ import { createRoot } from 'react-dom/client';
 import './style.css';
 
 type Row = Record<string, any>;
-const nav = ['Dashboard', 'Members', 'Elevate', 'Demotions', 'Blacklist', 'LOA', 'Ranks', 'Discord Roles', 'Base Info', 'Announcements', 'Audit Logs', 'Settings'];
+const navSections = [
+  { label: 'Overview', items: ['Dashboard', 'Members'] },
+  { label: 'Operations', items: ['Elevate', 'Demotions', 'Blacklist', 'LOA', 'Base Info'] },
+  { label: 'Administration', items: ['Ranks', 'Discord Roles', 'Announcements', 'Audit Logs', 'Settings'] },
+];
+const navIcons:Record<string,string>={Dashboard:'◈',Members:'◎',Elevate:'↑',Demotions:'↓',Blacklist:'⊘',LOA:'◷',Ranks:'◆','Discord Roles':'◇','Base Info':'⌂',Announcements:'◉','Audit Logs':'≡',Settings:'⚙'};
 const pretty = (s: string) => s.replaceAll('_', ' ').replace(/\b\w/g, c => c.toUpperCase());
 const date = (s: any) => s ? new Date(s).toLocaleString() : '—';
 async function api(path: string, init: RequestInit = {}) {
@@ -107,7 +112,7 @@ function CommandCenter() {
   else if(page==='Announcements') content=<AnnouncementsPage/>;
   else if(page==='Audit Logs') content=<Table title="Audit log" rows={data.audit||[]} columns={['action','actor_id','target_id','reason','at']}/>;
   else content=<><Header title="Settings" subtitle="Staff permissions come from configured Discord ranks."/><pre>{JSON.stringify(me,null,2)}</pre></>;
-  return <div className="cc">{open&&<button className="sidebar-scrim" aria-label="Close navigation" onClick={()=>setOpen(false)}/>}<aside className={open?'sidebar open':'sidebar'}><a className="brand" href="/">PHOENIX <i>ORDER</i></a><p className="sidebar-caption">COMMAND CENTER</p>{nav.map(item=><button className={page===item?'active':''} onClick={()=>{setPage(item);setOpen(false)}} key={item}>{item}</button>)}<a className="return" href="/">← Public site</a></aside><div className="cc-main"><header className="cc-head"><button className="menu" onClick={()=>setOpen(!open)}>☰</button><div><p className="eyebrow">STAFF SYSTEM</p><h1>{page}</h1></div><span className="identity">ID {me?.discord_id||'…'}</span></header><div className="cc-content" key={page}>{content}</div></div>{profile&&<ProfileModal data={profile} close={()=>setProfile(undefined)}/>}</div>;
+  return <div className="cc">{open&&<button className="sidebar-scrim" aria-label="Close navigation" onClick={()=>setOpen(false)}/>}<aside className={open?'sidebar open':'sidebar'}><a className="brand sidebar-brand" href="/"><span className="brand-crest">✦</span><span>PHOENIX <i>ORDER</i><small>STAFF COMMAND</small></span></a><div className="sidebar-intro"><span>PO</span><div><b>Command Center</b><small>Operational control</small></div></div><div className="sidebar-nav">{navSections.map(section=><section className="sidebar-group" key={section.label}><p>{section.label}</p>{section.items.map(item=><button className={page===item?'active':''} onClick={()=>{setPage(item);setOpen(false)}} key={item}><span className="nav-icon">{navIcons[item]}</span><span>{item}</span><i>›</i></button>)}</section>)}</div><div className="sidebar-footer"><div className="sidebar-status"><span/><div><b>Staff session</b><small>{me?.discord_id?`ID ${me.discord_id}`:'Connecting…'}</small></div></div><a className="return" href="/">← Return to public site</a></div></aside><div className="cc-main"><header className="cc-head"><button className="menu" onClick={()=>setOpen(!open)}>☰</button><div><p className="eyebrow">STAFF SYSTEM</p><h1>{page}</h1></div><span className="identity">ID {me?.discord_id||'…'}</span></header><div className="cc-content" key={page}>{content}</div></div>{profile&&<ProfileModal data={profile} close={()=>setProfile(undefined)}/>}</div>;
 }
 
 function NotFound() { return <main className="not-found"><a className="brand" href="/">PHOENIX <i>ORDER</i></a><div className="not-found-art"><span>404</span><svg viewBox="0 0 160 160" aria-hidden="true"><path d="M80 145c-9-24-8-42 0-60 8 18 9 36 0 60Zm0-60C54 71 38 53 30 25c24 9 41 22 50 43C89 47 106 34 130 25c-8 28-24 46-50 60" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/></svg></div><p className="eyebrow">OFF COURSE, NOT LOST</p><h1>This page has<br/><em>burned away.</em></h1><p>The address may have changed or the page may no longer exist.</p><a className="button" href="/">Return to Phoenix Order</a></main>; }

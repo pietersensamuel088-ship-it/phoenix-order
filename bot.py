@@ -64,6 +64,10 @@ class BotConfig:
     loa_application_channel_id: int | None
     loa_log_channel_id: int | None
     audit_log_channel_id: int
+    blacklist_removal_log_channel_id: int
+    loa_action_log_channel_id: int
+    base_change_log_channel_id: int
+    purge_log_channel_id: int
     loa_role_id: int | None
     phoenix_logo_url: str
     command_prefix: str
@@ -82,6 +86,10 @@ config = BotConfig(
     loa_application_channel_id=optional_int_env("LOA_APPLICATION_CHANNEL_ID"),
     loa_log_channel_id=optional_int_env("LOA_LOG_CHANNEL_ID"),
     audit_log_channel_id=optional_int_env("AUDIT_LOG_CHANNEL_ID") or 1555890491973963907,
+    blacklist_removal_log_channel_id=optional_int_env("BLACKLIST_REMOVAL_LOG_CHANNEL_ID") or 1555974203449024582,
+    loa_action_log_channel_id=optional_int_env("LOA_ACTION_LOG_CHANNEL_ID") or 1555974271367389255,
+    base_change_log_channel_id=optional_int_env("BASE_CHANGE_LOG_CHANNEL_ID") or 1555974339675947170,
+    purge_log_channel_id=optional_int_env("PURGE_LOG_CHANNEL_ID") or 1555974711446609990,
     loa_role_id=optional_int_env("LOA_ROLE_ID"),
     phoenix_logo_url=os.getenv("PHOENIX_LOGO_URL", ""),
     command_prefix=os.getenv("COMMAND_PREFIX", "!"),
@@ -873,6 +881,18 @@ async def audit_member_label(guild: discord.Guild, member_id: int | None) -> str
     return f"{member.mention}\n`{member.display_name}` · `{member.id}`"
 
 
+def audit_channel_for(action: str) -> int:
+    if action.startswith("blacklist_remove") or action == "blacklist_removed":
+        return config.blacklist_removal_log_channel_id
+    if action.startswith("loa_"):
+        return config.loa_action_log_channel_id
+    if action.startswith("base_"):
+        return config.base_change_log_channel_id
+    if action == "channel_purged":
+        return config.purge_log_channel_id
+    return config.audit_log_channel_id
+
+
 @tasks.loop(seconds=8)
 async def deliver_audit_logs() -> None:
     """Deliver database-backed audit events slowly enough to avoid channel spam."""
@@ -881,13 +901,10 @@ async def deliver_audit_logs() -> None:
     guild = bot.get_guild(config.guild_id)
     if guild is None:
         return
-    try:
-        channel = await get_messageable_channel(guild, config.audit_log_channel_id)
-    except (discord.NotFound, discord.Forbidden, discord.HTTPException, discord.InvalidData, TypeError) as exc:
-        logger.error("Audit channel %s is unavailable: %s", config.audit_log_channel_id, exc)
-        return
     for event in await bot_sync.pending_audits():
         try:
+            channel_id = audit_channel_for(event["action"])
+            channel = await get_messageable_channel(guild, channel_id)
             embed = discord.Embed(
                 title=f"Phoenix Order Audit · {event['reference']}",
                 description=f"**{event['action'].replace('_', ' ').title()}**",
@@ -895,7 +912,11 @@ async def deliver_audit_logs() -> None:
                 timestamp=datetime.now(timezone.utc),
             )
             embed.add_field(name="Actor", value=await audit_member_label(guild, event["actor_id"]), inline=True)
-            embed.add_field(name="Target", value=await audit_member_label(guild, event["target_id"]), inline=True)
+            target = await audit_member_label(guild, event["target_id"])
+            if event["action"] == "channel_purged" and event["new"]:
+                purged_channel = event["new"].get("channel_id")
+                target = f"<#{purged_channel}>\n`{event['new'].get('channel_name', 'Unknown channel')}` · `{purged_channel}`"
+            embed.add_field(name="Target", value=target, inline=True)
             embed.add_field(name="Reason", value=(event["reason"] or "No reason recorded")[:1024], inline=False)
             if event["old"] is not None:
                 embed.add_field(name="Previous", value=audit_value(event["old"]), inline=False)
@@ -905,7 +926,7 @@ async def deliver_audit_logs() -> None:
             message = await channel.send(embed=embed)
             await bot_sync.finish_audit(event["id"], message.id)
         except Exception as exc:
-            logger.exception("Failed to deliver audit event %s", event["id"])
+            logger.exception("Failed to deliver audit event %s to channel %s", event["id"], audit_channel_for(event["action"]))
             await bot_sync.finish_audit(event["id"], error=str(exc)[:1000])
 
 
@@ -1265,6 +1286,68 @@ async def blacklist(
         f"Blacklist posted in <#{config.blacklist_channel_id}>.",
         ephemeral=True,
     )
+
+
+@bot.tree.command(name="purge", description="Permanently remove every message from a text channel.", guild=COMMAND_GUILD)
+@app_commands.describe(
+    confirm="You must select True to confirm permanent deletion.",
+    channel="Channel to clear; defaults to the current channel.",
+    reason="Reason recorded in the Phoenix Order purge audit log.",
+)
+@app_commands.checks.has_permissions(administrator=True)
+@app_commands.checks.bot_has_permissions(manage_messages=True, read_message_history=True)
+@app_commands.checks.cooldown(1, 30.0, key=lambda interaction: interaction.user.id)
+async def purge(
+    interaction: discord.Interaction,
+    confirm: bool,
+    channel: discord.TextChannel | None = None,
+    reason: app_commands.Range[str, 3, 500] = "Administrative channel cleanup",
+) -> None:
+    if not interaction.guild:
+        await interaction.response.send_message("This command can only be used inside the server.", ephemeral=True)
+        return
+    if not confirm:
+        await interaction.response.send_message("Purge cancelled. Run the command again with Confirm set to True.", ephemeral=True)
+        return
+    target = channel or interaction.channel
+    if not isinstance(target, discord.TextChannel) or target.guild.id != interaction.guild.id:
+        await interaction.response.send_message("Select a text channel from this server.", ephemeral=True)
+        return
+
+    await interaction.response.defer(thinking=True, ephemeral=True)
+    deleted = await target.purge(
+        limit=None,
+        reason=f"Phoenix Order purge by {interaction.user} ({interaction.user.id}): {reason}",
+    )
+    if bot_sync:
+        await bot_sync.log(
+            "channel_purged",
+            interaction.user.id,
+            None,
+            reason,
+            None,
+            {"channel_id": target.id, "channel_name": target.name, "deleted_messages": len(deleted)},
+        )
+    await interaction.followup.send(
+        f"Deleted {len(deleted)} messages from {target.mention}. Audit delivery queued for <#{config.purge_log_channel_id}>.",
+        ephemeral=True,
+    )
+
+
+@purge.error
+async def purge_error(interaction: discord.Interaction, error: app_commands.AppCommandError) -> None:
+    if isinstance(error, app_commands.MissingPermissions):
+        message = "Only members with the Discord Administrator permission can use `/purge`."
+    elif isinstance(error, app_commands.BotMissingPermissions):
+        message = "The bot needs Manage Messages and Read Message History in that channel."
+    elif isinstance(error, app_commands.CommandOnCooldown):
+        message = f"Please wait {error.retry_after:.0f} seconds before using `/purge` again."
+    else:
+        raise error
+    if interaction.response.is_done():
+        await interaction.followup.send(message, ephemeral=True)
+    else:
+        await interaction.response.send_message(message, ephemeral=True)
 
 
 @base.error

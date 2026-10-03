@@ -12,7 +12,16 @@ Phoenix Order connects the existing `discord.py` bot, a FastAPI API, PostgreSQL,
 2. Set `WEB_PORT` to an unused port, for example `8092`.
 3. Set `AUDIT_LOG_CHANNEL_ID=1555890491973963907`.
 4. Set `RATE_LIMIT_STORAGE_URI=redis://redis:6379/0`.
-5. Start or update the stack:
+5. Set the dedicated action log channels:
+
+```env
+BLACKLIST_REMOVAL_LOG_CHANNEL_ID=1555974203449024582
+LOA_ACTION_LOG_CHANNEL_ID=1555974271367389255
+BASE_CHANGE_LOG_CHANNEL_ID=1555974339675947170
+PURGE_LOG_CHANNEL_ID=1555974711446609990
+```
+
+6. Start or update the stack:
 
 ```sh
 docker compose up -d --build
@@ -40,6 +49,8 @@ Use `/configurerank` to make existing Discord roles into Phoenix ranks. Higher `
 Staff can add, amend, and remove blacklist records; create, amend, and end LOAs; and update Base Information from the Command Center. The bot updates the original linked Discord embed whenever possible. Each action is stored with its old and new values and is sent to the audit channel with a generated reference such as `PO-AUD-000123`, the Discord actor name, and their Discord ID.
 
 Audit delivery is durable, batched, rate-limited, and retried up to five times. The audit channel must allow the bot to view it, send messages, and embed links.
+
+Blacklist removals, LOA actions, Base changes, and channel purges are routed to their dedicated channel IDs. Other events continue to use `AUDIT_LOG_CHANNEL_ID`. `/purge` requires Discord Administrator, an explicit `confirm:true`, and has a per-admin cooldown. The bot needs Manage Messages and Read Message History in any channel it purges.
 
 ## Backups and restore
 

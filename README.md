@@ -4,7 +4,7 @@ Phoenix Order connects the existing `discord.py` bot, a FastAPI API, PostgreSQL,
 
 ## Existing bot functionality retained
 
-`bot.py` remains the entry point. It preserves `/base`, `/updatebase`, `/postloa`, `/looksteam`, `/blacklist`, welcome embeds, Steam enrichment, persistent LOA buttons and expiry, and the existing JSON state files. The website uses the same bot and Steam integration; it does not create a second bot.
+`bot.py` remains the entry point. It preserves `/base`, `/updatebase`, `/postloa`, `/looksteam`, `/blacklist`, `/spin` (wheel-of-names links from a voice channel, role, or the whole server), welcome embeds, Steam enrichment, persistent LOA buttons and expiry, and the existing JSON state files. The website uses the same bot and Steam integration; it does not create a second bot.
 
 ## Deploy
 

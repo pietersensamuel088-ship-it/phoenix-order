@@ -71,6 +71,22 @@ Test restores against a separate database first.
 
 Run Docker Compose inside a Debian or Ubuntu VM. Keep PostgreSQL and Redis internal to Docker; expose only the web service. When adding a domain, set `FRONTEND_ORIGIN`, `PUBLIC_APP_URL`, `DISCORD_REDIRECT_URI`, and `COOKIE_SECURE=true`, then put Caddy, Nginx, or Traefik in front for HTTPS.
 
+## Cloudflare Tunnel (`phoenix.sa1nt.xyz`)
+
+The Compose stack includes a `cloudflared` connector. Create a remotely managed tunnel in Cloudflare under **Networking → Tunnels**, then create a Published application route with hostname `phoenix.sa1nt.xyz` and service URL `http://web:80`. Cloudflare automatically creates the tunnel DNS record for the published hostname.
+
+Copy only the tunnel token (the long `eyJ...` value) into the server `.env`; never commit it:
+
+```env
+CLOUDFLARE_TUNNEL_TOKEN=replace-with-the-cloudflare-tunnel-token
+FRONTEND_ORIGIN=https://phoenix.sa1nt.xyz
+PUBLIC_APP_URL=https://phoenix.sa1nt.xyz
+DISCORD_REDIRECT_URI=https://phoenix.sa1nt.xyz/api/auth/callback
+COOKIE_SECURE=true
+```
+
+Add that exact HTTPS callback URL to the Discord application under **OAuth2 → Redirects**. Start the connector with `docker compose up -d cloudflared`, verify it with `docker compose logs --tail=100 cloudflared`, and then recreate `api` so it reads the production URLs. The tunnel makes an outbound connection, so port `8092` does not need to be forwarded through the router.
+
 ## Troubleshooting
 
 - If OAuth rejects a user, confirm they are in the guild, member sync has completed, and their configured rank has staff access.

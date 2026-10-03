@@ -809,6 +809,11 @@ async def base(interaction: discord.Interaction) -> None:
         return
 
     if not config.base_information_channel_id:
+        if bot_sync:
+            await bot_sync.record_base_info(
+                asdict(load_base_info()), interaction.user.id, "/base", "failed",
+                error="BASE_INFORMATION_CHANNEL_ID is not set in the bot .env file.",
+            )
         await interaction.response.send_message(
             "BASE_INFORMATION_CHANNEL_ID is not set in the bot .env file.",
             ephemeral=True,
@@ -816,7 +821,15 @@ async def base(interaction: discord.Interaction) -> None:
         return
 
     info = load_base_info()
-    action = await post_or_update_base_embed(interaction.guild, info)
+    try:
+        action = await post_or_update_base_embed(interaction.guild, info)
+    except (discord.Forbidden, discord.HTTPException, TypeError, RuntimeError) as error:
+        if bot_sync:
+            await bot_sync.record_base_info(asdict(info), interaction.user.id, "/base", "failed", error=str(error))
+        await interaction.response.send_message(f"Could not post the base embed: {error}", ephemeral=True)
+        return
+    if bot_sync:
+        await bot_sync.record_base_info(asdict(info), interaction.user.id, "/base", action)
 
     await interaction.response.send_message(
         f"Phoenix Order base information {action} in <#{config.base_information_channel_id}>.",
@@ -845,6 +858,7 @@ async def updatebase(
         return
 
     info = load_base_info()
+    previous_info = asdict(info)
     if party_name is not None:
         info.party_name = party_name
     if party_password is not None:
@@ -858,12 +872,17 @@ async def updatebase(
 
     try:
         action = await post_or_update_base_embed(interaction.guild, info)
-    except RuntimeError as error:
+    except (discord.Forbidden, discord.HTTPException, TypeError, RuntimeError) as error:
+        if bot_sync:
+            await bot_sync.record_base_info(asdict(info), interaction.user.id, "/updatebase", "failed", previous_info, str(error))
         await interaction.response.send_message(
             str(error),
             ephemeral=True,
         )
         return
+
+    if bot_sync:
+        await bot_sync.record_base_info(asdict(info), interaction.user.id, "/updatebase", action, previous_info)
 
     if action == "updated":
         message = "Phoenix Order base information updated."

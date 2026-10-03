@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from .config import settings
 from .db import get_session
-from .models import Announcement, AuditLog, Blacklist, DiscordRole, Loa, ManagedAction, Member, Rank
+from .models import Announcement, AuditLog, Blacklist, DiscordRole, Loa, ManagedAction, Member, Rank, Setting
 
 cfg = settings(); serializer = URLSafeTimedSerializer(cfg.session_secret, salt="phoenix-session")
 limiter = Limiter(key_func=get_remote_address)
@@ -166,6 +166,17 @@ async def discord_roles(user:dict=Depends(require("admin")),db:AsyncSession=Depe
     rows=(await db.scalars(select(DiscordRole).order_by(DiscordRole.position.desc()))).all()
     rank_ids=set((await db.scalars(select(Rank.discord_role_id).where(Rank.active.is_(True)))).all())
     return [{"role_id":str(r.discord_role_id),"name":r.name,"position":r.position,"color":r.color,"managed":r.managed,"is_rank":r.discord_role_id in rank_ids} for r in rows]
+
+@app.get("/api/base-info")
+async def base_info(user:dict=Depends(current_user),db:AsyncSession=Depends(get_session)):
+    setting=await db.get(Setting,"base_info")
+    events=(await db.scalars(select(AuditLog).where(AuditLog.action.in_(["base_command","base_updated"])).order_by(AuditLog.created_at.desc()).limit(100))).all()
+    actor_ids={x.actor_id for x in events if x.actor_id}
+    actors={}
+    if actor_ids:
+        people=(await db.scalars(select(Member).where(Member.discord_id.in_(actor_ids)))).all()
+        actors={p.discord_id:{"username":p.username,"display_name":p.display_name,"avatar_url":p.avatar_url} for p in people}
+    return {"info":setting.value if setting else None,"events":[{"id":e.id,"command":(e.new_value or {}).get("diagnostics",{}).get("command"),"operation":(e.new_value or {}).get("diagnostics",{}).get("operation"),"actor_id":str(e.actor_id) if e.actor_id else None,"actor":actors.get(e.actor_id),"old":e.old_value,"new":(e.new_value or {}).get("info"),"diagnostics":(e.new_value or {}).get("diagnostics",{}),"reason":e.reason,"at":e.created_at} for e in events]}
 
 @app.put("/api/ranks/{role_id}")
 async def upsert_rank(role_id:int,data:RankPayload,user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):

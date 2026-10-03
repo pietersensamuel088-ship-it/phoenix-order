@@ -2,7 +2,7 @@
 from datetime import datetime, timezone
 from sqlalchemy import select
 from .db import SessionLocal
-from .models import ActionStatus, AuditLog, Blacklist, DiscordRole, Loa, ManagedAction, Member, Rank
+from .models import ActionStatus, AuditLog, Blacklist, DiscordRole, Loa, ManagedAction, Member, Rank, Setting
 
 
 def member_payload(member) -> dict:
@@ -50,6 +50,20 @@ async def mark_left(member_id: int) -> None:
 async def log(action: str, actor_id: int | None, target_id: int | None, reason: str | None, old=None, new=None) -> None:
     async with SessionLocal() as db:
         db.add(AuditLog(action=action, actor_id=actor_id, target_id=target_id, reason=reason, old_value=old, new_value=new))
+        await db.commit()
+
+
+async def record_base_info(info: dict, actor_id: int, command: str, operation: str, previous: dict | None = None, error: str | None = None) -> None:
+    """Persist the bot's base embed state and command diagnostics for staff UI."""
+    async with SessionLocal() as db:
+        setting = await db.get(Setting, "base_info")
+        if operation != "failed":
+            if setting is None:
+                db.add(Setting(key="base_info", value=info))
+            else:
+                setting.value = info
+        event = {"command": command, "operation": operation, "channel_id": info.get("channel_id"), "message_id": info.get("message_id"), "updated_by": info.get("updated_by"), "updated_at": info.get("updated_at"), "error": error}
+        db.add(AuditLog(action="base_command" if command == "/base" else "base_updated", actor_id=actor_id, target_id=None, old_value=previous, new_value={"info": info, "diagnostics": event}, reason=error or f"Executed {command}"))
         await db.commit()
 
 

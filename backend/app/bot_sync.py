@@ -1,8 +1,9 @@
 """Database bridge used only by the Discord bot; it never contains web credentials."""
+import secrets
 from datetime import datetime, timezone
 from sqlalchemy import select, text
 from .db import SessionLocal
-from .models import ActionStatus, AuditLog, Blacklist, DiscordRole, Loa, ManagedAction, Member, Rank, Setting
+from .models import ActionStatus, AuditLog, Blacklist, DiscordRole, Loa, ManagedAction, Member, Rank, Setting, Wheel
 
 
 def member_payload(member) -> dict:
@@ -154,4 +155,30 @@ async def configure_rank(role_id: int, name: str, position: int, staff_access: b
         else:
             rank.name, rank.position, rank.staff_access, rank.permissions, rank.active = name, position, staff_access, permissions, True
         db.add(AuditLog(action="rank_configured", actor_id=actor_id, target_id=None, old_value=None, new_value={"role_id":role_id,"position":position}, reason=None))
+        await db.commit()
+
+
+async def create_wheel(names: list[str], title: str, source: str, actor_id: int | None) -> str:
+    """Save a giveaway wheel and return its public ID for the /wheel/<id> link."""
+    async with SessionLocal() as db:
+        wheel_id = secrets.token_urlsafe(6)
+        db.add(Wheel(id=wheel_id, title=title[:200], names=names, source=source, created_by=actor_id))
+        await db.commit()
+        return wheel_id
+
+
+async def sync_voice_channels(guild) -> None:
+    """Mirror who is in each voice channel so the Giveaway page can load them."""
+    channels = [
+        {"id": str(channel.id), "name": channel.name,
+         "members": [{"id": str(m.id), "name": m.display_name} for m in channel.members if not m.bot]}
+        for channel in sorted(guild.voice_channels + guild.stage_channels, key=lambda c: c.position)
+    ]
+    value = {"channels": channels, "updated_at": datetime.now(timezone.utc).isoformat()}
+    async with SessionLocal() as db:
+        setting = await db.get(Setting, "voice_channels")
+        if setting is None:
+            db.add(Setting(key="voice_channels", value=value))
+        else:
+            setting.value = value
         await db.commit()

@@ -1,14 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
+import { WheelOfNames } from './wheel';
 
 type Row = Record<string, any>;
 const navSections = [
   { label: 'Overview', items: ['Dashboard', 'Members'] },
-  { label: 'Operations', items: ['Elevate', 'Demotions', 'Blacklist', 'LOA', 'Base Info'] },
+  { label: 'Operations', items: ['Elevate', 'Demotions', 'Blacklist', 'LOA', 'Base Info', 'Giveaway'] },
   { label: 'Administration', items: ['Ranks', 'Discord Roles', 'Announcements', 'Audit Logs', 'Settings'] },
 ];
-const navIcons:Record<string,string>={Dashboard:'◈',Members:'◎',Elevate:'↑',Demotions:'↓',Blacklist:'⊘',LOA:'◷',Ranks:'◆','Discord Roles':'◇','Base Info':'⌂',Announcements:'◉','Audit Logs':'≡',Settings:'⚙'};
+const navIcons:Record<string,string>={Dashboard:'◈',Members:'◎',Elevate:'↑',Demotions:'↓',Blacklist:'⊘',LOA:'◷',Ranks:'◆','Discord Roles':'◇','Base Info':'⌂',Giveaway:'✺',Announcements:'◉','Audit Logs':'≡',Settings:'⚙'};
 const pretty = (s: string) => s.replaceAll('_', ' ').replace(/\b\w/g, c => c.toUpperCase());
 const date = (s: any) => s ? new Date(s).toLocaleString() : '—';
 async function api(path: string, init: RequestInit = {}) {
@@ -92,6 +93,26 @@ function BaseInfoPage() {
   return <><Header title="Base information" subtitle="Current Discord base embed, command history, and delivery diagnostics."/>{error&&<p className="error-text">{error}</p>}{info?<div className="base-card"><div className="base-card-head"><span className="eyebrow">CURRENT EMBED</span><span className="status-pill">{info.message_id?'MESSAGE LINKED':'NOT POSTED'}</span></div><h3>{info.party_name}</h3><div className="base-values"><article><small>Party password</small><b>{info.party_password}</b></article><article><small>Base location</small><b>{info.base_location}</b></article><article><small>Last updated by</small><b>{info.updated_by||'Phoenix Order Bot'}</b></article><article><small>Last update</small><b>{info.updated_at||'Unknown'}</b></article></div><div className="debug-row"><span>Channel ID <code>{info.channel_id||'Not recorded'}</code></span><span>Message ID <code>{info.message_id||'Not recorded'}</code></span></div><button className="secondary" onClick={()=>setEditing(!editing)}>{editing?'Close editor':'Edit base information'}</button>{editing&&<form className="form compact" onSubmit={save}><input required value={form.party_name} onChange={e=>setForm({...form,party_name:e.target.value})} placeholder="Party name"/><input required value={form.party_password} onChange={e=>setForm({...form,party_password:e.target.value})} placeholder="Party password"/><input required value={form.base_location} onChange={e=>setForm({...form,base_location:e.target.value})} placeholder="Base location"/><textarea required minLength={3} value={form.reason} onChange={e=>setForm({...form,reason:e.target.value})} placeholder="Reason for this change"/><button>Queue Discord update</button></form>}</div>:!error&&<div className="empty-state"><h3>Waiting for bot sync</h3><p>Run <code>/base</code> or <code>/updatebase</code> once after deploying this update. The bot will record the current embed and command details here.</p></div>}<section className="base-history"><h2>Command history and diagnostics</h2>{events.length?events.map((event:Row)=><article className="base-event" key={event.id}><header><b>{event.command||'Base command'}</b><span className={`status-pill ${event.operation==='failed'?'error':''}`}>{event.operation||'recorded'}</span><time>{date(event.at)}</time></header><p>Used by <strong>{event.actor?.display_name||event.actor?.username||'Discord member'}</strong> · ID <code>{event.actor_id||'unknown'}</code></p>{event.old&&<details><summary>Previous values</summary><pre>{JSON.stringify(event.old,null,2)}</pre></details>}<details><summary>Embed and delivery details</summary><pre>{JSON.stringify({info:event.new,diagnostics:event.diagnostics},null,2)}</pre></details>{event.diagnostics?.error&&<p className="error-text">{event.diagnostics.error}</p>}</article>):<p>No base command history recorded yet.</p>}</section></>;
 }
 
+const shareWheel=async(title:string,names:string[])=>`${location.origin}/wheel/${(await api('/wheels',{method:'POST',body:JSON.stringify({title,names})})).id}`;
+
+function GiveawayPage() {
+  const [wheels,setWheels]=useState<Row[]>([]),[current,setCurrent]=useState<Row>({id:'new',title:'Giveaway wheel',names:[]});
+  const load=()=>api('/wheels').then(setWheels).catch(()=>{}); useEffect(()=>{load()},[]);
+  const open=async(id:string)=>{try{setCurrent(await api(`/wheels/${id}`))}catch(e:any){alert(e.message)}};
+  const [voice,setVoice]=useState<Row>({channels:[]}),[channelId,setChannelId]=useState('');
+  const loadVoice=()=>api('/voice-channels').then((value:Row)=>{setVoice(value);setChannelId(old=>old||(value.channels.find((c:Row)=>/gang\s*meeting/i.test(c.name))||value.channels[0])?.id||'')}).catch(()=>{});
+  useEffect(()=>{loadVoice()},[]);
+  const channel=voice.channels.find((c:Row)=>c.id===channelId);
+  const fromVoice=async()=>{const fresh=await api('/voice-channels');setVoice(fresh);const live=fresh.channels.find((c:Row)=>c.id===channelId);if(!live)return alert('Voice channel not found.');if(!live.members.length)return alert(`Nobody is in ${live.name} right now.`);setCurrent({id:`voice-${live.id}-${Date.now()}`,title:`Voice: ${live.name}`,names:live.members.map((m:Row)=>m.name)})};
+  return <><Header title="Giveaway" subtitle="Spin a wheel of names. Wheels created with /spin in Discord appear here."/><div className="voice-picker"><label>Names from a voice channel<select value={channelId} onChange={e=>setChannelId(e.target.value)} onFocus={loadVoice}>{voice.channels.length?voice.channels.map((c:Row)=><option key={c.id} value={c.id}>{c.name} ({c.members.length})</option>):<option value="">No voice channels synced yet</option>}</select></label><button onClick={fromVoice} disabled={!channelId}>Load {channel?channel.members.length:0} names</button>{voice.updated_at&&<small>Updated {date(voice.updated_at)}</small>}</div><WheelOfNames key={current.id} initialNames={current.names} initialTitle={current.title} onShare={async(title,names)=>{const link=await shareWheel(title,names);load();return link}}/><section className="wheel-recent"><h2>Recent wheels</h2>{wheels.length?<div className="activity">{wheels.map(w=><article key={w.id}><b>{w.title}</b><span>{w.count} names · {w.source==='discord'?'From /spin':'Saved on website'}</span><small>{date(w.created_at)} · <button className="secondary" onClick={()=>open(w.id)}>Load</button> <a href={`/wheel/${w.id}`} target="_blank" rel="noreferrer">Open</a></small></article>)}</div>:<p>No wheels yet. Use <code>/spin</code> in Discord or share a wheel from here.</p>}</section></>;
+}
+
+function WheelPage({ id }: { id?: string }) {
+  const [wheel,setWheel]=useState<Row|undefined>(id?undefined:{id:'new',title:'Giveaway wheel',names:[]}),[error,setError]=useState('');
+  useEffect(()=>{if(id)api(`/wheels/${id}`).then(setWheel).catch((e:any)=>setError(e.message))},[id]);
+  return <main className="wheel-page"><nav><a className="brand" href="/">PHOENIX <i>ORDER</i></a><div className="links"><a href="/">Home</a></div></nav>{error?<section><h2>Wheel not found</h2><p>{error}</p></section>:wheel?<WheelOfNames initialNames={wheel.names} initialTitle={wheel.title}/>:<p>Loading wheel…</p>}</main>;
+}
+
 function Dashboard({ stats }: { stats:Row }) { return <><Header title="Command overview" subtitle="Live Discord-synchronized operational status."/><div className="stats">{['members','online_members','active_loas','active_blacklists','recent_promotions','recent_demotions'].map(key=><article key={key}><strong>{stats[key]??'—'}</strong><span>{pretty(key)}</span></article>)}</div><Activity items={stats.activity||[]}/></>; }
 
 function CommandCenter() {
@@ -110,6 +131,7 @@ function CommandCenter() {
   else if(page==='Ranks') content=<Table title="Phoenix Order rank hierarchy" rows={data.ranks||[]} columns={['name','role_id','position','staff_access','permissions']}/>;
   else if(page==='Discord Roles') content=<Table title="Synced Discord roles" rows={data.roles||[]} columns={['name','role_id','position','managed','is_rank']}/>;
   else if(page==='Base Info') content=<BaseInfoPage/>;
+  else if(page==='Giveaway') content=<GiveawayPage/>;
   else if(page==='Announcements') content=<AnnouncementsPage/>;
   else if(page==='Audit Logs') content=<Table title="Audit log" rows={data.audit||[]} columns={['action','actor_id','target_id','reason','at']}/>;
   else content=<><Header title="Settings" subtitle="Staff permissions come from configured Discord ranks."/><pre>{JSON.stringify(me,null,2)}</pre></>;
@@ -118,5 +140,5 @@ function CommandCenter() {
 
 function NotFound() { return <main className="not-found"><a className="brand" href="/">PHOENIX <i>ORDER</i></a><div className="not-found-art"><span>404</span><svg viewBox="0 0 160 160" aria-hidden="true"><path d="M80 145c-9-24-8-42 0-60 8 18 9 36 0 60Zm0-60C54 71 38 53 30 25c24 9 41 22 50 43C89 47 106 34 130 25c-8 28-24 46-50 60" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/></svg></div><p className="eyebrow">OFF COURSE, NOT LOST</p><h1>This page has<br/><em>burned away.</em></h1><p>The address may have changed or the page may no longer exist.</p><a className="button" href="/">Return to Phoenix Order</a></main>; }
 
-function App() { const path=location.pathname.replace(/\/+$/,'')||'/'; if(path==='/')return <PublicPage/>; if(path==='/command-center')return <CommandCenter/>; return <NotFound/>; }
+function App() { const path=location.pathname.replace(/\/+$/,'')||'/'; if(path==='/')return <PublicPage/>; if(path==='/command-center')return <CommandCenter/>; const wheel=path.match(/^\/wheel(?:\/([\w-]+))?$/); if(wheel)return <WheelPage id={wheel[1]}/>; return <NotFound/>; }
 createRoot(document.getElementById('root')!).render(<App/>);

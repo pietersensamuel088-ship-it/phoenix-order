@@ -1,9 +1,11 @@
 from datetime import datetime, timezone
 from urllib.parse import urlencode
+import secrets
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from itsdangerous import BadSignature, URLSafeTimedSerializer
+from typing import Annotated
 from pydantic import BaseModel, Field
 from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
@@ -13,7 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from .config import settings
 from .db import get_session
-from .models import Announcement, AuditLog, Blacklist, DiscordRole, Loa, ManagedAction, Member, Rank, Setting
+from .models import Announcement, AuditLog, Blacklist, DiscordRole, Loa, ManagedAction, Member, Rank, Setting, Wheel
 
 cfg = settings(); serializer = URLSafeTimedSerializer(cfg.session_secret, salt="phoenix-session")
 def rate_limit_key(request: Request) -> str:
@@ -67,6 +69,9 @@ class BaseInfoUpdate(BaseModel):
     party_password: str | None = Field(default=None, min_length=1, max_length=150)
     base_location: str | None = Field(default=None, min_length=1, max_length=200)
     reason: str = Field(min_length=3, max_length=1000)
+class WheelPayload(BaseModel):
+    title: str = Field(default="Giveaway wheel", min_length=1, max_length=200)
+    names: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(min_length=1, max_length=1000)
 
 async def add_audit(db: AsyncSession, action: str, actor_id: int, target_id: int | None = None, old=None, new=None, reason: str | None = None) -> AuditLog:
     row=AuditLog(action=action,actor_id=actor_id,target_id=target_id,old_value=old,new_value=new,reason=reason)
@@ -337,3 +342,31 @@ async def delete_announcement(announcement_id:int,user:dict=Depends(require("adm
     row=await db.get(Announcement,announcement_id)
     if not row: raise HTTPException(404,"Announcement not found")
     old={"id":row.id,"title":row.title,"published":row.published}; await db.delete(row); audit=await add_audit(db,"announcement_deleted",user["id"],old=old,reason="Announcement deleted"); await db.commit(); return {"audit_id":audit.reference}
+
+
+def wheel_payload(row: Wheel) -> dict:
+    return {"id":row.id,"title":row.title,"names":row.names,"source":row.source,"created_by":str(row.created_by) if row.created_by else None,"created_at":row.created_at}
+
+@app.get("/api/voice-channels")
+async def voice_channels(user:dict=Depends(current_user),db:AsyncSession=Depends(get_session)):
+    """Voice channel occupancy mirrored by the bot (the website has no Discord connection)."""
+    setting=await db.get(Setting,"voice_channels")
+    return setting.value if setting else {"channels":[],"updated_at":None}
+
+@app.get("/api/wheels")
+async def wheels(user:dict=Depends(current_user),db:AsyncSession=Depends(get_session)):
+    rows=(await db.scalars(select(Wheel).order_by(Wheel.created_at.desc()).limit(25))).all()
+    return [{**wheel_payload(r),"names":None,"count":len(r.names or [])} for r in rows]
+
+@app.get("/api/wheels/{wheel_id}")
+async def wheel(wheel_id:str,db:AsyncSession=Depends(get_session)):
+    """Public on purpose: anyone clicking a /spin link in Discord can open the wheel."""
+    row=await db.get(Wheel,wheel_id)
+    if not row: raise HTTPException(404,"Wheel not found")
+    return wheel_payload(row)
+
+@app.post("/api/wheels",status_code=201)
+@limiter.limit("20/minute")
+async def create_wheel(request:Request,data:WheelPayload,user:dict=Depends(current_user),db:AsyncSession=Depends(get_session)):
+    row=Wheel(id=secrets.token_urlsafe(6),title=data.title,names=data.names,source="website",created_by=user["id"])
+    db.add(row); await db.commit(); await db.refresh(row); return wheel_payload(row)

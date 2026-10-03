@@ -1001,6 +1001,7 @@ async def on_ready() -> None:
         if live_guild:
             if bot_sync:
                 await bot_sync.sync_roles(live_guild)
+                await bot_sync.sync_voice_channels(live_guild)
             for member in live_guild.members:
                 await sync_member_to_platform(member)
 
@@ -1034,6 +1035,38 @@ async def on_member_update(before: discord.Member, after: discord.Member) -> Non
 async def on_member_remove(member: discord.Member) -> None:
     if bot_sync:
         await bot_sync.mark_left(member.id)
+
+
+async def sync_voice_to_platform(guild: discord.Guild) -> None:
+    if bot_sync and guild.id == config.guild_id:
+        try:
+            await bot_sync.sync_voice_channels(guild)
+        except Exception:
+            logger.exception("Could not sync voice channels")
+
+
+@bot.event
+async def on_voice_state_update(member: discord.Member, before: discord.VoiceState, after: discord.VoiceState) -> None:
+    if before.channel != after.channel:
+        await sync_voice_to_platform(member.guild)
+
+
+@bot.event
+async def on_guild_channel_create(channel: discord.abc.GuildChannel) -> None:
+    if isinstance(channel, (discord.VoiceChannel, discord.StageChannel)):
+        await sync_voice_to_platform(channel.guild)
+
+
+@bot.event
+async def on_guild_channel_update(before: discord.abc.GuildChannel, after: discord.abc.GuildChannel) -> None:
+    if isinstance(after, (discord.VoiceChannel, discord.StageChannel)):
+        await sync_voice_to_platform(after.guild)
+
+
+@bot.event
+async def on_guild_channel_delete(channel: discord.abc.GuildChannel) -> None:
+    if isinstance(channel, (discord.VoiceChannel, discord.StageChannel)):
+        await sync_voice_to_platform(channel.guild)
 
 
 @bot.event

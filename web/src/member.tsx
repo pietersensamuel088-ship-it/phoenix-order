@@ -5,6 +5,7 @@ import { navigate, linkHandler } from './router';
 
 const date = (s: any) => s ? new Date(s).toLocaleString() : '—';
 const dateShort = (s: any) => s ? new Date(s).toLocaleDateString() : '—';
+const pretty = (s: string) => String(s || '').replaceAll('_', ' ').replace(/\b\w/g, c => c.toUpperCase());
 const statusDot: Record<string, string> = { online: '#23a559', idle: '#f0b232', dnd: '#f23f43', offline: '#80848e' };
 const statusLabel: Record<string, string> = { online: 'Online', idle: 'Idle', dnd: 'Do Not Disturb', offline: 'Offline' };
 
@@ -255,13 +256,20 @@ function FormsPage() {
   const [replying, setReplying] = useState<number | null>(null);
 
   const loadTickets = () => {
-    api('/member/tickets').then(rows => {
-      setTickets(rows);
-      if (rows.length && tab !== 'create') setTab('history');
-    }).catch(() => {});
+    api('/member/tickets')
+      .then(rows => {
+        if (Array.isArray(rows)) setTickets(rows);
+      })
+      .catch(() => {});
   };
 
-  useEffect(() => { loadTickets(); }, []);
+  useEffect(() => {
+    loadTickets();
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') loadTickets();
+    }, 6000);
+    return () => window.clearInterval(interval);
+  }, []);
 
   const handleCategoryChange = (cat: string) => {
     setCategory(cat);

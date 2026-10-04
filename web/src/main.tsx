@@ -575,6 +575,7 @@ function TicketsPage({ rows, canAdmin, reload }: { rows: Row[]; canAdmin: boolea
   const [busy, setBusy] = useState<number | null>(null);
 
   const filtered = useMemo(() => {
+    if (!Array.isArray(rows)) return [];
     return rows.filter(t => {
       if (category !== 'all' && t.category !== category) return false;
       if (status !== 'all' && t.status !== status) return false;

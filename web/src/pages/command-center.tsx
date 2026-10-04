@@ -20,6 +20,7 @@ import { GiveawayPage } from './giveaway';
 import { AnnouncementsPage } from './announcements';
 import { AuditLogsPage } from './audit';
 import { SettingsPage } from './settings';
+import { GameAlertsPage } from './game-alerts';
 
 /** Same rule as the backend's `require()`: admin implies everything, loa.manage implies loa.read. */
 export const hasPermission = (permissions: string[] | undefined, permission: string) =>
@@ -127,6 +128,7 @@ export function CommandCenter({ path }: { path: string }) {
   else if (page === 'Base Info') content = <BaseInfoPage canEdit={can('admin')} />;
   else if (page === 'Giveaway') content = <GiveawayPage wheelId={param} />;
   else if (page === 'Announcements') content = <AnnouncementsPage members={data.members || []} ranks={data.ranks || []} />;
+  else if (page === 'Game Alerts') content = <GameAlertsPage canReset={can('admin')} />;
   else if (page === 'Audit Logs') content = <>{sourceError('audit')}<AuditLogsPage rows={data.audit || []} /></>;
   else content = <SettingsPage me={me} stats={data.stats || {}} reload={reload} />;
 

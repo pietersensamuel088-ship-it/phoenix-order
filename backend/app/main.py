@@ -5,7 +5,7 @@ import os
 import re
 import secrets
 import httpx
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from typing import Annotated
@@ -17,6 +17,7 @@ from slowapi.util import get_remote_address
 from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import undefer
 from .config import settings
 from .db import get_session
 from .permissions import granted_by_discord
@@ -87,6 +88,10 @@ class WheelPayload(BaseModel):
     title: str = Field(default="Giveaway wheel", min_length=1, max_length=200)
     names: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(min_length=1, max_length=1000)
     winners: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(default_factory=list, max_length=50)
+    prize: str | None = Field(default=None, max_length=200)
+class WheelUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    prize: str | None = Field(default=None, max_length=200)
 
 class TicketCreate(BaseModel):
     category: str = Field(pattern=r"^(report_player|report_officer|anonymous|general_ticket|suggestion|custom_request)$")
@@ -116,6 +121,7 @@ async def current_user(request: Request, db: AsyncSession = Depends(get_session)
     if not user: raise HTTPException(401, "Login required")
     # Roles come from the bot-synced member record, so Discord role changes apply without a new login.
     member = await db.get(Member, user["id"])
+    if member and member.left_at is not None: raise HTTPException(403, "You must be an active Phoenix Order member")
     if member: user = {**user, "roles": member.discord_roles or []}
     ranks = (await db.scalars(select(Rank).where(Rank.active.is_(True), Rank.discord_role_id.in_(user["roles"])))).all()
     highest = max(ranks, key=lambda r: r.position, default=None)
@@ -133,17 +139,25 @@ def require(permission: str):
 @app.get("/api/health")
 async def health(): return {"status":"ok"}
 
+OAUTH_STATE_COOKIE = "phoenix_oauth_state"
+
 @app.get("/api/auth/login")
-async def login():
-    query = urlencode({"client_id":cfg.discord_client_id,"redirect_uri":cfg.discord_redirect_uri,"response_type":"code","scope":"identify guilds.members.read"})
+async def login(response: Response):
+    # The state ties the Discord callback to this browser, so nobody can log a victim into their own account (login CSRF).
+    state = secrets.token_urlsafe(24)
+    response.set_cookie(OAUTH_STATE_COOKIE, state, httponly=True, secure=cfg.cookie_secure, samesite="lax", max_age=600, path="/api/auth")
+    query = urlencode({"client_id":cfg.discord_client_id,"redirect_uri":cfg.discord_redirect_uri,"response_type":"code","scope":"identify guilds.members.read","state":state})
     return {"url": f"https://discord.com/oauth2/authorize?{query}"}
 
 @app.get("/api/auth/callback")
 @limiter.limit("10/minute")
-async def callback(request: Request, code: str, db: AsyncSession = Depends(get_session)):
+async def callback(request: Request, code: str | None = None, state: str | None = None, db: AsyncSession = Depends(get_session)):
+    expected = request.cookies.get(OAUTH_STATE_COOKIE)
+    if not code or not state or not expected or not secrets.compare_digest(state, expected): raise HTTPException(400, "Login expired or was not started here. Please sign in again.")
     async with httpx.AsyncClient(timeout=10) as client:
         token = await client.post("https://discord.com/api/oauth2/token", data={"client_id":cfg.discord_client_id,"client_secret":cfg.discord_client_secret,"grant_type":"authorization_code","code":code,"redirect_uri":cfg.discord_redirect_uri})
-        token.raise_for_status(); access = token.json()["access_token"]
+        if token.status_code != 200: raise HTTPException(400, "Discord rejected the login. Please sign in again.")
+        access = token.json()["access_token"]
         headers={"Authorization":f"Bearer {access}"}
         identity=(await client.get("https://discord.com/api/users/@me",headers=headers)).json()
         member_response=await client.get(f"https://discord.com/api/users/@me/guilds/{cfg.discord_guild_id}/member",headers=headers)
@@ -162,6 +176,7 @@ async def callback(request: Request, code: str, db: AsyncSession = Depends(get_s
     await db.commit()
     response=Response(status_code=302,headers={"Location":cfg.public_app_url+redirect_path})
     response.set_cookie("phoenix_session",serializer.dumps({"id":int(identity["id"]),"roles":roles}),httponly=True,secure=cfg.cookie_secure,samesite="lax",max_age=28800,path="/")
+    response.delete_cookie(OAUTH_STATE_COOKIE,path="/api/auth")
     return response
 
 @app.post("/api/auth/logout")
@@ -328,7 +343,7 @@ async def rank_action(action:str,target_id:int,data:RankAction,user:dict,db:Asyn
     desired=(await db.scalar(select(Rank).where(Rank.discord_role_id==data.new_rank_role_id,Rank.active.is_(True))))
     target=await db.get(Member,target_id)
     if not desired or not target: raise HTTPException(404,"Rank or member not found")
-    current=(await db.scalars(select(Rank).where(Rank.discord_role_id.in_(target.discord_roles),Rank.active.is_(True)))).all()
+    current=(await db.scalars(select(Rank).where(Rank.discord_role_id.in_(target.discord_roles or []),Rank.active.is_(True)))).all()
     current_rank=max(current,key=lambda r:r.position,default=None)
     if desired.position >= user["rank_position"] or (current_rank and current_rank.position >= user["rank_position"]): raise HTTPException(403,"Hierarchy prevents this action")
     if action=="promote" and current_rank and desired.position<=current_rank.position: raise HTTPException(400,"Selected rank is not a promotion")
@@ -495,7 +510,8 @@ async def loas(user:dict=Depends(require("loa.read")),db:AsyncSession=Depends(ge
 
 @app.get("/api/announcements")
 async def announcements(db:AsyncSession=Depends(get_session)):
-    rows=(await db.scalars(select(Announcement).where(Announcement.published.is_(True)).order_by(Announcement.published_at.desc()))).all()
+    # Public: meeting notes (rank changes, kicks and reasons) stay in the member panel.
+    rows=(await db.scalars(select(Announcement).where(Announcement.published.is_(True),Announcement.kind!="meeting").order_by(Announcement.published_at.desc()))).all()
     return [{"id":r.id,"title":r.title,"body":r.body,"published_at":r.published_at} for r in rows]
 
 async def apply_meeting_ranks(details:dict|None,title:str,user:dict,db:AsyncSession) -> dict:
@@ -586,7 +602,19 @@ async def delete_announcement(announcement_id:int,user:dict=Depends(require("adm
 
 
 def wheel_payload(row: Wheel) -> dict:
-    return {"id":row.id,"title":row.title,"names":row.names,"winners":row.winners or [],"source":row.source,"created_by":str(row.created_by) if row.created_by else None,"created_at":row.created_at}
+    image_url=f"/api/wheels/{row.id}/image?v={row.image_version}" if row.image_version else None
+    return {"id":row.id,"title":row.title,"names":row.names,"winners":row.winners or [],"prize":row.prize,"image_url":image_url,"source":row.source,"created_by":str(row.created_by) if row.created_by else None,"created_at":row.created_at}
+
+WHEEL_IMAGE_MAX_BYTES=5*1024*1024
+# Recognised by their first bytes, never by the client's filename or Content-Type (no SVG: it can carry scripts).
+IMAGE_SIGNATURES=[(bytes.fromhex("89504e470d0a1a0a"),"image/png"),(bytes.fromhex("ffd8ff"),"image/jpeg"),(b"GIF87a","image/gif"),(b"GIF89a","image/gif")]
+
+def image_type(data: bytes) -> str | None:
+    if data[:4]==b"RIFF" and data[8:12]==b"WEBP": return "image/webp"
+    return next((kind for signature,kind in IMAGE_SIGNATURES if data.startswith(signature)),None)
+
+def clean_prize(value: str | None) -> str | None:
+    return (value or "").strip() or None
 
 @app.get("/api/voice-channels")
 async def voice_channels(user:dict=Depends(current_user),db:AsyncSession=Depends(get_session)):
@@ -610,9 +638,47 @@ async def wheel(wheel_id:str,db:AsyncSession=Depends(get_session)):
 @limiter.limit("20/minute")
 async def create_wheel(request:Request,data:WheelPayload,user:dict=Depends(current_user),db:AsyncSession=Depends(get_session)):
     now=datetime.now(timezone.utc).isoformat()
-    row=Wheel(id=secrets.token_urlsafe(6),title=data.title,names=data.names,winners=[{"name":n,"at":now} for n in data.winners],source="website",created_by=user["id"])
+    row=Wheel(id=secrets.token_urlsafe(6),title=data.title,names=data.names,winners=[{"name":n,"at":now} for n in data.winners],prize=clean_prize(data.prize),source="website",created_by=user["id"])
     db.add(row); await db.commit(); await db.refresh(row); return wheel_payload(row)
 
+
+@app.patch("/api/wheels/{wheel_id}")
+@limiter.limit("30/minute")
+async def update_wheel(request:Request,wheel_id:str,data:WheelUpdate,user:dict=Depends(current_user),db:AsyncSession=Depends(get_session)):
+    """Set what the giveaway is for (works for /spin wheels from Discord too)."""
+    row=await db.get(Wheel,wheel_id)
+    if not row: raise HTTPException(404,"Wheel not found")
+    fields=data.model_fields_set
+    if "title" in fields and data.title: row.title=data.title
+    if "prize" in fields: row.prize=clean_prize(data.prize)
+    await db.commit(); await db.refresh(row); return wheel_payload(row)
+
+@app.put("/api/wheels/{wheel_id}/image")
+@limiter.limit("20/minute")
+async def upload_wheel_image(request:Request,wheel_id:str,file:UploadFile=File(...),user:dict=Depends(current_user),db:AsyncSession=Depends(get_session)):
+    """Attach a screenshot of the prize (PNG, JPEG, WebP or GIF, up to 5 MB)."""
+    row=await db.get(Wheel,wheel_id)
+    if not row: raise HTTPException(404,"Wheel not found")
+    data=await file.read(WHEEL_IMAGE_MAX_BYTES+1)
+    if len(data)>WHEEL_IMAGE_MAX_BYTES: raise HTTPException(413,"The screenshot must be 5 MB or smaller")
+    kind=image_type(data)
+    if not kind: raise HTTPException(415,"Upload a PNG, JPEG, WebP or GIF image")
+    row.image,row.image_type,row.image_version=data,kind,secrets.token_hex(4)
+    await db.commit(); await db.refresh(row); return wheel_payload(row)
+
+@app.delete("/api/wheels/{wheel_id}/image")
+async def delete_wheel_image(wheel_id:str,user:dict=Depends(current_user),db:AsyncSession=Depends(get_session)):
+    row=await db.get(Wheel,wheel_id)
+    if not row: raise HTTPException(404,"Wheel not found")
+    row.image,row.image_type,row.image_version=None,None,None
+    await db.commit(); await db.refresh(row); return wheel_payload(row)
+
+@app.get("/api/wheels/{wheel_id}/image")
+async def wheel_image(wheel_id:str,db:AsyncSession=Depends(get_session)):
+    """Public like the wheel itself. The URL carries the version, so browsers may cache it for good."""
+    row=await db.scalar(select(Wheel).where(Wheel.id==wheel_id).options(undefer(Wheel.image)))
+    if not row or not row.image: raise HTTPException(404,"No screenshot for this wheel")
+    return Response(row.image,media_type=row.image_type,headers={"Cache-Control":"public, max-age=31536000, immutable","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'"})
 
 @app.post("/api/wheels/{wheel_id}/winners")
 @limiter.limit("30/minute")
@@ -652,7 +718,7 @@ async def meeting_prefill(since:datetime|None=None,user:dict=Depends(require("ad
         (promotions if old is None or new.position>old.position else demotions).append(item)
     kicks=[{"member_id":str(x.target_id),"member":names.get(x.target_id,str(x.target_id)),"reason":x.reason or "","by":names.get(x.actor_id) if x.actor_id else None,"at":x.created_at} for x in logs if x.action=="member_kicked"]
     wheels=(await db.scalars(select(Wheel).where(Wheel.created_at>=since).order_by(Wheel.created_at))).all()
-    giveaways=[{"wheel_id":w.id,"title":w.title,"entries":len(w.names or []),"winners":[x["name"] for x in (w.winners or [])],"at":w.created_at} for w in wheels if w.winners]
+    giveaways=[{"wheel_id":w.id,"title":w.title,"prize":w.prize,"entries":len(w.names or []),"winners":[x["name"] for x in (w.winners or [])],"at":w.created_at} for w in wheels if w.winners]
     return {"since":since,"promotions":promotions,"demotions":demotions,"kicks":kicks,"giveaways":giveaways}
 
 # ---------------------------------------------------------------------------
@@ -680,7 +746,8 @@ async def create_member_ticket(request: Request, data: TicketCreate, user: dict=
     )
     db.add(ticket)
     await db.flush()
-    actor_label = "Anonymous Member" if data.is_anonymous else user.get("display_name", str(user["id"]))
+    author = None if data.is_anonymous else await db.get(Member, user["id"])
+    actor_label = "Anonymous Member" if data.is_anonymous else (author.display_name if author else str(user["id"]))
     db.add(AuditLog(action="ticket_created", actor_id=None if data.is_anonymous else user["id"], target_id=None, old_value=None, new_value={"ticket_id": ticket.id, "category": data.category, "title": data.title, "is_anonymous": data.is_anonymous}, reason=f"New {data.category.replace('_',' ')} ticket submitted by {actor_label}"))
     await db.commit()
     return {"id": ticket.id, "ok": True}
@@ -694,7 +761,7 @@ async def reply_member_ticket(request: Request, ticket_id: int, data: TicketRepl
     member = await db.get(Member, user["id"])
     sender_name = "Anonymous" if ticket.is_anonymous else (member.display_name if member else "Member")
     new_msg = {
-        "sender_id": str(user["id"]),
+        "sender_id": None if ticket.is_anonymous else str(user["id"]),  # anonymous tickets never reveal the author to staff
         "sender_name": sender_name,
         "is_staff": False,
         "text": data.text,
@@ -728,11 +795,15 @@ async def admin_tickets(user: dict=Depends(require("members.read")), db: AsyncSe
             "author": author_info,
             "status": r.status,
             "staff_notes": r.staff_notes,
-            "messages": r.messages or [],
+            "messages": anonymized(r.messages) if r.is_anonymous else r.messages or [],
             "created_at": r.created_at,
             "updated_at": r.updated_at,
         })
     return result
+
+def anonymized(messages: list | None) -> list:
+    """Member replies on anonymous tickets saved before the fix still hold the author's Discord ID."""
+    return [{**m, "sender_id": None} if isinstance(m, dict) and not m.get("is_staff") else m for m in (messages or [])]
 
 @app.post("/api/admin/tickets/{ticket_id}/reply")
 @limiter.limit("60/minute")
@@ -947,7 +1018,7 @@ async def update_channel_settings(data:ChannelSettingsUpdate,user:dict=Depends(r
     unknown=set(data.values)-CHANNEL_KEYS
     if unknown: raise HTTPException(422,f"Unknown channel setting: {', '.join(sorted(unknown))}")
     for key,value in data.values.items():
-        if value is not None and not str(value).isdigit(): raise HTTPException(422,f"{key} must be a Discord channel ID")
+        if value and not re.fullmatch(r"[0-9]{15,21}",str(value)): raise HTTPException(422,f"{key} must be a Discord channel ID")
     row=await db.get(Setting,"channel_overrides"); old=dict(row.value or {}) if row else {}
     new={**old}
     for key,value in data.values.items():

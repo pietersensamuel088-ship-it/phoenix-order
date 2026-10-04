@@ -1,0 +1,244 @@
+/*
+ * Phoenix Order skin on top of Mantine: the original command-centre look (ember background,
+ * glass sidebar, gradient cards and buttons). Colours are the ones from the pre-Mantine stylesheet.
+ * Component classes (po-*) are attached through theme.ts, so every page gets the look automatically.
+ */
+:root {
+  --po-ember: #ff672e;
+  --po-amber: #ffb13b;
+  --po-vermilion: #ff3f2d;
+  --po-line: rgba(255, 142, 82, 0.18);
+  --po-card: linear-gradient(145deg, rgba(27, 24, 25, 0.93), rgba(15, 15, 18, 0.88));
+  --po-card-border: #ff93442c;
+  --po-card-shadow: 0 10px 28px #0004, inset 0 1px #ffffff08;
+}
+
+/* ---------- Page background ---------- */
+body { background: #090a0d; color: #f3f1ef; }
+body::before {
+  content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background:
+    radial-gradient(ellipse at 15% 4%, #69230f2b, transparent 40%),
+    radial-gradient(ellipse at 96% 68%, #39120c25, transparent 38%),
+    linear-gradient(135deg, #0a0b0e, #0c0c0f 55%, #100b0b);
+}
+
+/* Drifting embers + phoenix watermark + slow light sweep behind the staff and member areas. */
+.po-ambient { position: fixed; inset: 0; z-index: 0; pointer-events: none; }
+.po-ambient::before {
+  content: ""; position: absolute; inset: 0; opacity: 0.34;
+  background-image:
+    radial-gradient(circle at 14% 22%, #ff813d55 0 1px, transparent 2px),
+    radial-gradient(circle at 72% 66%, #ffc26c55 0 1px, transparent 2px),
+    radial-gradient(circle at 48% 84%, #f54d3050 0 1px, transparent 2px),
+    url("https://i.imgur.com/1XtgZmS.jpeg"),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 320 360'%3E%3Cpath d='M160 335c-22-55-22-99 0-143 22 44 22 88 0 143Zm0-148C96 142 57 96 38 25c57 20 97 52 122 107C185 77 225 45 282 25c-19 71-58 117-122 162ZM147 169C98 126 70 99 24 96c23 58 64 95 136 110m13-37c49-43 77-70 123-73-23 58-64 95-136 110' fill='none' stroke='%23ff6c32' stroke-opacity='.17' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-size: 240px 240px, 310px 310px, 370px 370px, min(50vw, 600px), min(42vw, 560px);
+  background-position: 0 0, 68% 18%, 92% 80%, right 4vw center, right 6vw center;
+  background-repeat: repeat, repeat, repeat, no-repeat, no-repeat;
+  animation: po-ember-breathe 18s ease-in-out infinite alternate;
+}
+.po-ambient::after {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(115deg, transparent 0 44%, #ff8e3210 50%, transparent 57%);
+  background-size: 220% 100%;
+  animation: po-light-sweep 22s linear infinite;
+}
+body.no-glow .po-ambient { display: none; }
+.mantine-AppShell-main { position: relative; z-index: 1; }
+
+/* ---------- Shell: glass sidebar and header ---------- */
+.mantine-AppShell-navbar {
+  background: radial-gradient(circle at 30% 0, #63240f2f, transparent 28%), linear-gradient(180deg, rgba(24, 19, 19, 0.98), rgba(9, 10, 13, 0.98));
+  border-right: 1px solid #ff7a3428;
+  box-shadow: 16px 0 55px #0009, 1px 0 0 #ff8a3530;
+  backdrop-filter: blur(18px);
+}
+.mantine-AppShell-header {
+  background: #0b0a0de0;
+  border-bottom: 1px solid #ff87301d;
+  backdrop-filter: blur(16px);
+}
+.mantine-AppShell-navbar .mantine-ScrollArea-thumb { background: #553025; }
+
+/* Nav items: shine on hover, ember gradient + glowing bar on the active page. */
+.mantine-AppShell-navbar a.mantine-NavLink-root {
+  position: relative; overflow: hidden; margin: 3px 0; min-height: 44px;
+  border: 1px solid transparent; border-radius: 10px; color: #bcb9b8;
+  transition: background 0.2s, border-color 0.2s, transform 0.2s;
+}
+.mantine-AppShell-navbar a.mantine-NavLink-root::after {
+  content: ""; position: absolute; left: -70%; top: 0; width: 55%; height: 100%;
+  background: linear-gradient(90deg, transparent, #ffb24424, transparent); transform: skewX(-18deg); transition: left 0.5s ease;
+}
+.mantine-AppShell-navbar a.mantine-NavLink-root:hover { background: #ff7a2911; color: #fff; transform: translateX(3px); }
+.mantine-AppShell-navbar a.mantine-NavLink-root:hover::after { left: 125%; }
+.mantine-AppShell-navbar a.mantine-NavLink-root .mantine-NavLink-section[data-position='left'] {
+  display: grid; place-items: center; width: 29px; height: 29px; border-radius: 8px;
+  background: #ffffff08; border: 1px solid #ffffff0b; color: #c6aaa0; font-size: 15px;
+  transition: background 0.2s, color 0.2s, box-shadow 0.2s;
+}
+.mantine-AppShell-navbar a.mantine-NavLink-root[data-active] {
+  color: #fff;
+  background: linear-gradient(100deg, #ff672b2c, #ff92200a 72%, transparent);
+  border-color: #ff884c55;
+  box-shadow: inset 0 0 22px #ff6a2514, 0 7px 20px #0003;
+}
+.mantine-AppShell-navbar a.mantine-NavLink-root[data-active]::before {
+  content: ""; position: absolute; left: 0; top: 17%; bottom: 17%; width: 2px;
+  background: linear-gradient(var(--po-amber), var(--po-vermilion)); box-shadow: 0 0 12px var(--po-ember);
+}
+.mantine-AppShell-navbar a.mantine-NavLink-root[data-active] .mantine-NavLink-section[data-position='left'] {
+  color: #1a0c07; background: linear-gradient(145deg, #ffc254, #ff5a2b); border-color: #ffc46a; box-shadow: 0 0 18px #ff61294c;
+}
+.mantine-AppShell-navbar a.mantine-NavLink-root[data-active] .mantine-NavLink-label { font-weight: 600; }
+
+/* Brand crest and "Command Center" intro card at the top of the sidebar. */
+.po-crest {
+  display: grid; place-items: center; width: 39px; height: 39px; flex: 0 0 39px; border-radius: 11px;
+  background: linear-gradient(145deg, #ffbb48, #f04424); color: #24100a; font-size: 18px;
+  box-shadow: 0 0 25px #ff5b284f, inset 0 1px #ffe9a7;
+}
+.po-intro {
+  border: 1px solid #ff894128; border-radius: 12px;
+  background: linear-gradient(110deg, #ff6b2017, #ffffff05); box-shadow: inset 0 1px #ffffff0a;
+}
+.po-intro-badge {
+  display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%;
+  background: #ff6c2320; border: 1px solid #ff914552; color: #ffb369; font: 700 12px Inter, sans-serif; box-shadow: 0 0 18px #ff5f261e;
+}
+.po-live-dot { width: 8px; height: 8px; border-radius: 50%; background: #54d487; box-shadow: 0 0 12px #54d487; flex: none; }
+.po-live-dot[data-offline] { background: #f2564b; box-shadow: 0 0 12px #f2564b; }
+
+/* Big gradient page title in the header, warm glow on page headings. */
+.po-header-title {
+  background: linear-gradient(100deg, #fff5e8 10%, #ffb34b 75%, #ff6337);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  text-shadow: 0 8px 30px #ff5d2416;
+}
+.po-page-title { color: #f4eee9; text-shadow: 0 3px 24px #ff632018; }
+.po-page { animation: po-page-arrive 0.38s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+
+/* ---------- Surfaces ---------- */
+.po-paper {
+  background: var(--po-card);
+  border-color: var(--po-card-border);
+  box-shadow: var(--po-card-shadow);
+  transition: border-color 0.24s ease, box-shadow 0.24s ease, transform 0.24s ease;
+}
+.po-paper:is(a, button):hover, .po-hover:hover, .mantine-UnstyledButton-root:hover > .po-paper {
+  border-color: #ff8e4c75;
+  background: linear-gradient(100deg, #2a1b16, #171518);
+  box-shadow: 0 10px 26px #0008, 0 0 18px #ff6b171a;
+}
+
+/* Stat tiles: gradient numbers and an ember glow in the corner. */
+.po-stat { position: relative; overflow: hidden; border-radius: 12px; }
+.po-stat::after {
+  content: ""; position: absolute; width: 145px; height: 145px; right: -72px; top: -86px; border-radius: 50%;
+  background: radial-gradient(circle, #ff74332b, transparent 68%); pointer-events: none;
+}
+.po-stat:hover { transform: translateY(-4px); border-color: #ff843644; box-shadow: 0 14px 34px #0008, 0 0 22px #ff642018, inset 0 0 24px #ff79200a; }
+.po-stat-value {
+  background: linear-gradient(180deg, #ffc35b, #ff6334);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  text-shadow: 0 0 24px #ff671f24;
+}
+.po-stat-label { color: #c4bcba; letter-spacing: 0.08em; }
+
+/* Empty states and highlighted cards. */
+.po-feature {
+  background: linear-gradient(140deg, #211b19eb, #111115ed);
+  border-color: #ff9a3c32;
+  box-shadow: 0 22px 54px #0006, 0 0 38px #ff5c1612, inset 0 1px #ffffff0b;
+  backdrop-filter: blur(16px);
+}
+
+/* Modals and dropdowns. */
+.mantine-Modal-content {
+  background: linear-gradient(145deg, #1b191a, #111114);
+  border: 1px solid #ff8c444f; border-radius: 14px;
+  box-shadow: 0 30px 90px #000c, 0 0 45px #ff571e24;
+}
+.mantine-Modal-header { background: transparent; }
+.mantine-Combobox-dropdown, .mantine-Popover-dropdown, .mantine-Menu-dropdown {
+  background: linear-gradient(160deg, #1d1819, #121215);
+  border-color: #ff8c4440; box-shadow: 0 18px 40px #000a, 0 0 24px #ff5a1912;
+}
+.mantine-Combobox-option[data-combobox-selected], .mantine-Combobox-option:hover { background: #ff6b2522; }
+
+/* Inputs: dark glass with an ember focus ring. */
+.mantine-Input-input {
+  background: rgba(7, 8, 10, 0.72); border-color: #ffffff1b; border-radius: 7px;
+  transition: border-color 0.2s, box-shadow 0.2s, background 0.2s;
+}
+.mantine-Input-input:focus, .mantine-Input-input:focus-within, .mantine-Input-input[data-expanded] {
+  border-color: #ff8b49; box-shadow: 0 0 0 3px #ff70231c, 0 0 22px #ff6a1e14; background: #111013;
+}
+.mantine-InputWrapper-label { color: #d2c9c3; }
+
+/* Buttons: ember gradient primary, warm secondary, red gradient danger. */
+.po-btn-primary {
+  --button-color: #1a0c07;
+  background: linear-gradient(105deg, #ff4f2f, #ff8b2d 58%, #ffc04c);
+  color: #1a0c07; border: 1px solid #ffc07766; border-radius: 7px; letter-spacing: 0.02em;
+  box-shadow: 0 5px 20px #ff522b35, inset 0 1px #ffe1a959;
+  transition: transform 0.2s ease, box-shadow 0.2s ease, filter 0.2s ease;
+}
+.po-btn-primary:where(:not(:disabled):not([data-disabled])):hover {
+  background: linear-gradient(105deg, #ff4f2f, #ff8b2d 58%, #ffc04c);
+  transform: translateY(-2px); filter: saturate(1.16) brightness(1.06);
+  box-shadow: 0 8px 30px #ff602c62, 0 0 0 1px #ffce7359, inset 0 1px #fff0b0a8;
+}
+.po-btn-secondary { --button-color: #ffc080; background: #241a17; color: #ffc080; border: 1px solid #ff91414f; border-radius: 7px; transition: transform 0.2s ease, background 0.2s ease; }
+.po-btn-secondary:where(:not(:disabled):not([data-disabled])):hover { background: #2e1f1a; color: #ffd2a3; transform: translateY(-2px); }
+.po-btn-danger {
+  --button-color: #fff;
+  background: linear-gradient(105deg, #9e2723, #df4a2d); color: #fff; border: 1px solid #ff92705c; border-radius: 7px;
+  transition: transform 0.2s ease, filter 0.2s ease;
+}
+.po-btn-danger:where(:not(:disabled):not([data-disabled])):hover { background: linear-gradient(105deg, #9e2723, #df4a2d); filter: brightness(1.13); transform: translateY(-2px); }
+:is(.po-btn-primary, .po-btn-secondary, .po-btn-danger):is(:disabled, [data-disabled]) { opacity: 0.6; filter: grayscale(0.3); }
+:is(.po-btn-primary, .po-btn-secondary, .po-btn-danger):active { transform: translateY(0) scale(0.985); }
+
+/* Status pills. */
+.po-pill { background: #ef7b2017; border: 1px solid #ff995045; color: #ffc274; letter-spacing: 0.06em; }
+
+/* Tables: glass container, orange headers, warm row hover. */
+.mantine-TableScrollContainer-scrollContainer, .po-table-shell {
+  background: var(--po-card); border: 1px solid var(--po-card-border); border-radius: 11px;
+  box-shadow: var(--po-card-shadow); backdrop-filter: blur(12px);
+}
+.mantine-Table-th {
+  background: #151316; color: #ffad58; text-transform: uppercase; font-size: 10px; letter-spacing: 1px;
+}
+.mantine-Table-td { color: #c7c9cd; border-color: #ffffff0b; }
+.mantine-Table-tr { transition: background 0.18s ease; }
+.mantine-Table-tbody .mantine-Table-tr:hover { background: linear-gradient(90deg, #ff762414, #ffae0808); }
+
+/* Odds and ends. */
+.mantine-Code-root { color: #ff9a68; background: #0c0d10; }
+.mantine-Accordion-control { color: #ffb273; }
+.mantine-Accordion-item { border-color: #ff8a3020; }
+.mantine-Anchor-root { color: #ff9a68; }
+.mantine-Divider-root { border-color: #ff863526; }
+::-webkit-scrollbar-thumb { background: #38302c; border-radius: 6px; }
+
+@keyframes po-page-arrive { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes po-ember-breathe {
+  from { background-position: 0 0, 68% 18%, 92% 80%, right 4vw center, right 6vw center; filter: saturate(0.8); }
+  to { background-position: 14px -20px, 72% 23%, 88% 76%, right 5vw center, right 8vw center; filter: saturate(1.14); }
+}
+@keyframes po-light-sweep { 0% { background-position: 180% 0; } 100% { background-position: -30% 0; } }
+
+@media (max-width: 760px) {
+  .po-ambient::before {
+    opacity: 0.2;
+    background-size: 220px 220px, 300px 300px, 340px 340px, 85vw, 78vw;
+    background-position: 0 0, 68% 18%, 92% 80%, right -10vw center, right -22vw center;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .po-ambient::before, .po-ambient::after, .po-page { animation: none; }
+  .po-btn-primary, .po-btn-secondary, .po-btn-danger, .po-stat, .mantine-AppShell-navbar a.mantine-NavLink-root { transition: none; transform: none !important; }
+}

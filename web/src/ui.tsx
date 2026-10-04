@@ -1,22 +1,18 @@
-import React, { useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
+import React from 'react';
+import { MantineProvider, Text } from '@mantine/core';
+import { ModalsProvider, modals } from '@mantine/modals';
+import { Notifications, notifications } from '@mantine/notifications';
+import { LuCheck, LuInfo, LuTriangleAlert } from 'react-icons/lu';
+import { theme } from './theme';
 
-// App-wide toasts and confirmation dialogs, replacing window.alert / window.confirm.
+// App-wide toasts and confirmation dialogs (Mantine notifications / modals), replacing window.alert / window.confirm.
 type ToastKind = 'success' | 'error' | 'info';
-type Toast = { id: number; kind: ToastKind; message: string };
-type Confirm = { title: string; message?: string; confirmLabel?: string; danger?: boolean; resolve: (ok: boolean) => void };
-
-let toasts: Toast[] = [], pending: Confirm | undefined, nextId = 1;
-const listeners = new Set<() => void>();
-const emit = () => listeners.forEach(listener => listener());
-
-function push(kind: ToastKind, message: string) {
-  const id = nextId++;
-  toasts = [...toasts, { id, kind, message }].slice(-5);
-  emit();
-  window.setTimeout(() => dismiss(id), kind === 'error' ? 8000 : 5000);
-}
-function dismiss(id: number) { toasts = toasts.filter(toast => toast.id !== id); emit(); }
+const toastStyle: Record<ToastKind, { color: string; icon: React.ReactNode; autoClose: number }> = {
+  success: { color: 'teal', icon: <LuCheck />, autoClose: 5000 },
+  error: { color: 'red', icon: <LuTriangleAlert />, autoClose: 8000 },
+  info: { color: 'blue', icon: <LuInfo />, autoClose: 5000 },
+};
+const push = (kind: ToastKind, message: string) => notifications.show({ message, ...toastStyle[kind] });
 
 export const notify = {
   success: (message: string) => push('success', message),
@@ -24,27 +20,28 @@ export const notify = {
   info: (message: string) => push('info', message),
 };
 
-export function confirmAction(options: Omit<Confirm, 'resolve'>): Promise<boolean> {
-  pending?.resolve(false);
-  return new Promise(resolve => { pending = { ...options, resolve }; emit(); });
+type ConfirmOptions = { title: string; message?: string; confirmLabel?: string; danger?: boolean };
+
+/** Resolves true when the user confirms, false on cancel / close / Escape. */
+export function confirmAction({ title, message, confirmLabel, danger }: ConfirmOptions): Promise<boolean> {
+  return new Promise(resolve => {
+    let settled = false;
+    const settle = (ok: boolean) => { if (!settled) { settled = true; resolve(ok); } };
+    modals.openConfirmModal({
+      title,
+      children: message ? <Text size="sm" style={{ whiteSpace: 'pre-line' }}>{message}</Text> : null,
+      labels: { confirm: confirmLabel || 'Confirm', cancel: 'Cancel' },
+      confirmProps: { color: danger ? 'red' : undefined, 'data-autofocus': true },
+      onConfirm: () => settle(true),
+      onCancel: () => settle(false),
+      onClose: () => settle(false),
+    });
+  });
 }
-function settle(ok: boolean) { const current = pending; pending = undefined; emit(); current?.resolve(ok); }
 
-const icons: Record<ToastKind, string> = { success: '✓', error: '!', info: 'i' };
-
-export function UIHost() {
-  const [, rerender] = useState(0);
-  useEffect(() => { const listener = () => rerender(n => n + 1); listeners.add(listener); return () => { listeners.delete(listener); }; }, []);
-  useEffect(() => {
-    if (!pending) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') settle(false); };
-    window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey);
-  }, [pending]);
-  return createPortal(<>
-    <div className="toast-stack" aria-live="polite">{toasts.map(toast => <button key={toast.id} className={`toast ${toast.kind}`} onClick={() => dismiss(toast.id)} title="Dismiss"><span className="toast-icon">{icons[toast.kind]}</span><span className="toast-text">{toast.message}</span></button>)}</div>
-    {pending && <div className="modal-backdrop confirm-backdrop" onClick={() => settle(false)}><div className="modal confirm-modal" role="alertdialog" aria-modal="true" aria-label={pending.title} onClick={e => e.stopPropagation()}>
-      <h2>{pending.title}</h2>{pending.message && <p>{pending.message}</p>}
-      <div className="actions"><button autoFocus className={pending.danger ? 'danger' : ''} onClick={() => settle(true)}>{pending.confirmLabel || 'Confirm'}</button><button className="secondary" onClick={() => settle(false)}>Cancel</button></div>
-    </div></div>}
-  </>, document.body);
+export function AppProviders({ children }: { children: React.ReactNode }) {
+  return <MantineProvider theme={theme} defaultColorScheme="dark" forceColorScheme="dark">
+    <Notifications position="bottom-right" limit={5} />
+    <ModalsProvider>{children}</ModalsProvider>
+  </MantineProvider>;
 }

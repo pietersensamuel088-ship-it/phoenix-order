@@ -4,6 +4,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    phoenix_logo_url: str = ""  # avatar for messages posted through Discord webhooks
     database_url: str
     discord_guild_id: int = 1516016433773936750
     discord_client_id: str

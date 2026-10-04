@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { api, Row } from './api';
 import { Select } from './select';
 import { confirmAction, notify } from './ui';
+import { DiscordTarget, reportDiscord, useDiscordTarget } from './discord';
 
 // Meeting notes: a structured announcement pre-filled with what happened this week.
 // *_id fields hold Discord IDs (members, rank roles); the names stay for display and for typed-in values.
@@ -44,6 +45,7 @@ export function MeetingEditor({ initial, members, ranks, onClose, onSaved }: { i
   const [title, setTitle] = useState(initial?.title || `Gang Meeting · ${new Date().toLocaleDateString(undefined, { day: 'numeric', month: 'long' })}`);
   const [d, setD] = useState<MeetingDetails>(initial?.details ? { ...emptyMeeting(), ...initial.details } : emptyMeeting());
   const [loading, setLoading] = useState(false), [busy, setBusy] = useState(false);
+  const target = useDiscordTarget('po_post_to_meeting');
   // Options carry Discord IDs; anything typed that is not in the list is kept as plain text.
   const memberOptions = useMemo(() => members.map(m => ({ value: m.discord_id, label: m.display_name, hint: `@${m.username}` })), [members]);
   const rankOptions = useMemo(() => [...ranks].filter(r => r.active !== false).sort((a, b) => b.position - a.position).map(r => ({ value: r.role_id, label: r.name })), [ranks]);
@@ -78,11 +80,12 @@ export function MeetingEditor({ initial, members, ranks, onClose, onSaved }: { i
     setBusy(true);
     try {
       const details = { ...d, ...Object.fromEntries((['promotions', 'demotions', 'transfers', 'kicks', 'giveaways'] as ListKey[]).map(k => [k, (d[k] as Row[]).filter(r => Object.entries(r).some(([key, v]) => key !== 'auto' && String(v || '').trim()))])) };
-      const result = await api(initial ? `/announcements/${initial.id}` : '/announcements', { method: initial ? 'PATCH' : 'POST', body: JSON.stringify({ title, body: meetingText(title, details as MeetingDetails, true), published, kind: 'meeting', details }) });
+      const result = await api(initial ? `/announcements/${initial.id}` : '/announcements', { method: initial ? 'PATCH' : 'POST', body: JSON.stringify({ title, body: meetingText(title, details as MeetingDetails, true), published, kind: 'meeting', details, ...(published ? target.payload : {}) }) });
       notify.success(published ? 'Meeting notes published.' : 'Meeting notes saved as draft.');
       const ranks = result?.rank_changes;
       if (ranks?.queued) notify.success(`${ranks.queued} rank change${ranks.queued === 1 ? '' : 's'} queued for the bot.`);
       ranks?.failed?.forEach((reason: string) => notify.error(`Rank not applied: ${reason}`));
+      reportDiscord(result?.discord);
       onSaved();
     } catch (e: any) { notify.error(e.message); } finally { setBusy(false); }
   };
@@ -119,7 +122,8 @@ export function MeetingEditor({ initial, members, ranks, onClose, onSaved }: { i
     <aside className="meeting-preview">
       <div className="meeting-section-head"><h3>Preview</h3><small className="meeting-hint">Names become @mentions when copied or published</small><button type="button" className="secondary" onClick={copy}>Copy for Discord</button></div>
       <pre>{text}</pre>
-      <div className="actions"><button disabled={busy} onClick={() => save(true)}>{initial?.published ? 'Save & keep published' : 'Publish'}</button><button className="secondary" disabled={busy} onClick={() => save(false)}>Save draft</button><button className="secondary" onClick={onClose}>Cancel</button></div>
+      <DiscordTarget target={target}/>
+      <div className="actions"><button disabled={busy} onClick={() => save(true)}>{initial?.published ? 'Save & keep published' : 'Publish'}{target.postTo ? ' + post' : ''}</button><button className="secondary" disabled={busy} onClick={() => save(false)}>Save draft</button><button className="secondary" onClick={onClose}>Cancel</button></div>
     </aside>
   </div>;
 }

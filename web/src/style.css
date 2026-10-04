@@ -186,3 +186,15 @@ body.compact-view .member-row{padding:7px 10px}
 .ticket-notes-editor textarea{min-height:70px;background:#0d0e11;border:1px solid #ffffff1b;color:#fff;padding:10px;font:inherit;border-radius:6px}
 .ticket-actions{display:flex;gap:8px;flex-wrap:wrap;border-top:1px solid #ffffff0d;padding-top:10px}
 .admin-ticket-card .ticket-card-head{flex-direction:row;align-items:center;justify-content:space-between}
+
+.discord-target{display:grid;gap:10px}.discord-target label{display:grid;gap:7px;font-size:13px;color:#b8bac0}.discord-target .select{display:flex;width:100%}
+.discord-target .check{display:flex;align-items:center;gap:9px;cursor:pointer}.discord-target .check input{width:16px!important;height:16px;margin:0!important;accent-color:#ff6826}.discord-target-hint{color:#7c7f86;font-size:12px}
+.webhooks-card{grid-column:1/-1}.webhook-list{list-style:none;margin:0;padding:0;display:grid;gap:8px}.webhook-list li{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;border:1px solid #ffffff12;border-radius:9px;background:#0e0f1299}
+.webhook-list li>div:first-child{display:grid;gap:3px;min-width:0}.webhook-list small{color:#8f9299;font-size:12px;overflow-wrap:anywhere}
+.webhook-form{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr) auto;gap:8px}.webhook-form input{margin:0!important;width:100%!important;height:44px;padding:0 12px;border-radius:7px;background:rgba(7,8,10,.72);border:1px solid #ffffff1b;color:#f4f4f5;font:14px Inter,sans-serif}.webhook-form button{height:44px;padding:0 16px;white-space:nowrap}
+@media(max-width:760px){.webhook-form{grid-template-columns:1fr}}
+/* Settings: cards keep their own height and pack content at the top, instead of stretching to the tallest card in the row. */
+.settings-grid{align-items:start}.settings-card{align-content:start}
+.settings-card .base-values{grid-template-columns:repeat(2,minmax(0,1fr))}.settings-card .base-values article{align-content:start;gap:4px;padding:11px 13px;border-radius:8px}.settings-card .base-values small{font-size:11px;text-transform:uppercase;letter-spacing:.6px}.settings-card .base-values b{font-size:15px;line-height:1.35}
+.settings-card .actions{margin-top:0;align-items:center}.settings-card .actions>a,.settings-card .actions>button{padding:10px 16px;font-size:14px}
+@media(max-width:420px){.settings-card .base-values{grid-template-columns:1fr}}

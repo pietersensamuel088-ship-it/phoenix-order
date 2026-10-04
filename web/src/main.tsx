@@ -8,6 +8,7 @@ import { linkHandler, navigate, usePath } from './router';
 import { MultiSelect, Select } from './select';
 import { api, Row } from './api';
 import { MeetingEditor, emptyMeeting, meetingText } from './meeting';
+import { DiscordTarget, WebhooksCard, reportDiscord, useDiscordTarget } from './discord';
 import { MemberPanel } from './member';
 
 const navSections = [
@@ -183,14 +184,15 @@ function LOAPage({ rows, members, reload }: { rows:Row[]; members:Row[]; reload:
 function AnnouncementsPage({ members, ranks }: { members: Row[]; ranks: Row[] }) {
   const [rows,setRows]=useState<Row[]>([]),[view,setView]=useState<{mode:'list'}|{mode:'meeting',row?:Row}>({mode:'list'}),[general,setGeneral]=useState<Row>();
   const load=()=>api('/admin/announcements').then(setRows).catch(()=>{}); useEffect(()=>{load()},[]);
-  const saveGeneral=async(e:React.FormEvent)=>{e.preventDefault();if(!general)return;try{await api(general.id?`/announcements/${general.id}`:'/announcements',{method:general.id?'PATCH':'POST',body:JSON.stringify({title:general.title,body:general.body,published:true,kind:'general'})});notify.success('Announcement published.');setGeneral(undefined);load()}catch(error:any){notify.error(error.message)}};
+  const target=useDiscordTarget('po_post_to_general');
+  const saveGeneral=async(e:React.FormEvent)=>{e.preventDefault();if(!general)return;try{const result=await api(general.id?`/announcements/${general.id}`:'/announcements',{method:general.id?'PATCH':'POST',body:JSON.stringify({title:general.title,body:general.body,published:true,kind:'general',...target.payload})});notify.success(general.id?'Announcement saved.':'Announcement published.');reportDiscord(result?.discord);setGeneral(undefined);load()}catch(error:any){notify.error(error.message)}};
   const remove=async(row:Row)=>{if(await confirmAction({title:`Delete "${row.title}"?`,message:'This cannot be undone.',confirmLabel:'Delete',danger:true})){try{await api(`/announcements/${row.id}`,{method:'DELETE'});notify.success('Announcement deleted.');load()}catch(error:any){notify.error(error.message)}}};
   const edit=(row:Row)=>row.kind==='meeting'?setView({mode:'meeting',row}):setGeneral(row);
   if(view.mode==='meeting') return <><Header title={view.row?'Edit meeting notes':'Meeting notes'} subtitle="Pre-filled with this week's promotions, demotions, kicks, and giveaway winners. Adjust anything before publishing."/><MeetingEditor initial={view.row} members={members} ranks={ranks} onClose={()=>setView({mode:'list'})} onSaved={()=>{setView({mode:'list'});load()}}/></>;
   return <><Header title="Announcements" subtitle="Publish announcements and prepare weekly meeting notes."/>
     <div className="announcement-actions"><button onClick={()=>setView({mode:'meeting'})}>+ Meeting notes</button><button className="secondary" onClick={()=>setGeneral({title:'',body:''})}>+ Announcement</button></div>
-    <section className="manage-list">{rows.length?rows.map(r=><article className="manage-card announcement-card" key={r.id}><div><div><b>{r.title}</b><small><span className="status-pill">{r.kind==='meeting'?'Meeting notes':'Announcement'}</span> {r.published?`Published ${date(r.published_at)}`:'Draft'}</small></div></div><pre className="announcement-body">{r.kind==='meeting'&&r.details?meetingText(r.title,{...emptyMeeting(),...r.details}):r.body}</pre><div className="actions"><button className="secondary" onClick={()=>edit(r)}>Edit</button>{r.kind==='meeting'&&<button className="secondary" onClick={()=>navigator.clipboard.writeText(r.body).then(()=>notify.success('Copied with @mentions. Paste it in Discord.'),()=>notify.error('Could not copy to the clipboard.'))}>Copy for Discord</button>}<button className="danger" onClick={()=>remove(r)}>Delete</button></div></article>):<div className="empty-state"><h3>No announcements yet</h3><p>Start with this week's meeting notes: they are pre-filled from the bot's activity.</p></div>}</section>
-    {general&&<FormModal title={general.id?'Edit announcement':'New announcement'} close={()=>setGeneral(undefined)}><form className="form modal-form" onSubmit={saveGeneral}><label>Title<input required autoFocus minLength={3} value={general.title} onChange={e=>setGeneral({...general,title:e.target.value})}/></label><label>Content<textarea required minLength={3} value={general.body} onChange={e=>setGeneral({...general,body:e.target.value})}/></label><div className="actions"><button>{general.id?'Save announcement':'Publish announcement'}</button><button type="button" className="secondary" onClick={()=>setGeneral(undefined)}>Cancel</button></div></form></FormModal>}
+    <section className="manage-list">{rows.length?rows.map(r=><article className="manage-card announcement-card" key={r.id}><div><div><b>{r.title}</b><small><span className="status-pill">{r.kind==='meeting'?'Meeting notes':'Announcement'}</span> {r.published?`Published ${date(r.published_at)}`:'Draft'}{r.posted_to?.length?` · Discord: ${r.posted_to.map((p:Row)=>p.name).join(', ')}`:''}</small></div></div><pre className="announcement-body">{r.kind==='meeting'&&r.details?meetingText(r.title,{...emptyMeeting(),...r.details}):r.body}</pre><div className="actions"><button className="secondary" onClick={()=>edit(r)}>Edit</button>{r.kind==='meeting'&&<button className="secondary" onClick={()=>navigator.clipboard.writeText(r.body).then(()=>notify.success('Copied with @mentions. Paste it in Discord.'),()=>notify.error('Could not copy to the clipboard.'))}>Copy for Discord</button>}<button className="danger" onClick={()=>remove(r)}>Delete</button></div></article>):<div className="empty-state"><h3>No announcements yet</h3><p>Start with this week's meeting notes: they are pre-filled from the bot's activity.</p></div>}</section>
+    {general&&<FormModal title={general.id?'Edit announcement':'New announcement'} close={()=>setGeneral(undefined)}><form className="form modal-form" onSubmit={saveGeneral}><label>Title<input required autoFocus minLength={3} value={general.title} onChange={e=>setGeneral({...general,title:e.target.value})}/></label><label>Content<textarea required minLength={3} value={general.body} onChange={e=>setGeneral({...general,body:e.target.value})}/></label><DiscordTarget target={target}/><div className="actions"><button>{general.id?'Save announcement':'Publish announcement'}{target.postTo?' + post':''}</button><button type="button" className="secondary" onClick={()=>setGeneral(undefined)}>Cancel</button></div></form></FormModal>}
   </>;
 }
 
@@ -551,6 +553,8 @@ function SettingsPage({ me, stats, reload }: { me?: Row; stats?: Row; reload: ()
             <button className="secondary" onClick={reload}>⟳ Force System Refresh</button>
           </div>
         </section>
+
+        {isAdmin && <WebhooksCard />}
       </div>
     </>
   );

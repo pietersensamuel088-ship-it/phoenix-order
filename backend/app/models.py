@@ -119,6 +119,7 @@ class Announcement(Base):
     published: Mapped[bool] = mapped_column(Boolean, default=False)
     kind: Mapped[str] = mapped_column(String(20), default="general", server_default="general")  # general | meeting
     details: Mapped[dict | None] = mapped_column(JSON)  # structured meeting notes, re-editable
+    discord_posts: Mapped[dict | None] = mapped_column(JSON)  # {webhook_id: [message ids]} so edits update the same messages
     author_id: Mapped[int] = mapped_column(BigInteger)
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

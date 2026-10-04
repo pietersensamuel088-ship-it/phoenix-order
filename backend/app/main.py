@@ -16,6 +16,8 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from .config import settings
 from .db import get_session
+from .permissions import granted_by_discord
+from . import discord_webhooks
 from .models import ActionStatus, Announcement, AuditLog, Blacklist, DiscordRole, Loa, ManagedAction, Member, Rank, Setting, Ticket, Wheel
 
 cfg = settings(); serializer = URLSafeTimedSerializer(cfg.session_secret, salt="phoenix-session")
@@ -57,6 +59,11 @@ class AnnouncementPayload(BaseModel):
     published: bool = False
     kind: Literal["general", "meeting"] = "general"
     details: dict | None = None
+    post_to: str | None = Field(default=None, max_length=32)  # webhook id; None keeps it on the website only
+    ping: bool = True  # let @mentions in the text notify people and roles
+class WebhookPayload(BaseModel):
+    name: str = Field(min_length=2, max_length=60)
+    url: str = Field(min_length=20, max_length=300)
 class WinnerPayload(BaseModel):
     name: str = Field(min_length=1, max_length=100)
 class ReasonUpdate(BaseModel):
@@ -516,11 +523,80 @@ async def apply_meeting_ranks(details:dict|None,title:str,user:dict,db:AsyncSess
             queued_keys.add((target.discord_id,int(role_id))); queued+=1
     return {"queued":queued,"already":already,"failed":failed}
 
+WEBHOOKS_KEY="discord_webhooks"
+
+async def stored_webhooks(db:AsyncSession) -> list[dict]:
+    setting=await db.get(Setting,WEBHOOKS_KEY)
+    return list((setting.value or {}).get("items",[])) if setting else []
+
+async def save_webhooks(db:AsyncSession,items:list[dict]) -> None:
+    setting=await db.get(Setting,WEBHOOKS_KEY)
+    if setting is None: db.add(Setting(key=WEBHOOKS_KEY,value={"items":items}))
+    else: setting.value={"items":items}
+
+def webhook_public(item:dict) -> dict:
+    # The URL contains the webhook's secret token, so it never goes back to the browser.
+    return {"id":item["id"],"name":item["name"],"channel_id":item.get("channel_id"),"webhook_name":item.get("webhook_name"),"hint":"…"+item["url"][-4:],"created_at":item.get("created_at")}
+
+async def post_announcement(row:Announcement,webhook_id:str,ping:bool,user:dict,db:AsyncSession) -> dict:
+    """Post (or update) the announcement in the chosen Discord channel. Errors are reported, not raised."""
+    hook=next((h for h in await stored_webhooks(db) if h["id"]==webhook_id),None)
+    if not hook: return {"ok":False,"error":"That Discord channel is no longer configured."}
+    text=row.body if row.kind=="meeting" else f"**{row.title}**\n\n{row.body}"
+    posts=dict(row.discord_posts or {})
+    try:
+        ids=await discord_webhooks.publish(hook["url"],text,posts.get(webhook_id),ping=ping,avatar_url=cfg.phoenix_logo_url)
+    except (discord_webhooks.WebhookError,httpx.HTTPError) as exc:
+        return {"ok":False,"channel":hook["name"],"error":str(exc) or "Discord could not be reached."}
+    edited=bool(posts.get(webhook_id))
+    posts[webhook_id]=ids; row.discord_posts=posts
+    await add_audit(db,"announcement_posted",user["id"],new={"id":row.id,"title":row.title,"channel":hook["name"],"messages":len(ids),"edited":edited},reason=f"{'Updated' if edited else 'Posted'} in Discord: {hook['name']}")
+    await db.commit()
+    return {"ok":True,"channel":hook["name"],"edited":edited}
+
+@app.get("/api/webhooks")
+async def list_webhooks(user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):
+    return [webhook_public(h) for h in await stored_webhooks(db)]
+
+@app.post("/api/webhooks",status_code=201)
+@limiter.limit("10/minute")
+async def add_webhook(request:Request,data:WebhookPayload,user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):
+    url=data.url.strip().rstrip("/")
+    if not discord_webhooks.parse_webhook_url(url): raise HTTPException(400,"That is not a Discord webhook URL. It should start with https://discord.com/api/webhooks/")
+    items=await stored_webhooks(db)
+    if any(h["url"]==url for h in items): raise HTTPException(409,"This webhook is already configured.")
+    try: info=await discord_webhooks.webhook_info(url)
+    except discord_webhooks.WebhookError as exc: raise HTTPException(400,str(exc))
+    except httpx.HTTPError: raise HTTPException(502,"Discord could not be reached. Try again in a moment.")
+    item={"id":secrets.token_hex(4),"name":data.name.strip(),"url":url,**info,"created_by":str(user["id"]),"created_at":datetime.now(timezone.utc).isoformat()}
+    await save_webhooks(db,[*items,item])
+    await add_audit(db,"webhook_added",user["id"],new={"name":item["name"],"channel_id":item.get("channel_id")},reason=f"Discord webhook added: {item['name']}")
+    await db.commit(); return webhook_public(item)
+
+@app.delete("/api/webhooks/{webhook_id}")
+async def remove_webhook(webhook_id:str,user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):
+    items=await stored_webhooks(db); hook=next((h for h in items if h["id"]==webhook_id),None)
+    if not hook: raise HTTPException(404,"Webhook not found")
+    await save_webhooks(db,[h for h in items if h["id"]!=webhook_id])
+    await add_audit(db,"webhook_removed",user["id"],old={"name":hook["name"],"channel_id":hook.get("channel_id")},reason=f"Discord webhook removed: {hook['name']}")
+    await db.commit(); return {"ok":True}
+
+@app.post("/api/webhooks/{webhook_id}/test")
+@limiter.limit("6/minute")
+async def test_webhook(request:Request,webhook_id:str,user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):
+    hook=next((h for h in await stored_webhooks(db) if h["id"]==webhook_id),None)
+    if not hook: raise HTTPException(404,"Webhook not found")
+    try: await discord_webhooks.publish(hook["url"],f"✅ Test message from the Phoenix Order Command Center. Announcements sent to **{hook['name']}** will appear here.",ping=False,avatar_url=cfg.phoenix_logo_url)
+    except (discord_webhooks.WebhookError,httpx.HTTPError) as exc: raise HTTPException(502,str(exc) or "Discord could not be reached.")
+    return {"ok":True}
+
 @app.post("/api/announcements")
 async def create_announcement(data:AnnouncementPayload,user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):
     row=Announcement(title=data.title,body=data.body,published=data.published,kind=data.kind,details=data.details,author_id=user["id"],published_at=datetime.now(timezone.utc) if data.published else None)
     ranks=await apply_meeting_ranks(data.details,data.title,user,db) if data.kind=="meeting" and data.published else None
-    db.add(row); audit=await add_audit(db,"announcement_created",user["id"],new={"title":data.title,"published":data.published},reason="Announcement created"); await db.commit(); await db.refresh(row); return {"id":row.id,"audit_id":audit.reference,"rank_changes":ranks}
+    db.add(row); audit=await add_audit(db,"announcement_created",user["id"],new={"title":data.title,"published":data.published},reason="Announcement created"); await db.commit(); await db.refresh(row)
+    discord=await post_announcement(row,data.post_to,data.ping,user,db) if data.published and data.post_to else None
+    return {"id":row.id,"audit_id":audit.reference,"rank_changes":ranks,"discord":discord}
 
 @app.patch("/api/announcements/{announcement_id}")
 async def update_announcement(announcement_id:int,data:AnnouncementPayload,user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):
@@ -529,12 +605,15 @@ async def update_announcement(announcement_id:int,data:AnnouncementPayload,user:
     row.title,row.body,row.published,row.kind,row.details=data.title,data.body,data.published,data.kind,data.details
     if data.published and not row.published_at: row.published_at=datetime.now(timezone.utc)
     ranks=await apply_meeting_ranks(data.details,data.title,user,db) if data.kind=="meeting" and data.published else None
-    audit=await add_audit(db,"announcement_updated",user["id"],new={"id":row.id,"published":row.published},reason="Announcement edited"); await db.commit(); return {"ok":True,"audit_id":audit.reference,"rank_changes":ranks}
+    audit=await add_audit(db,"announcement_updated",user["id"],new={"id":row.id,"published":row.published},reason="Announcement edited"); await db.commit()
+    discord=await post_announcement(row,data.post_to,data.ping,user,db) if data.published and data.post_to else None
+    return {"ok":True,"audit_id":audit.reference,"rank_changes":ranks,"discord":discord}
 
 @app.get("/api/admin/announcements")
 async def admin_announcements(user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):
     rows=(await db.scalars(select(Announcement).order_by(Announcement.id.desc()))).all()
-    return [{"id":r.id,"title":r.title,"body":r.body,"published":r.published,"published_at":r.published_at,"kind":r.kind,"details":r.details} for r in rows]
+    hooks={h["id"]:h["name"] for h in await stored_webhooks(db)}
+    return [{"id":r.id,"title":r.title,"body":r.body,"published":r.published,"published_at":r.published_at,"kind":r.kind,"details":r.details,"posted_to":[{"id":k,"name":hooks.get(k,"Removed channel")} for k in (r.discord_posts or {})]} for r in rows]
 
 @app.delete("/api/announcements/{announcement_id}",status_code=200)
 async def delete_announcement(announcement_id:int,user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):

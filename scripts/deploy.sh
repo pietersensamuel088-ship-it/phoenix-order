@@ -16,7 +16,13 @@ previous="$(git rev-parse --short HEAD)"
 git reset --hard "origin/$BRANCH"
 echo "Deploying $(git rev-parse --short HEAD) (was $previous)"
 
-docker compose up -d --build --remove-orphans
+# Rebuild and restart the app. The Cloudflare tunnel is deliberately left out: it has nothing to
+# rebuild, and recreating it (e.g. when CLOUDFLARE_TUNNEL_TOKEN is not in .env but was exported in a
+# shell when it was started by hand) brings it back without a token and takes the public site down.
+APP_SERVICES=(db redis api bot web backups)
+docker compose up -d --build --remove-orphans "${APP_SERVICES[@]}"
+# Start the tunnel only if it is not running; never replace a running one.
+docker compose up -d --no-recreate cloudflared
 
 # The API runs the database migrations on start, so wait for it to answer before calling this a success.
 port="$(grep -E '^WEB_PORT=' .env | tail -1 | cut -d= -f2- | tr -d '"'"'"' ')"
@@ -40,5 +46,26 @@ if [ -z "$(docker compose ps --status running --quiet bot)" ]; then
   exit 1
 fi
 
+# Check the public site through Cloudflare too, so a dead tunnel fails the deploy instead of passing it.
+public="$(grep -E '^PUBLIC_APP_URL=' .env | tail -1 | cut -d= -f2- | tr -d '"'"'"' ' | sed 's:/*$::')"
+if [[ "$public" == https://* ]]; then
+  echo "Checking the public site: $public/api/health"
+  for attempt in $(seq 1 10); do
+    if curl -fsS --max-time 10 "$public/api/health" >/dev/null 2>&1; then
+      break
+    fi
+    if [ "$attempt" = 10 ]; then
+      echo "::error::The public site is not reachable through Cloudflare (the tunnel may be down)."
+      docker compose ps cloudflared
+      docker compose logs --tail 30 cloudflared
+      echo "::error::If the logs mention a missing or invalid token, put CLOUDFLARE_TUNNEL_TOKEN in $DEPLOY_PATH/.env and run: docker compose up -d --force-recreate cloudflared"
+      exit 1
+    fi
+    sleep 3
+  done
+else
+  echo "PUBLIC_APP_URL is not an https URL in .env; skipping the public site check."
+fi
+
 docker image prune -f >/dev/null
-echo "Deployed $(git rev-parse --short HEAD): API healthy, bot running."
+echo "Deployed $(git rev-parse --short HEAD): API healthy, bot running, public site reachable."

@@ -99,7 +99,10 @@ Every push to the `production` branch redeploys the website and the bot. The wor
    - resets the server checkout to `origin/production`;
    - rebuilds and restarts the stack with `docker compose up -d --build`;
    - waits for `/api/health` (the API applies database migrations when it starts);
-   - checks that the bot container is running.
+   - checks that the bot container is running;
+   - checks the public site through Cloudflare (`PUBLIC_APP_URL/api/health`), so a dead tunnel fails the deploy.
+
+   The Cloudflare tunnel (`cloudflared`) is never recreated by a deploy, only started if it is stopped. Keep `CLOUDFLARE_TUNNEL_TOKEN` in the server's `.env`; if you change it, apply it with `docker compose up -d --force-recreate cloudflared`.
 4. Follow the run in the repository's **Actions** tab. A failed deploy shows the API, bot and web logs.
 
 To redeploy without a code change, open **Actions → Deploy production → Run workflow**. To roll back, revert the change on `production`; the revert push deploys the previous code.

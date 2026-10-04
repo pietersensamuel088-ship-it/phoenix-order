@@ -27,10 +27,16 @@ export function usePath() {
   return path;
 }
 
-/** Click handler for in-app links: plain clicks navigate, ctrl/cmd/shift/middle clicks open a new tab. */
+/**
+ * Click handler for in-app links: plain clicks navigate, ctrl/cmd/shift/middle clicks open a new tab.
+ * On a real <a href> the browser already handles modified clicks, so we leave those alone (no second tab).
+ */
 export function linkHandler(to: string, after?: () => void) {
   return (event: React.MouseEvent) => {
-    if (event.button === 1 || event.ctrlKey || event.metaKey || event.shiftKey) { window.open(to, '_blank'); return; }
+    if (event.button === 1 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) {
+      if (!(event.currentTarget instanceof HTMLAnchorElement)) window.open(to, '_blank');
+      return;
+    }
     if (event.button !== 0) return;
     event.preventDefault(); navigate(to); after?.();
   };

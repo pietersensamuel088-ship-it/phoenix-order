@@ -149,6 +149,18 @@ async def record_loa(member_id: int, reason: str, starts_at: datetime | None, en
         await db.commit()
 
 
+async def end_expired_loas(now: datetime | None = None) -> list[int]:
+    """Close LOA records whose end date has passed; returns the member IDs whose LOA ended."""
+    now = now or datetime.now(timezone.utc)
+    async with SessionLocal() as db:
+        rows = (await db.scalars(select(Loa).where(Loa.active.is_(True), Loa.ends_at <= now))).all()
+        for row in rows:
+            row.active = False
+            db.add(AuditLog(action="loa_ended", actor_id=None, target_id=row.member_id, old_value={"active": True}, new_value={"active": False, "ends_at": row.ends_at.isoformat()}, reason="LOA expired"))
+        await db.commit()
+        return [row.member_id for row in rows]
+
+
 async def record_blacklist(public_id: str, steam_id64: str, in_game_name: str | None, reason: str, actor_id: int, snapshot: dict, channel_id: int | None = None, message_id: int | None = None) -> None:
     async with SessionLocal() as db:
         db.add(Blacklist(public_id=public_id, steam_id64=steam_id64, in_game_name=in_game_name, reason=reason, created_by=actor_id, steam_snapshot=snapshot, channel_id=channel_id, message_id=message_id))

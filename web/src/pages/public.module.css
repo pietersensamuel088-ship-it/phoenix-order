@@ -1,0 +1,413 @@
+/* Public landing page, 404 and standalone wheel shell: the Phoenix Order brand showcase. */
+
+.page {
+  position: relative;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  min-height: 100vh;
+}
+
+/* ---------- Top navigation ---------- */
+
+.nav {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  height: 76px;
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid #ff82301e;
+  background: #0b0c0fcc;
+  backdrop-filter: blur(14px);
+
+  @media (max-width: $mantine-breakpoint-sm) {
+    height: 64px;
+  }
+}
+
+.brand {
+  display: inline-block;
+  font: 700 24px 'Barlow Condensed', sans-serif;
+  letter-spacing: 2px;
+  color: #fff;
+  text-decoration: none;
+  white-space: nowrap;
+
+  &:hover {
+    text-decoration: none;
+  }
+
+  & i {
+    font-style: normal;
+    color: #ff6826;
+  }
+}
+
+.navLink {
+  color: #b9bbc1;
+  font-size: 14px;
+  transition: color 0.2s ease;
+
+  &:hover {
+    color: #fff;
+    text-decoration: none;
+  }
+}
+
+.drawerLink {
+  font: 700 28px 'Barlow Condensed', sans-serif;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  color: #e4e5e8;
+}
+
+/* Signature ember buttons: lift and glow on hover. */
+.glowButton {
+  box-shadow: 0 5px 20px #ff522b35, inset 0 1px #ffe1a959;
+  transition: transform 0.2s ease, box-shadow 0.2s ease, filter 0.2s ease;
+
+  &:hover {
+    transform: translateY(-2px);
+    filter: saturate(1.16) brightness(1.06);
+    box-shadow: 0 8px 30px #ff602c62, 0 0 0 1px #ffce7359, inset 0 1px #fff0b0a8;
+  }
+}
+
+/* ---------- Hero ---------- */
+
+.hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  min-height: min(680px, 82vh);
+  display: flex;
+  align-items: center;
+  padding: 110px 0;
+  border-bottom: 1px solid #ff84301b;
+  background: radial-gradient(circle at 75% 42%, #3b170b 0, transparent 32%);
+
+  &::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background:
+      radial-gradient(ellipse at 72% 55%, #ff4d2016, transparent 42%),
+      linear-gradient(180deg, transparent 70%, #090a0d 100%);
+  }
+
+  @media (max-width: $mantine-breakpoint-sm) {
+    min-height: 430px;
+    padding: 75px 0;
+  }
+}
+
+.heroContent {
+  width: 100%;
+  position: relative;
+}
+
+.aura {
+  position: absolute;
+  z-index: -1;
+  width: min(45vw, 520px);
+  aspect-ratio: 1;
+  right: 3%;
+  top: 4%;
+  border-radius: 50%;
+  background: radial-gradient(circle, #ff5b1d26, transparent 67%);
+  filter: blur(12px);
+  animation: aura-drift 9s ease-in-out infinite alternate;
+  pointer-events: none;
+
+  @media (max-width: 760px) {
+    right: -18%;
+    top: 12%;
+    width: 70vw;
+  }
+}
+
+/* Settings → "glow effects" off. */
+:global(body.no-glow) .aura {
+  display: none;
+}
+
+.logo {
+  position: absolute;
+  z-index: -1;
+  width: clamp(160px, 28vw, 340px);
+  right: 6%;
+  top: 10%;
+  filter: drop-shadow(0 0 30px #ff682688);
+  animation: phoenix-hover 6s ease-in-out infinite;
+  pointer-events: none;
+
+  @media (max-width: 900px) {
+    opacity: 0.3;
+  }
+
+  @media (max-width: 760px) {
+    right: -6%;
+    width: 48vw;
+    opacity: 0.2;
+  }
+}
+
+.mark {
+  position: absolute;
+  z-index: -1;
+  width: clamp(130px, 23vw, 280px);
+  right: 8%;
+  top: 18%;
+  color: #ff702f;
+  opacity: 0.22;
+  filter: drop-shadow(0 0 18px #fa51194a);
+  animation: phoenix-hover 6s ease-in-out infinite;
+  pointer-events: none;
+
+  @media (max-width: 900px) {
+    opacity: 0.17;
+  }
+
+  @media (max-width: 760px) {
+    right: -9%;
+    width: 44vw;
+  }
+}
+
+.heroTitle {
+  font-size: clamp(60px, 10vw, 128px);
+  line-height: 0.82;
+  letter-spacing: -2px;
+  text-transform: uppercase;
+  margin: 20px 0;
+  animation: rise-in 0.7s both;
+
+  & em {
+    font-style: italic;
+    color: #ff6826;
+  }
+
+  @media (max-width: $mantine-breakpoint-sm) {
+    font-size: clamp(58px, 17vw, 90px);
+  }
+}
+
+.riseIn {
+  animation: rise-in 0.7s 0.12s both;
+}
+
+.lead {
+  max-width: 470px;
+  line-height: 1.7;
+  color: #b9bbc1;
+}
+
+/* ---------- Content sections ---------- */
+
+.section {
+  padding: 75px 0;
+  border-bottom: 1px solid #ff84301b;
+  scroll-margin-top: 90px;
+
+  @media (max-width: $mantine-breakpoint-sm) {
+    padding: 58px 0;
+  }
+}
+
+.sectionTitle {
+  text-transform: uppercase;
+}
+
+.body {
+  line-height: 1.8;
+  color: #b9bbc1;
+}
+
+.rules {
+  line-height: 2.4;
+  color: #c8c9ce;
+  padding-left: 20px;
+
+  & li::marker {
+    color: #ff8545;
+  }
+}
+
+.member {
+  border-radius: 10px;
+  background: linear-gradient(145deg, #1c1a1b, #111216);
+  border-color: #ffffff10;
+  transition: transform 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease;
+
+  &:hover {
+    transform: translateY(-5px);
+    border-color: #ff85465c;
+    box-shadow: 0 16px 36px #0008, 0 0 25px #ff5a1918;
+  }
+}
+
+.footer {
+  padding: 35px 0;
+  color: #73767d;
+  font-size: 12px;
+}
+
+/* Reveal-on-scroll: elements with data-reveal fade up once they enter the viewport. */
+.page [data-reveal] {
+  opacity: 0;
+  transform: translateY(24px);
+  transition: opacity 0.75s ease, transform 0.75s ease;
+}
+
+.page [data-reveal][data-visible] {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* ---------- 404 ---------- */
+
+.notFound {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 50px 0;
+  background: radial-gradient(ellipse at 82% 52%, #ff54151c, transparent 42%);
+
+  &::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    pointer-events: none;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 320 360'%3E%3Cpath d='M160 335c-22-55-22-99 0-143 22 44 22 88 0 143Zm0-148C96 142 57 96 38 25c57 20 97 52 122 107C185 77 225 45 282 25c-19 71-58 117-122 162' fill='none' stroke='%23ff6c32' stroke-opacity='.14' stroke-width='3'/%3E%3C/svg%3E")
+      no-repeat right 9vw center / min(44vw, 560px);
+  }
+}
+
+.notFoundBrand {
+  margin-bottom: 12vh;
+}
+
+.notFoundTitle {
+  font-size: clamp(55px, 9vw, 110px);
+  line-height: 0.9;
+  text-transform: uppercase;
+  margin: 18px 0;
+
+  & em {
+    font-style: italic;
+    color: #ff6826;
+  }
+
+  @media (max-width: $mantine-breakpoint-xs) {
+    font-size: clamp(52px, 15vw, 76px);
+  }
+}
+
+.notFoundText {
+  color: #b9bbc1;
+  max-width: 420px;
+  line-height: 1.7;
+}
+
+.notFoundArt {
+  position: absolute;
+  z-index: -1;
+  right: 9%;
+  top: 25%;
+  color: #ff6826;
+  display: grid;
+  place-items: center;
+  opacity: 0.35;
+  filter: drop-shadow(0 0 32px #ff562044);
+  pointer-events: none;
+
+  & span {
+    font: 700 clamp(130px, 24vw, 300px) / 0.8 'Barlow Condensed', sans-serif;
+    letter-spacing: -0.06em;
+  }
+
+  & svg {
+    position: absolute;
+    width: 42%;
+    filter: drop-shadow(0 0 20px #ff6826);
+  }
+
+  @media (max-width: 900px) {
+    right: 0;
+  }
+
+  @media (max-width: 760px) {
+    right: -20%;
+    top: 34%;
+    opacity: 0.2;
+  }
+
+  @media (max-width: $mantine-breakpoint-xs) {
+    right: -36%;
+
+    & span {
+      font-size: 42vw;
+    }
+  }
+}
+
+/* ---------- Animations ---------- */
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes phoenix-hover {
+  0%,
+  100% {
+    transform: translateY(0) rotate(-2deg);
+  }
+  50% {
+    transform: translateY(-13px) rotate(2deg);
+  }
+}
+
+@keyframes aura-drift {
+  from {
+    transform: translate(0, 0) scale(0.92);
+  }
+  to {
+    transform: translate(-24px, 18px) scale(1.12);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aura,
+  .logo,
+  .mark,
+  .heroTitle,
+  .riseIn {
+    animation: none;
+  }
+
+  .page [data-reveal] {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+
+  .member,
+  .glowButton {
+    transition: none;
+  }
+}

@@ -1,7 +1,7 @@
 import enum
 from datetime import date, datetime
-from sqlalchemy import BigInteger, Boolean, Date, DateTime, ForeignKey, Integer, JSON, String, Text, UniqueConstraint, func
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy import BigInteger, Boolean, Date, DateTime, ForeignKey, Integer, JSON, LargeBinary, String, Text, UniqueConstraint, func
+from sqlalchemy.orm import DeclarativeBase, Mapped, deferred, mapped_column
 
 
 class Base(DeclarativeBase): pass
@@ -138,6 +138,11 @@ class Wheel(Base):
     names: Mapped[list] = mapped_column(JSON, default=list)
     source: Mapped[str] = mapped_column(String(32), default="website")
     winners: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
+    prize: Mapped[str | None] = mapped_column(String(200))  # what the giveaway is for, e.g. "$50M" or a weapon
+    # Optional screenshot of the prize. Deferred so wheel lists never load the image bytes.
+    image: Mapped[bytes | None] = deferred(mapped_column(LargeBinary))
+    image_type: Mapped[str | None] = mapped_column(String(32))
+    image_version: Mapped[str | None] = mapped_column(String(16))  # changes on every upload, busts browser caches
     created_by: Mapped[int | None] = mapped_column(BigInteger)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
 

@@ -147,3 +147,42 @@ body{background:#090a0d;color:#f3f1ef}body::before{content:"";position:fixed;ins
 body.no-glow .cc::before,body.no-glow .hero-aura{display:none!important}
 body.compact-view .table-wrap td,body.compact-view .table-wrap th{padding:8px 10px}
 body.compact-view .member-row{padding:7px 10px}
+
+/* Forms & Tickets */
+.category-chips{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-top:6px}
+.category-chip{display:flex;align-items:center;gap:12px;padding:12px 14px!important;border-radius:10px!important;background:#131418!important;border:1px solid #ffffff12!important;color:#dedad6!important;text-align:left;box-shadow:none!important;cursor:pointer;transition:all .2s ease}
+.category-chip:hover{border-color:#ff8b4955!important;background:#1c1716!important}
+.category-chip.active{border-color:#ff8a41!important;background:linear-gradient(135deg,#ff682622,#1e1715)!important;box-shadow:0 0 16px #ff68261c,inset 0 0 12px #ff682615!important;color:#fff!important}
+.category-chip .cat-icon{font-size:22px;flex:none}
+.category-chip div{display:grid;gap:2px}
+.category-chip b{font-size:13px}
+.category-chip small{font-size:11px;color:#8f8885;font-weight:normal}
+.ticket-list{display:grid;gap:14px;margin:18px 0 40px}
+.ticket-card{display:grid;gap:12px;padding:18px;border-radius:12px;background:linear-gradient(145deg,rgba(27,24,25,.93),rgba(15,15,18,.88));border:1px solid #ff883828}
+.ticket-card-head{display:flex;flex-direction:column;gap:6px;border-bottom:1px solid #ffffff0d;padding-bottom:10px}
+.ticket-title-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.cat-badge{padding:3px 9px;border-radius:99px;font-size:11px;font-weight:700;letter-spacing:.03em;background:#ff682618;border:1px solid #ff914545;color:#ffc274;display:inline-flex;align-items:center;gap:5px}
+.ticket-title-row b{font-size:16px;color:#f4eee9;flex:1;min-width:180px}
+.ticket-target{background:rgba(255,104,38,.08);border-left:3px solid #ff7a34;padding:6px 12px;border-radius:4px;font-size:13px;color:#ffc98a}
+.ticket-description{margin:0;color:#d8d2cf;line-height:1.6;font-size:14px;white-space:pre-wrap}
+.ticket-staff-notes{background:rgba(35,165,89,.08);border-left:3px solid #23a55a;padding:8px 12px;border-radius:4px}
+.ticket-staff-notes b{color:#7fd8a0;font-size:11px;text-transform:uppercase;letter-spacing:.05em;display:block;margin-bottom:3px}
+.ticket-staff-notes p{margin:0;color:#e8f5ec;font-size:13px}
+.ticket-messages{display:grid;gap:8px;border-top:1px solid #ffffff0d;padding-top:10px}
+.thread-title{color:#8f8885;font-size:11px;text-transform:uppercase;letter-spacing:.06em}
+.ticket-msg{padding:10px 12px;border-radius:8px;display:grid;gap:4px;font-size:13px}
+.ticket-msg.staff-msg{background:linear-gradient(135deg,#ff682618,#191515);border:1px solid #ff883833}
+.ticket-msg.member-msg{background:#111216;border:1px solid #ffffff0d}
+.msg-meta{display:flex;justify-content:space-between;font-size:11px;color:#8f8885}
+.msg-meta b{color:#ffd2a4}
+.ticket-reply-box{display:flex;gap:10px;align-items:center;margin-top:6px}
+.ticket-reply-box input{flex:1;height:40px;border-radius:7px;background:rgba(7,8,10,.72);border:1px solid #ffffff1b;color:#f4f4f5;padding:0 12px;font:inherit}
+.ticket-reply-box button{height:40px;padding:0 16px;white-space:nowrap}
+.ticket-closed-note{color:#7c7875;font-size:12px;font-style:italic}
+.ticket-body-box{background:rgba(0,0,0,.24);border:1px solid #ffffff0a;padding:12px;border-radius:8px}
+.ticket-body-box small{color:#8f8885;font-size:11px;text-transform:uppercase;display:block;margin-bottom:4px}
+.ticket-body-box p{margin:0;color:#e8e2de;line-height:1.5;font-size:13.5px;white-space:pre-wrap}
+.ticket-notes-editor{display:grid;gap:8px;background:rgba(0,0,0,.35);padding:12px;border-radius:8px;border:1px solid #ffffff12}
+.ticket-notes-editor textarea{min-height:70px;background:#0d0e11;border:1px solid #ffffff1b;color:#fff;padding:10px;font:inherit;border-radius:6px}
+.ticket-actions{display:flex;gap:8px;flex-wrap:wrap;border-top:1px solid #ffffff0d;padding-top:10px}
+.admin-ticket-card .ticket-card-head{flex-direction:row;align-items:center;justify-content:space-between}

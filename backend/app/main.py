@@ -16,8 +16,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from .config import settings
 from .db import get_session
-from .permissions import granted_by_discord
-from .models import ActionStatus, Announcement, AuditLog, Blacklist, DiscordRole, Loa, ManagedAction, Member, Rank, Setting, Wheel
+from .models import ActionStatus, Announcement, AuditLog, Blacklist, DiscordRole, Loa, ManagedAction, Member, Rank, Setting, Ticket, Wheel
 
 cfg = settings(); serializer = URLSafeTimedSerializer(cfg.session_secret, salt="phoenix-session")
 def rate_limit_key(request: Request) -> str:
@@ -80,6 +79,21 @@ class WheelPayload(BaseModel):
     title: str = Field(default="Giveaway wheel", min_length=1, max_length=200)
     names: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(min_length=1, max_length=1000)
     winners: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(default_factory=list, max_length=50)
+
+class TicketCreate(BaseModel):
+    category: str = Field(pattern=r"^(report_player|report_officer|anonymous|general_ticket|suggestion|custom_request)$")
+    title: str = Field(min_length=3, max_length=200)
+    description: str = Field(min_length=5, max_length=4000)
+    target_name: str | None = Field(default=None, max_length=100)
+    target_id: str | None = Field(default=None, max_length=50)
+    is_anonymous: bool = Field(default=False)
+
+class TicketReply(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+
+class TicketStatusUpdate(BaseModel):
+    status: str = Field(pattern=r"^(open|in_progress|resolved|closed)$")
+    staff_notes: str | None = Field(default=None, max_length=2000)
 
 async def add_audit(db: AsyncSession, action: str, actor_id: int, target_id: int | None = None, old=None, new=None, reason: str | None = None) -> AuditLog:
     row=AuditLog(action=action,actor_id=actor_id,target_id=target_id,old_value=old,new_value=new,reason=reason)
@@ -598,3 +612,122 @@ async def meeting_prefill(since:datetime|None=None,user:dict=Depends(require("ad
     wheels=(await db.scalars(select(Wheel).where(Wheel.created_at>=since).order_by(Wheel.created_at))).all()
     giveaways=[{"wheel_id":w.id,"title":w.title,"entries":len(w.names or []),"winners":[x["name"] for x in (w.winners or [])],"at":w.created_at} for w in wheels if w.winners]
     return {"since":since,"promotions":promotions,"demotions":demotions,"kicks":kicks,"giveaways":giveaways}
+
+# ---------------------------------------------------------------------------
+# Tickets & Member Forms routes
+# ---------------------------------------------------------------------------
+
+@app.get("/api/member/tickets")
+async def member_tickets(user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    rows = (await db.scalars(select(Ticket).where(Ticket.author_id==user["id"]).order_by(Ticket.created_at.desc()).limit(100))).all()
+    return [{"id":r.id,"category":r.category,"title":r.title,"description":r.description,"target_name":r.target_name,"target_id":r.target_id,"is_anonymous":r.is_anonymous,"status":r.status,"staff_notes":r.staff_notes,"messages":r.messages or [],"created_at":r.created_at,"updated_at":r.updated_at} for r in rows]
+
+@app.post("/api/member/tickets", status_code=201)
+@limiter.limit("15/minute")
+async def create_member_ticket(request: Request, data: TicketCreate, user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    ticket = Ticket(
+        category=data.category,
+        title=data.title,
+        description=data.description,
+        target_name=data.target_name,
+        target_id=data.target_id,
+        is_anonymous=data.is_anonymous,
+        author_id=user["id"],
+        status="open",
+        messages=[],
+    )
+    db.add(ticket)
+    await db.flush()
+    actor_label = "Anonymous Member" if data.is_anonymous else user.get("display_name", str(user["id"]))
+    db.add(AuditLog(action="ticket_created", actor_id=None if data.is_anonymous else user["id"], target_id=None, old_value=None, new_value={"ticket_id": ticket.id, "category": data.category, "title": data.title, "is_anonymous": data.is_anonymous}, reason=f"New {data.category.replace('_',' ')} ticket submitted by {actor_label}"))
+    await db.commit()
+    return {"id": ticket.id, "ok": True}
+
+@app.post("/api/member/tickets/{ticket_id}/reply")
+@limiter.limit("30/minute")
+async def reply_member_ticket(request: Request, ticket_id: int, data: TicketReply, user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    ticket = await db.get(Ticket, ticket_id)
+    if not ticket or ticket.author_id != user["id"]: raise HTTPException(404, "Ticket not found")
+    if ticket.status == "closed": raise HTTPException(400, "Ticket is closed")
+    member = await db.get(Member, user["id"])
+    sender_name = "Anonymous" if ticket.is_anonymous else (member.display_name if member else "Member")
+    new_msg = {
+        "sender_id": str(user["id"]),
+        "sender_name": sender_name,
+        "is_staff": False,
+        "text": data.text,
+        "at": datetime.now(timezone.utc).isoformat(),
+    }
+    ticket.messages = [*(ticket.messages or []), new_msg]
+    if ticket.status == "resolved": ticket.status = "open"
+    await db.commit()
+    return {"ok": True, "messages": ticket.messages}
+
+@app.get("/api/admin/tickets")
+async def admin_tickets(user: dict=Depends(require("members.read")), db: AsyncSession=Depends(get_session)):
+    rows = (await db.scalars(select(Ticket).order_by(Ticket.created_at.desc()).limit(200))).all()
+    author_ids = {r.author_id for r in rows}
+    authors = {}
+    if author_ids:
+        people = (await db.scalars(select(Member).where(Member.discord_id.in_(author_ids)))).all()
+        authors = {p.discord_id: {"username": p.username, "display_name": p.display_name, "avatar_url": p.avatar_url} for p in people}
+    result = []
+    for r in rows:
+        author_info = None if r.is_anonymous else authors.get(r.author_id)
+        result.append({
+            "id": r.id,
+            "category": r.category,
+            "title": r.title,
+            "description": r.description,
+            "target_name": r.target_name,
+            "target_id": r.target_id,
+            "is_anonymous": r.is_anonymous,
+            "author_id": None if r.is_anonymous else str(r.author_id),
+            "author": author_info,
+            "status": r.status,
+            "staff_notes": r.staff_notes,
+            "messages": r.messages or [],
+            "created_at": r.created_at,
+            "updated_at": r.updated_at,
+        })
+    return result
+
+@app.post("/api/admin/tickets/{ticket_id}/reply")
+@limiter.limit("60/minute")
+async def admin_reply_ticket(request: Request, ticket_id: int, data: TicketReply, user: dict=Depends(require("members.read")), db: AsyncSession=Depends(get_session)):
+    ticket = await db.get(Ticket, ticket_id)
+    if not ticket: raise HTTPException(404, "Ticket not found")
+    staff_member = await db.get(Member, user["id"])
+    staff_name = staff_member.display_name if staff_member else "Staff"
+    new_msg = {
+        "sender_id": str(user["id"]),
+        "sender_name": f"{staff_name} (Staff)",
+        "is_staff": True,
+        "text": data.text,
+        "at": datetime.now(timezone.utc).isoformat(),
+    }
+    ticket.messages = [*(ticket.messages or []), new_msg]
+    if ticket.status == "open": ticket.status = "in_progress"
+    db.add(AuditLog(action="ticket_reply", actor_id=user["id"], target_id=ticket.author_id if not ticket.is_anonymous else None, old_value=None, new_value={"ticket_id": ticket.id, "title": ticket.title}, reason=f"Staff reply on ticket #{ticket.id}"))
+    await db.commit()
+    return {"ok": True, "messages": ticket.messages, "status": ticket.status}
+
+@app.patch("/api/admin/tickets/{ticket_id}/status")
+async def admin_update_ticket_status(ticket_id: int, data: TicketStatusUpdate, user: dict=Depends(require("members.read")), db: AsyncSession=Depends(get_session)):
+    ticket = await db.get(Ticket, ticket_id)
+    if not ticket: raise HTTPException(404, "Ticket not found")
+    old_status = ticket.status
+    ticket.status = data.status
+    if data.staff_notes is not None: ticket.staff_notes = data.staff_notes
+    db.add(AuditLog(action="ticket_status_changed", actor_id=user["id"], target_id=ticket.author_id if not ticket.is_anonymous else None, old_value={"status": old_status}, new_value={"status": data.status, "ticket_id": ticket.id, "title": ticket.title}, reason=f"Ticket #{ticket.id} status changed: {old_status} → {data.status}"))
+    await db.commit()
+    return {"ok": True, "status": ticket.status, "staff_notes": ticket.staff_notes}
+
+@app.delete("/api/admin/tickets/{ticket_id}")
+async def admin_delete_ticket(ticket_id: int, user: dict=Depends(require("admin")), db: AsyncSession=Depends(get_session)):
+    ticket = await db.get(Ticket, ticket_id)
+    if not ticket: raise HTTPException(404, "Ticket not found")
+    db.add(AuditLog(action="ticket_deleted", actor_id=user["id"], target_id=None, old_value={"ticket_id": ticket.id, "title": ticket.title, "category": ticket.category}, new_value=None, reason=f"Ticket #{ticket.id} deleted by admin"))
+    await db.delete(ticket)
+    await db.commit()
+    return {"ok": True}

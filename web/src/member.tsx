@@ -12,6 +12,7 @@ const MP = '/member';
 
 const navItems = [
   { slug: 'profile',       label: 'My Profile',       icon: '◎' },
+  { slug: 'forms',         label: 'Forms & Tickets',  icon: '✉' },
   { slug: 'my-loa',        label: 'My LOA',            icon: '◷' },
   { slug: 'history',       label: 'My Activity',       icon: '≡' },
   { slug: 'roster',        label: 'Roster',            icon: '◈' },
@@ -21,10 +22,10 @@ const navItems = [
   { slug: 'submit-loa',    label: 'Request LOA',       icon: '＋' },
 ];
 const navGroups = [
-  { label: 'My Account', slugs: ['profile', 'my-loa', 'history'] },
+  { label: 'My Account', slugs: ['profile', 'forms', 'my-loa', 'history'] },
   { label: 'The Order', slugs: ['roster', 'ranks'] },
   { label: 'Updates', slugs: ['announcements', 'meetings'] },
-  { label: 'Actions', slugs: ['submit-loa'] },
+  { label: 'Actions', slugs: ['forms', 'submit-loa'] },
 ];
 
 // ─────────── Profile ───────────
@@ -230,6 +231,275 @@ function MeetingsPage() {
   </>;
 }
 
+// ─────────── Forms & Tickets ───────────
+const FORM_CATEGORIES = [
+  { id: 'report_player', label: 'Report a Player', icon: '🚨', hint: 'Report toxic behavior, cheating, or rule breaking.' },
+  { id: 'report_officer', label: 'Report an Officer', icon: '🛡️', hint: 'Confidential misconduct report directly to High Command.' },
+  { id: 'anonymous', label: 'Anonymous Feedback', icon: '🕵️', hint: 'Submit feedback without your Discord name attached.' },
+  { id: 'general_ticket', label: 'General Support', icon: '💬', hint: 'Questions about ranks, Discord roles, or clan permissions.' },
+  { id: 'suggestion', label: 'Clan Suggestion', icon: '💡', hint: 'Ideas for events, bot features, or operations.' },
+  { id: 'custom_request', label: 'Custom Request', icon: '📋', hint: 'Requests for gang supplies, events, or base operations.' },
+];
+
+function FormsPage() {
+  const [tab, setTab] = useState<'create' | 'history'>('create');
+  const [category, setCategory] = useState('report_player');
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [targetName, setTargetName] = useState('');
+  const [targetId, setTargetId] = useState('');
+  const [isAnonymous, setIsAnonymous] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [tickets, setTickets] = useState<Row[]>([]);
+  const [replyText, setReplyText] = useState<Record<number, string>>({});
+  const [replying, setReplying] = useState<number | null>(null);
+
+  const loadTickets = () => {
+    api('/member/tickets').then(rows => {
+      setTickets(rows);
+      if (rows.length && tab !== 'create') setTab('history');
+    }).catch(() => {});
+  };
+
+  useEffect(() => { loadTickets(); }, []);
+
+  const handleCategoryChange = (cat: string) => {
+    setCategory(cat);
+    if (cat === 'anonymous') setIsAnonymous(true);
+  };
+
+  const submitTicket = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await api('/member/tickets', {
+        method: 'POST',
+        body: JSON.stringify({
+          category,
+          title,
+          description,
+          target_name: targetName || null,
+          target_id: targetId || null,
+          is_anonymous: isAnonymous || category === 'anonymous',
+        }),
+      });
+      notify.success('Form / Ticket submitted successfully! Staff will review it.');
+      setTitle('');
+      setDescription('');
+      setTargetName('');
+      setTargetId('');
+      setIsAnonymous(false);
+      loadTickets();
+      setTab('history');
+    } catch (err: any) {
+      notify.error(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const sendReply = async (ticketId: number) => {
+    const text = (replyText[ticketId] || '').trim();
+    if (!text) return;
+    setReplying(ticketId);
+    try {
+      const res = await api(`/member/tickets/${ticketId}/reply`, {
+        method: 'POST',
+        body: JSON.stringify({ text }),
+      });
+      setReplyText(prev => ({ ...prev, [ticketId]: '' }));
+      setTickets(prev => prev.map(t => t.id === ticketId ? { ...t, messages: res.messages, status: t.status === 'resolved' ? 'open' : t.status } : t));
+      notify.success('Reply sent to staff.');
+    } catch (err: any) {
+      notify.error(err.message);
+    } finally {
+      setReplying(null);
+    }
+  };
+
+  const isReport = category === 'report_player' || category === 'report_officer';
+
+  return (
+    <>
+      <section className="page-head">
+        <h2>Forms & Support Tickets</h2>
+        <p>Submit player reports, officer conduct inquiries, anonymous feedback, or operational requests.</p>
+      </section>
+
+      <div className="announcement-actions">
+        <button className={tab === 'create' ? '' : 'secondary'} onClick={() => setTab('create')}>
+          + New Form / Ticket
+        </button>
+        <button className={tab === 'history' ? '' : 'secondary'} onClick={() => setTab('history')}>
+          My Submitted Tickets ({tickets.length})
+        </button>
+      </div>
+
+      {tab === 'create' ? (
+        <form className="form ticket-form" onSubmit={submitTicket}>
+          <label>
+            Select Form Category
+            <div className="category-chips">
+              {FORM_CATEGORIES.map(c => (
+                <button
+                  type="button"
+                  key={c.id}
+                  className={`category-chip ${category === c.id ? 'active' : ''}`}
+                  onClick={() => handleCategoryChange(c.id)}
+                >
+                  <span className="cat-icon">{c.icon}</span>
+                  <div>
+                    <b>{c.label}</b>
+                    <small>{c.hint}</small>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </label>
+
+          <label>
+            Subject / Title
+            <input
+              required
+              minLength={3}
+              placeholder="Brief summary of the inquiry or report"
+              value={title}
+              onChange={e => setTitle(e.target.value)}
+            />
+          </label>
+
+          {isReport && (
+            <div className="form compact">
+              <label>
+                Reported Member / Officer Name
+                <input
+                  required
+                  placeholder="In-game display name or Discord name"
+                  value={targetName}
+                  onChange={e => setTargetName(e.target.value)}
+                />
+              </label>
+              <label>
+                SteamID64 / Discord ID (if known)
+                <input
+                  placeholder="17-digit Steam ID or Discord ID"
+                  value={targetId}
+                  onChange={e => setTargetId(e.target.value)}
+                />
+              </label>
+            </div>
+          )}
+
+          <label>
+            Detailed Description & Evidence
+            <textarea
+              required
+              minLength={5}
+              placeholder="Provide complete details, timeline, context, and any image/clip links…"
+              value={description}
+              onChange={e => setDescription(e.target.value)}
+            />
+          </label>
+
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={isAnonymous || category === 'anonymous'}
+              disabled={category === 'anonymous'}
+              onChange={e => setIsAnonymous(e.target.checked)}
+            />
+            <span>Submit Confidentially / Anonymously (Hides your identity from non-command staff)</span>
+          </label>
+
+          <div className="actions">
+            <button disabled={busy}>{busy ? 'Submitting…' : 'Submit Form / Ticket'}</button>
+          </div>
+        </form>
+      ) : (
+        <div className="ticket-list">
+          {tickets.length ? (
+            tickets.map(t => {
+              const cat = FORM_CATEGORIES.find(c => c.id === t.category) || { label: pretty(t.category), icon: '✉' };
+              const msgs = t.messages || [];
+              return (
+                <article className="manage-card ticket-card" key={t.id}>
+                  <div className="ticket-card-head">
+                    <div className="ticket-title-row">
+                      <span className="cat-badge">{cat.icon} {cat.label}</span>
+                      <b>#{t.id} · {t.title}</b>
+                      <span className={`status-pill ${t.status === 'resolved' ? '' : t.status === 'closed' ? 'error' : ''}`}>
+                        {pretty(t.status)}
+                      </span>
+                    </div>
+                    <small>Submitted {date(t.created_at)}{t.is_anonymous ? ' · (Anonymous Submission)' : ''}</small>
+                  </div>
+
+                  {(t.target_name || t.target_id) && (
+                    <div className="ticket-target">
+                      <small>Reported Subject:</small> <b>{t.target_name || '—'}</b> {t.target_id ? `(${t.target_id})` : ''}
+                    </div>
+                  )}
+
+                  <p className="ticket-description">{t.description}</p>
+
+                  {t.staff_notes && (
+                    <div className="ticket-staff-notes">
+                      <b>Staff Resolution Note:</b>
+                      <p>{t.staff_notes}</p>
+                    </div>
+                  )}
+
+                  {msgs.length > 0 && (
+                    <div className="ticket-messages">
+                      <small className="thread-title">Conversation & Staff Replies ({msgs.length})</small>
+                      {msgs.map((m: Row, idx: number) => (
+                        <div className={`ticket-msg ${m.is_staff ? 'staff-msg' : 'member-msg'}`} key={idx}>
+                          <div className="msg-meta">
+                            <b>{m.sender_name}</b>
+                            <time>{date(m.at)}</time>
+                          </div>
+                          <p>{m.text}</p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {t.status !== 'closed' ? (
+                    <div className="ticket-reply-box">
+                      <input
+                        placeholder="Add a follow-up message to staff…"
+                        value={replyText[t.id] || ''}
+                        onChange={e => setReplyText({ ...replyText, [t.id]: e.target.value })}
+                        onKeyDown={e => { if (e.key === 'Enter') sendReply(t.id); }}
+                      />
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={replying === t.id || !(replyText[t.id] || '').trim()}
+                        onClick={() => sendReply(t.id)}
+                      >
+                        {replying === t.id ? 'Sending…' : 'Reply'}
+                      </button>
+                    </div>
+                  ) : (
+                    <small className="ticket-closed-note">This ticket is closed. Submit a new form if you have further inquiries.</small>
+                  )}
+                </article>
+              );
+            })
+          ) : (
+            <div className="empty-state">
+              <h3>No submitted forms or tickets</h3>
+              <p>You haven't submitted any player reports, officer inquiries, or support tickets yet.</p>
+              <button onClick={() => setTab('create')}>+ Create a ticket</button>
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
 // ─────────── Shell ───────────
 export function MemberPanel({ path }: { path: string }) {
   const slug = path.slice(MP.length + 1) || 'profile';
@@ -255,6 +525,7 @@ export function MemberPanel({ path }: { path: string }) {
   let content: React.ReactNode = null;
   if (!me) content = <p>Loading your profile…</p>;
   else if (slug === 'profile')       content = <ProfilePage me={me} />;
+  else if (slug === 'forms')         content = <FormsPage />;
   else if (slug === 'my-loa')        content = <MyLoaPage />;
   else if (slug === 'history')       content = <HistoryPage />;
   else if (slug === 'submit-loa')    content = <SubmitLoaPage me={me} onSubmitted={loadMe} />;

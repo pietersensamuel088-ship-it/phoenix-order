@@ -12,14 +12,14 @@ import { MemberPanel } from './member';
 
 const navSections = [
   { label: 'Overview', items: ['Dashboard', 'Members'] },
-  { label: 'Operations', items: ['Blacklist', 'LOA', 'Base Info', 'Giveaway'] },
+  { label: 'Operations', items: ['Tickets', 'Blacklist', 'LOA', 'Base Info', 'Giveaway'] },
   { label: 'Administration', items: ['Ranks', 'Discord Roles', 'Announcements', 'Audit Logs', 'Settings'] },
 ];
 const pageSlug = (page: string) => page.toLowerCase().replaceAll(' ', '-');
 const allPages = navSections.flatMap(section => section.items);
 const CC = '/command-center';
-const navPermission:Record<string,string>={Members:'members.read',Blacklist:'blacklist.manage',LOA:'loa.read','Discord Roles':'admin',Announcements:'admin','Audit Logs':'audit.read'};
-const navIcons:Record<string,string>={Dashboard:'◈',Members:'◎',Blacklist:'⊘',LOA:'◷',Ranks:'◆','Discord Roles':'◇','Base Info':'⌂',Giveaway:'✺',Announcements:'◉','Audit Logs':'≡',Settings:'⚙'};
+const navPermission:Record<string,string>={Members:'members.read',Tickets:'members.read',Blacklist:'blacklist.manage',LOA:'loa.read','Discord Roles':'admin',Announcements:'admin','Audit Logs':'audit.read'};
+const navIcons:Record<string,string>={Dashboard:'◈',Members:'◎',Tickets:'✉',Blacklist:'⊘',LOA:'◷',Ranks:'◆','Discord Roles':'◇','Base Info':'⌂',Giveaway:'✺',Announcements:'◉','Audit Logs':'≡',Settings:'⚙'};
 const pretty = (s: string) => s.replaceAll('_', ' ').replace(/\b\w/g, c => c.toUpperCase());
 const statusLabels:Record<string,string>={online:'Online',idle:'Idle',dnd:'Do not disturb',offline:'Offline'};
 const statusLabel = (m: Row) => statusLabels[m.status] || (m.online ? 'Online' : 'Offline');
@@ -556,6 +556,271 @@ function SettingsPage({ me, stats, reload }: { me?: Row; stats?: Row; reload: ()
   );
 }
 
+const TICKET_CATEGORIES: Record<string, { label: string; icon: string }> = {
+  report_player: { label: 'Report Player', icon: '🚨' },
+  report_officer: { label: 'Report Officer', icon: '🛡️' },
+  anonymous: { label: 'Anonymous Feedback', icon: '🕵️' },
+  general_ticket: { label: 'General Support', icon: '💬' },
+  suggestion: { label: 'Suggestion', icon: '💡' },
+  custom_request: { label: 'Custom Request', icon: '📋' },
+};
+
+function TicketsPage({ rows, canAdmin, reload }: { rows: Row[]; canAdmin: boolean; reload: () => void }) {
+  const [query, setQuery] = useState('');
+  const [category, setCategory] = useState('all');
+  const [status, setStatus] = useState('all');
+  const [replyText, setReplyText] = useState<Record<number, string>>({});
+  const [notesText, setNotesText] = useState<Record<number, string>>({});
+  const [editingNotes, setEditingNotes] = useState<number | null>(null);
+  const [busy, setBusy] = useState<number | null>(null);
+
+  const filtered = useMemo(() => {
+    return rows.filter(t => {
+      if (category !== 'all' && t.category !== category) return false;
+      if (status !== 'all' && t.status !== status) return false;
+      if (!query) return true;
+      const q = query.toLowerCase();
+      const text = `${t.id} ${t.title} ${t.description} ${t.target_name || ''} ${t.target_id || ''} ${t.author?.display_name || ''} ${t.author?.username || ''} ${t.author_id || ''}`;
+      return text.toLowerCase().includes(q);
+    });
+  }, [rows, query, category, status]);
+
+  const sendStaffReply = async (ticketId: number) => {
+    const text = (replyText[ticketId] || '').trim();
+    if (!text) return;
+    setBusy(ticketId);
+    try {
+      await api(`/admin/tickets/${ticketId}/reply`, {
+        method: 'POST',
+        body: JSON.stringify({ text }),
+      });
+      notify.success('Staff reply posted.');
+      setReplyText(prev => ({ ...prev, [ticketId]: '' }));
+      reload();
+    } catch (err: any) {
+      notify.error(err.message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const updateStatus = async (ticketId: number, nextStatus: string, notes?: string) => {
+    setBusy(ticketId);
+    try {
+      await api(`/admin/tickets/${ticketId}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: nextStatus, staff_notes: notes !== undefined ? notes : null }),
+      });
+      notify.success(`Ticket #${ticketId} marked ${pretty(nextStatus)}.`);
+      setEditingNotes(null);
+      reload();
+    } catch (err: any) {
+      notify.error(err.message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const deleteTicket = async (ticketId: number) => {
+    if (!await confirmAction({ title: `Delete ticket #${ticketId}?`, message: 'This record will be permanently deleted.', confirmLabel: 'Delete ticket', danger: true })) return;
+    setBusy(ticketId);
+    try {
+      await api(`/admin/tickets/${ticketId}`, { method: 'DELETE' });
+      notify.success('Ticket deleted.');
+      reload();
+    } catch (err: any) {
+      notify.error(err.message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const openCount = rows.filter(r => r.status === 'open' || r.status === 'in_progress').length;
+  const reportCount = rows.filter(r => r.category === 'report_player' || r.category === 'report_officer').length;
+  const anonCount = rows.filter(r => r.is_anonymous).length;
+
+  return (
+    <>
+      <Header title="Forms & Tickets" subtitle="Manage player reports, officer misconduct inquiries, and member support tickets." />
+      <div className="stats audit-stats">
+        <article><strong>{rows.length}</strong><span>Total Forms</span></article>
+        <article><strong>{openCount}</strong><span>Open / In Review</span></article>
+        <article><strong>{reportCount}</strong><span>Reports</span></article>
+        <article><strong>{anonCount}</strong><span>Anonymous</span></article>
+      </div>
+
+      <div className="filters">
+        <input placeholder="Search title, member, reported target, ID…" value={query} onChange={e => setQuery(e.target.value)} />
+        <Select value={category} onChange={setCategory} options={[
+          { value: 'all', label: 'All Categories' },
+          { value: 'report_player', label: 'Report Player' },
+          { value: 'report_officer', label: 'Report Officer' },
+          { value: 'anonymous', label: 'Anonymous Feedback' },
+          { value: 'general_ticket', label: 'General Support' },
+          { value: 'suggestion', label: 'Suggestions' },
+          { value: 'custom_request', label: 'Custom Requests' },
+        ]} />
+        <Select value={status} onChange={setStatus} options={[
+          { value: 'all', label: 'All Statuses' },
+          { value: 'open', label: 'Open' },
+          { value: 'in_progress', label: 'In Progress' },
+          { value: 'resolved', label: 'Resolved' },
+          { value: 'closed', label: 'Closed' },
+        ]} />
+      </div>
+
+      <section className="audit-stack">
+        {filtered.length ? (
+          filtered.map(t => {
+            const cat = TICKET_CATEGORIES[t.category] || { label: pretty(t.category), icon: '✉' };
+            const msgs = t.messages || [];
+            return (
+              <article className="manage-card ticket-card admin-ticket-card" key={t.id}>
+                <div className="ticket-card-head">
+                  <div className="ticket-title-row">
+                    <span className="cat-badge">{cat.icon} {cat.label}</span>
+                    <b>#{t.id} · {t.title}</b>
+                    <span className={`status-pill ${t.status === 'resolved' ? '' : t.status === 'closed' ? 'error' : ''}`}>
+                      {pretty(t.status)}
+                    </span>
+                  </div>
+                  <time>{date(t.created_at)}</time>
+                </div>
+
+                <div className="audit-entities">
+                  <div className="audit-entity">
+                    <small>Submitted By</small>
+                    <div className="audit-person">
+                      {t.is_anonymous ? (
+                        <>
+                          <div className="avatar-placeholder">🕵️</div>
+                          <div><b>Anonymous Submitter</b><small>Identity confidential</small></div>
+                        </>
+                      ) : t.author?.avatar_url ? (
+                        <>
+                          <img src={t.author.avatar_url} alt="" />
+                          <div><b>{t.author.display_name}</b><small>@{t.author.username} · {t.author_id}</small></div>
+                        </>
+                      ) : (
+                        <>
+                          <div className="avatar-placeholder">PO</div>
+                          <div><b>{t.author?.display_name || `ID ${t.author_id}`}</b><small>@{t.author?.username || 'user'}</small></div>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  {(t.target_name || t.target_id) && (
+                    <div className="audit-entity">
+                      <small>Reported Target</small>
+                      <div className="audit-person">
+                        <div className="avatar-placeholder">🎯</div>
+                        <div><b>{t.target_name || '—'}</b><small>{t.target_id ? `ID: ${t.target_id}` : 'No ID provided'}</small></div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="ticket-body-box">
+                  <small>Report / Ticket Description:</small>
+                  <p>{t.description}</p>
+                </div>
+
+                {t.staff_notes && (
+                  <div className="ticket-staff-notes">
+                    <b>Staff Resolution Notes:</b>
+                    <p>{t.staff_notes}</p>
+                  </div>
+                )}
+
+                {msgs.length > 0 && (
+                  <div className="ticket-messages">
+                    <small className="thread-title">Conversation Thread ({msgs.length})</small>
+                    {msgs.map((m: Row, idx: number) => (
+                      <div className={`ticket-msg ${m.is_staff ? 'staff-msg' : 'member-msg'}`} key={idx}>
+                        <div className="msg-meta">
+                          <b>{m.sender_name}</b>
+                          <time>{date(m.at)}</time>
+                        </div>
+                        <p>{m.text}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="ticket-reply-box">
+                  <input
+                    placeholder="Type official staff reply to member…"
+                    value={replyText[t.id] || ''}
+                    onChange={e => setReplyText({ ...replyText, [t.id]: e.target.value })}
+                    onKeyDown={e => { if (e.key === 'Enter') sendStaffReply(t.id); }}
+                  />
+                  <button
+                    type="button"
+                    disabled={busy === t.id || !(replyText[t.id] || '').trim()}
+                    onClick={() => sendStaffReply(t.id)}
+                  >
+                    {busy === t.id ? 'Sending…' : 'Send Reply'}
+                  </button>
+                </div>
+
+                {editingNotes === t.id && (
+                  <div className="ticket-notes-editor">
+                    <textarea
+                      placeholder="Add staff resolution notes…"
+                      value={notesText[t.id] ?? t.staff_notes ?? ''}
+                      onChange={e => setNotesText({ ...notesText, [t.id]: e.target.value })}
+                    />
+                    <div className="actions">
+                      <button onClick={() => updateStatus(t.id, t.status, notesText[t.id] || '')}>Save Notes</button>
+                      <button type="button" className="secondary" onClick={() => setEditingNotes(null)}>Cancel</button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="actions ticket-actions">
+                  {t.status !== 'in_progress' && t.status !== 'closed' && (
+                    <button type="button" className="secondary" onClick={() => updateStatus(t.id, 'in_progress')}>
+                      Mark In Review
+                    </button>
+                  )}
+                  {t.status !== 'resolved' && (
+                    <button type="button" className="secondary" onClick={() => updateStatus(t.id, 'resolved')}>
+                      ✓ Mark Resolved
+                    </button>
+                  )}
+                  {t.status !== 'closed' ? (
+                    <button type="button" className="danger" onClick={() => updateStatus(t.id, 'closed')}>
+                      Close Ticket
+                    </button>
+                  ) : (
+                    <button type="button" className="secondary" onClick={() => updateStatus(t.id, 'open')}>
+                      Re-open Ticket
+                    </button>
+                  )}
+                  <button type="button" className="secondary" onClick={() => { setEditingNotes(editingNotes === t.id ? null : t.id); setNotesText({ ...notesText, [t.id]: t.staff_notes || '' }); }}>
+                    {t.staff_notes ? 'Edit Notes' : '+ Add Resolution Notes'}
+                  </button>
+                  {canAdmin && (
+                    <button type="button" className="danger" onClick={() => deleteTicket(t.id)}>
+                      Delete
+                    </button>
+                  )}
+                </div>
+              </article>
+            );
+          })
+        ) : (
+          <div className="empty-state">
+            <h3>No tickets found</h3>
+            <p>No submitted forms or tickets match your query.</p>
+          </div>
+        )}
+      </section>
+    </>
+  );
+}
+
 function Dashboard({ stats }: { stats:Row }) { return <><Header title="Command overview" subtitle="Live Discord-synchronized operational status."/><div className="stats">{['members','online_members','active_loas','active_blacklists','recent_promotions','recent_demotions'].map(key=><article key={key}><strong>{stats[key]??'—'}</strong><span>{pretty(key)}</span></article>)}</div><Activity items={stats.activity||[]}/></>; }
 
 function CommandCenter({ path }: { path: string }) {
@@ -564,7 +829,7 @@ function CommandCenter({ path }: { path: string }) {
   useEffect(()=>{if(!slug)navigate(`${CC}/dashboard`,{replace:true})},[slug]);
   useEffect(()=>{document.title=`${page||'Not found'} · Phoenix Order Command Center`},[page]);
   const [open,setOpen]=useState(false),[me,setMe]=useState<Row>(),[data,setData]=useState<Row>({}),[error,setError]=useState(''),[profile,setProfile]=useState<Row>(),[refreshing,setRefreshing]=useState(false),[lastSync,setLastSync]=useState<Date>();
-  const reload=async()=>{setRefreshing(true);try{const [members,stats,ranks,loas,blacklists,audit,roles]=await Promise.all([api('/members'),api('/dashboard'),api('/ranks'),api('/loas').catch(()=>[]),api('/blacklists').catch(()=>[]),api('/audit-logs').catch(()=>[]),api('/discord-roles').catch(()=>[])]);setData({members,stats,ranks,loas,blacklists,audit,roles});setMe(await api('/me'));setLastSync(new Date());setError('')}catch(e:any){setError(e.message)}finally{setRefreshing(false)}};
+  const reload=async()=>{setRefreshing(true);try{const [members,stats,ranks,loas,blacklists,audit,roles,tickets]=await Promise.all([api('/members'),api('/dashboard'),api('/ranks'),api('/loas').catch(()=>[]),api('/blacklists').catch(()=>[]),api('/audit-logs').catch(()=>[]),api('/discord-roles').catch(()=>[]),api('/admin/tickets').catch(()=>[])]);setData({members,stats,ranks,loas,blacklists,audit,roles,tickets});setMe(await api('/me'));setLastSync(new Date());setError('')}catch(e:any){setError(e.message)}finally{setRefreshing(false)}};
   const can=(permission:string)=>!!me?.permissions&&(me.permissions.includes('admin')||me.permissions.includes(permission)||(permission==='loa.read'&&me.permissions.includes('loa.manage')));
   const reloadAfterQueue=()=>{reload();window.setTimeout(reload,7000)};
   useEffect(()=>{reload();const refresh=()=>{if(document.visibilityState==='visible'&&(localStorage.getItem('po_autosync')!=='false'))reload()};const timer=window.setInterval(refresh,15000);window.addEventListener('focus',refresh);return()=>{window.clearInterval(timer);window.removeEventListener('focus',refresh)}},[]);
@@ -577,6 +842,7 @@ function CommandCenter({ path }: { path: string }) {
   else if(me&&navPermission[page]&&!can(navPermission[page])) content=<div className="empty-state"><h3>No access</h3><p>Your rank does not include the <code>{navPermission[page]}</code> permission needed for {page}.</p></div>;
   else if(page==='Dashboard') content=<Dashboard stats={data.stats||{}}/>;
   else if(page==='Members') content=<MembersPage rows={data.members||[]} ranks={data.ranks||[]} onProfile={id=>navigate(`${CC}/members/${id}`)}/>;
+  else if(page==='Tickets') content=<TicketsPage rows={data.tickets||[]} canAdmin={can('admin')} reload={reload}/>;
   else if(page==='Blacklist') content=<BlacklistPage rows={data.blacklists||[]} reload={reloadAfterQueue}/>;
   else if(page==='LOA') content=<LOAPage rows={data.loas||[]} members={data.members||[]} reload={reloadAfterQueue}/>;
   else if(page==='Ranks') content=<RanksPage ranks={data.ranks||[]} roles={data.roles||[]} canEdit={can('admin')} reload={reload}/>;

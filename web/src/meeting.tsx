@@ -62,7 +62,7 @@ export function MeetingEditor({ initial, members, ranks, onClose, onSaved }: { i
   const [d, setD] = useState<MeetingDetails>(initial?.details ? { ...emptyMeeting(), ...initial.details } : emptyMeeting());
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState<SaveMode>();
-  const target = useDiscordTarget('po_post_to_meeting');
+  const target = useDiscordTarget('po_post_to_meeting', initial?.mentions);
   const wasPublished = Boolean(initial?.published);
   const weekValid = isValidDay(d.week_start);
   // Options carry Discord IDs; anything typed that is not in the list is kept as plain text.
@@ -158,7 +158,7 @@ export function MeetingEditor({ initial, members, ranks, onClose, onSaved }: { i
           published,
           kind: 'meeting',
           details,
-          ...(published ? target.payload : {}),
+          ...(published ? target.payload : { mentions: target.payload.mentions }),
         }),
       });
       notify.success(published ? 'Meeting notes published.' : mode === 'unpublish' ? 'Meeting notes unpublished.' : 'Meeting notes saved as draft.');

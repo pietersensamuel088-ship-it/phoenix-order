@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from sqlalchemy import func, select, text
 from .db import SessionLocal
 from .permissions import granted_by_discord, rank_number, rank_position
-from .models import ActionStatus, AuditLog, Blacklist, DiscordRole, Loa, ManagedAction, Member, Rank, Setting, Wheel
+from .models import Announcement, ActionStatus, AuditLog, Blacklist, DiscordRole, Loa, ManagedAction, Member, Rank, Setting, Wheel
 
 
 def member_payload(member) -> dict:
@@ -272,3 +272,49 @@ async def claim_meeting_reminder(meeting_date: str) -> bool:
             setting.value = {"last_sent": meeting_date}
         await db.commit()
         return True
+
+
+async def channel_overrides() -> dict:
+    """Channel IDs saved in Command Center → Settings, keyed like the bot config fields."""
+    async with SessionLocal() as db:
+        setting = await db.get(Setting, "channel_overrides")
+        return dict(setting.value or {}) if setting else {}
+
+
+async def publish_channel_state(defaults: dict, guild) -> None:
+    """Tell the website the bot's built-in channel defaults and the server's text channels."""
+    channels = [
+        {"id": str(c.id), "name": c.name, "category": c.category.name if c.category else None, "position": c.position}
+        for c in sorted(guild.text_channels, key=lambda c: (c.category.position if c.category else -1, c.position))
+    ] if guild else []
+    async with SessionLocal() as db:
+        for key, value in (("channel_defaults", {k: str(v) if v else None for k, v in defaults.items()}),
+                           ("guild_text_channels", {"channels": channels, "updated_at": datetime.now(timezone.utc).isoformat()})):
+            setting = await db.get(Setting, key)
+            if setting is None:
+                db.add(Setting(key=key, value=value))
+            else:
+                setting.value = value
+        await db.commit()
+
+
+async def announcement_for_post(announcement_id: int) -> dict | None:
+    async with SessionLocal() as db:
+        row = await db.get(Announcement, announcement_id)
+        if not row:
+            return None
+        return {"id": row.id, "title": row.title, "body": row.body, "kind": row.kind, "published": row.published, "posts": dict(row.discord_posts or {})}
+
+
+async def save_announcement_post(announcement_id: int, channel_key: str, channel_id: int, message_ids: list[int], edited: bool, actor_id: int, channel_label: str) -> None:
+    async with SessionLocal() as db:
+        row = await db.get(Announcement, announcement_id)
+        if not row:
+            return
+        posts = {k: v for k, v in (row.discord_posts or {}).items() if isinstance(v, dict)}
+        posts[channel_key] = {"channel_id": str(channel_id), "message_ids": [str(m) for m in message_ids]}
+        row.discord_posts = posts
+        db.add(AuditLog(action="announcement_posted", actor_id=actor_id, target_id=None, old_value=None,
+                        new_value={"title": row.title, "channel": channel_label, "messages": len(message_ids), "edited": edited},
+                        reason=f"{'Updated' if edited else 'Posted'} in Discord: {channel_label}"))
+        await db.commit()

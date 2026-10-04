@@ -53,13 +53,15 @@ export function Select({ options, value, onChange, label, description, placehold
 
 type MultiSelectProps = {
   options: Option[]; value: string[]; onChange: (value: string[]) => void; label: string; placeholder: string; searchPlaceholder?: string; className?: string; w?: number | string;
+  /** Show `label` above the field (form use) instead of only naming it for screen readers (filter bars). */
+  showLabel?: boolean; description?: React.ReactNode;
 };
 
 /** Filter-style multi select: empty means "all". `label` names the filter for screen readers. */
-export function MultiSelect({ options, value, onChange, label, placeholder, className, w }: MultiSelectProps) {
+export function MultiSelect({ options, value, onChange, label, placeholder, className, w, showLabel = false, description }: MultiSelectProps) {
   const byValue = useMemo(() => new Map(options.map(o => [o.value, o])), [options]);
   return <MantineMultiSelect
-    className={className} w={w} aria-label={label} data={options.map(o => ({ value: o.value, label: o.label }))} value={value} onChange={onChange}
+    className={className} w={w} label={showLabel ? label : undefined} description={description} aria-label={showLabel ? undefined : label} data={options.map(o => ({ value: o.value, label: o.label }))} value={value} onChange={onChange}
     placeholder={value.length ? undefined : placeholder} searchable clearable maxDropdownHeight={300}
     filter={({ options: list, search }) => (list as { value: string; label: string }[]).filter(o => matches(byValue.get(o.value) || o, search))}
     renderOption={renderOption(byValue)} nothingFoundMessage="No matches" comboboxProps={{ shadow: 'md' }}

@@ -58,6 +58,12 @@ class RankPayload(BaseModel):
     staff_access: bool = False
     permissions: list[str] = Field(default_factory=list, max_length=20)
     active: bool = True
+DiscordId = Annotated[str, Field(pattern=r"^[0-9]{15,21}$")]
+class AnnouncementMentions(BaseModel):
+    everyone: bool = False
+    here: bool = False
+    roles: list[DiscordId] = Field(default_factory=list, max_length=25)
+    users: list[DiscordId] = Field(default_factory=list, max_length=50)
 class AnnouncementPayload(BaseModel):
     title: str = Field(min_length=3, max_length=200)
     body: str = Field(min_length=3, max_length=10000)
@@ -66,6 +72,7 @@ class AnnouncementPayload(BaseModel):
     details: dict | None = None
     post_to: str | None = Field(default=None, max_length=64)  # announcement channel key; None keeps it on the website only
     ping: bool = True  # let @mentions in the text notify people and roles
+    mentions: AnnouncementMentions | None = None  # extra pings added above the Discord post
 class WinnerPayload(BaseModel):
     name: str = Field(min_length=1, max_length=100)
 class ReasonUpdate(BaseModel):
@@ -733,6 +740,12 @@ async def announcement_targets(db:AsyncSession) -> list[dict]:
         targets.append({"key":key,"label":labels[key],"channel_id":str(channel) if channel else None,"channel_name":names.get(str(channel)) if channel else None})
     return targets
 
+def mentions_value(mentions: "AnnouncementMentions | None") -> dict | None:
+    """Stored form of the mentions; None when nobody is pinged."""
+    if not mentions: return None
+    value={"everyone":mentions.everyone,"here":mentions.here,"roles":list(dict.fromkeys(mentions.roles)),"users":list(dict.fromkeys(mentions.users))}
+    return value if any(value.values()) else None
+
 async def queue_announcement_post(row:Announcement,channel_key:str,ping:bool,user:dict,db:AsyncSession) -> dict:
     """Ask the bot to post (or update) the announcement in the chosen channel."""
     target=next((t for t in await announcement_targets(db) if t["key"]==channel_key),None)
@@ -748,7 +761,7 @@ async def announcement_channels(user:dict=Depends(require("admin")),db:AsyncSess
 
 @app.post("/api/announcements")
 async def create_announcement(data:AnnouncementPayload,user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):
-    row=Announcement(title=data.title,body=data.body,published=data.published,kind=data.kind,details=data.details,author_id=user["id"],published_at=datetime.now(timezone.utc) if data.published else None)
+    row=Announcement(title=data.title,body=data.body,published=data.published,kind=data.kind,details=data.details,mentions=mentions_value(data.mentions),author_id=user["id"],published_at=datetime.now(timezone.utc) if data.published else None)
     ranks=await apply_meeting_ranks(data.details,data.title,user,db) if data.kind=="meeting" and data.published else None
     db.add(row); audit=await add_audit(db,"announcement_created",user["id"],new={"title":data.title,"published":data.published},reason="Announcement created"); await db.commit(); await db.refresh(row)
     discord=await queue_announcement_post(row,data.post_to,data.ping,user,db) if data.published and data.post_to else None
@@ -759,6 +772,7 @@ async def update_announcement(announcement_id:int,data:AnnouncementPayload,user:
     row=await db.get(Announcement,announcement_id)
     if not row: raise HTTPException(404,"Announcement not found")
     row.title,row.body,row.published,row.kind,row.details=data.title,data.body,data.published,data.kind,data.details
+    row.mentions=mentions_value(data.mentions)
     if data.published and not row.published_at: row.published_at=datetime.now(timezone.utc)
     ranks=await apply_meeting_ranks(data.details,data.title,user,db) if data.kind=="meeting" and data.published else None
     audit=await add_audit(db,"announcement_updated",user["id"],new={"id":row.id,"published":row.published},reason="Announcement edited"); await db.commit()
@@ -771,7 +785,7 @@ async def admin_announcements(user:dict=Depends(require("admin")),db:AsyncSessio
     labels={item["key"]:item["label"] for item in CHANNEL_SETTINGS}
     # discord_posts: {channel_key: {"channel_id", "message_ids"}}; older webhook-era entries are lists and are skipped.
     posted=lambda r:[{"id":k,"name":labels.get(k,k)} for k,v in (r.discord_posts or {}).items() if isinstance(v,dict)]
-    return [{"id":r.id,"title":r.title,"body":r.body,"published":r.published,"published_at":r.published_at,"kind":r.kind,"details":r.details,"posted_to":posted(r)} for r in rows]
+    return [{"id":r.id,"title":r.title,"body":r.body,"published":r.published,"published_at":r.published_at,"kind":r.kind,"details":r.details,"mentions":r.mentions,"posted_to":posted(r)} for r in rows]
 
 @app.delete("/api/announcements/{announcement_id}",status_code=200)
 async def delete_announcement(announcement_id:int,user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):

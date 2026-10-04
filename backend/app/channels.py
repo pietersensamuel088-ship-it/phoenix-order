@@ -51,3 +51,12 @@ def split_message(text: str, limit: int = MESSAGE_LIMIT) -> list[str]:
     if current.strip():
         chunks.append(current)
     return chunks or [text[:limit]]
+
+
+def mention_line(mentions: dict | None) -> str:
+    """The pings put above an announcement in Discord, e.g. "@everyone <@&123> <@456>"."""
+    mentions = mentions or {}
+    parts = (["@everyone"] if mentions.get("everyone") else []) + (["@here"] if mentions.get("here") else [])
+    parts += [f"<@&{role}>" for role in mentions.get("roles") or []]
+    parts += [f"<@{user}>" for user in mentions.get("users") or []]
+    return " ".join(parts)

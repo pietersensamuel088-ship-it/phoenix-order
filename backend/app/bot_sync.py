@@ -316,7 +316,7 @@ async def announcement_for_post(announcement_id: int) -> dict | None:
         row = await db.get(Announcement, announcement_id)
         if not row:
             return None
-        return {"id": row.id, "title": row.title, "body": row.body, "kind": row.kind, "published": row.published, "posts": dict(row.discord_posts or {})}
+        return {"id": row.id, "title": row.title, "body": row.body, "kind": row.kind, "published": row.published, "posts": dict(row.discord_posts or {}), "mentions": row.mentions or {}}
 
 
 async def save_announcement_post(announcement_id: int, channel_key: str, channel_id: int, message_ids: list[int], edited: bool, actor_id: int, channel_label: str) -> None:

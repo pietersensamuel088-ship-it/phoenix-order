@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import os
@@ -71,6 +72,9 @@ class BotConfig:
     loa_action_log_channel_id: int
     base_change_log_channel_id: int
     purge_log_channel_id: int
+    member_login_log_channel_id: int
+    ticket_log_channel_id: int
+    meeting_reminder_role_id: int | None
     loa_role_id: int | None
     phoenix_logo_url: str
     command_prefix: str
@@ -93,6 +97,9 @@ config = BotConfig(
     loa_action_log_channel_id=optional_int_env("LOA_ACTION_LOG_CHANNEL_ID") or 1555974271367389255,
     base_change_log_channel_id=optional_int_env("BASE_CHANGE_LOG_CHANNEL_ID") or 1555974339675947170,
     purge_log_channel_id=optional_int_env("PURGE_LOG_CHANNEL_ID") or 1555974711446609990,
+    member_login_log_channel_id=optional_int_env("MEMBER_LOGIN_LOG_CHANNEL_ID") or 1556189585946579076,
+    ticket_log_channel_id=optional_int_env("TICKET_LOG_CHANNEL_ID") or 1556245223083090071,
+    meeting_reminder_role_id=optional_int_env("MEETING_REMINDER_ROLE_ID") or 1516016434059149472,
     loa_role_id=optional_int_env("LOA_ROLE_ID"),
     phoenix_logo_url=os.getenv("PHOENIX_LOGO_URL", ""),
     command_prefix=os.getenv("COMMAND_PREFIX", "!"),
@@ -967,6 +974,10 @@ async def audit_member_label(guild: discord.Guild, member_id: int | None) -> str
 
 
 def audit_channel_for(action: str) -> int:
+    if action in {"staff_login", "member_login", "member_loa_request"}:
+        return config.member_login_log_channel_id
+    if action.startswith("ticket_"):
+        return config.ticket_log_channel_id
     if action.startswith("blacklist_remove") or action == "blacklist_removed":
         return config.blacklist_removal_log_channel_id
     if action.startswith("loa_"):
@@ -976,6 +987,32 @@ def audit_channel_for(action: str) -> int:
     if action == "channel_purged":
         return config.purge_log_channel_id
     return config.audit_log_channel_id
+
+
+TICKET_CATEGORY_LABELS = {
+    "report_player": "🚨 Player report", "report_officer": "🛡️ Officer report", "anonymous": "🕵️ Anonymous feedback",
+    "general_ticket": "💬 General support", "suggestion": "💡 Suggestion", "custom_request": "📋 Custom request",
+}
+
+
+async def ticket_created_embed(guild: discord.Guild, event: dict) -> discord.Embed:
+    """Notification for a new member ticket, posted in the ticket channel."""
+    info = event["new"] or {}
+    anonymous = bool(info.get("is_anonymous"))
+    embed = discord.Embed(
+        title=f"New ticket #{info.get('ticket_id', '?')}",
+        description=f"**{info.get('title') or 'Untitled ticket'}**",
+        color=PHOENIX_COLOR,
+        timestamp=datetime.now(timezone.utc),
+    )
+    embed.add_field(name="Category", value=TICKET_CATEGORY_LABELS.get(info.get("category"), str(info.get("category") or "Unknown")), inline=True)
+    # Anonymous tickets never reveal the author, not even to staff in Discord.
+    embed.add_field(name="Submitted by", value="Anonymous member" if anonymous else await audit_member_label(guild, event["actor_id"]), inline=True)
+    public_url = os.getenv("PUBLIC_APP_URL", "").rstrip("/")
+    if public_url:
+        embed.add_field(name="Open", value=f"[View in the Command Center]({public_url}/command-center/tickets)", inline=False)
+    embed.set_footer(text=f"Audit ID: {event['reference']}")
+    return embed
 
 
 @tasks.loop(seconds=8)
@@ -990,6 +1027,10 @@ async def deliver_audit_logs() -> None:
         try:
             channel_id = audit_channel_for(event["action"])
             channel = await get_messageable_channel(guild, channel_id)
+            if event["action"] == "ticket_created":
+                message = await channel.send(embed=await ticket_created_embed(guild, event))
+                await bot_sync.finish_audit(event["id"], message.id)
+                continue
             embed = discord.Embed(
                 title=f"Phoenix Order Audit · {event['reference']}",
                 description=f"**{event['action'].replace('_', ' ').title()}**",
@@ -1017,6 +1058,47 @@ async def deliver_audit_logs() -> None:
 
 @deliver_audit_logs.before_loop
 async def before_deliver_audit_logs() -> None:
+    await bot.wait_until_ready()
+
+
+@tasks.loop(minutes=1)
+async def send_meeting_reminders() -> None:
+    """DM everyone with the reminder role once, an hour before the weekly meeting."""
+    if not bot_sync or not config.guild_id or not config.meeting_reminder_role_id:
+        return
+    if os.getenv("MEETING_REMINDERS", "on").strip().lower() in {"off", "false", "0", "no"}:
+        return  # e.g. a local test bot in the real server must not DM everyone
+    from backend.app import meetings
+    start = meetings.reminder_due()
+    if start is None or not await bot_sync.claim_meeting_reminder(start.date().isoformat()):
+        return  # outside the window, or already sent for this meeting (also survives restarts)
+    guild = bot.get_guild(config.guild_id)
+    role = guild.get_role(config.meeting_reminder_role_id) if guild else None
+    if role is None:
+        logger.warning("Meeting reminder role %s not found", config.meeting_reminder_role_id)
+        return
+    public_url = os.getenv("PUBLIC_APP_URL", "").rstrip("/")
+    unix = int(start.timestamp())
+    text = (
+        f"🔥 **Phoenix Order meeting in 1 hour**\n"
+        f"The weekly meeting starts <t:{unix}:t> (<t:{unix}:R>).\n"
+        + (f"Not filled in your meeting form yet? Do it here: {public_url}/member/meeting-form\n" if public_url else "")
+        + "See you there!"
+    )
+    sent = failed = 0
+    for member in [m for m in role.members if not m.bot]:
+        try:
+            await member.send(text)
+            sent += 1
+        except (discord.Forbidden, discord.HTTPException):
+            failed += 1  # DMs closed or blocked
+        await asyncio.sleep(1.2)  # stay well under Discord's DM rate limits
+    logger.info("Meeting reminder for %s: %s sent, %s could not be DMed", start.date(), sent, failed)
+    await bot_sync.log("meeting_reminder_sent", None, None, f"Meeting reminder DMs: {sent} sent, {failed} could not be delivered (DMs closed)", new={"meeting": start.isoformat(), "role_id": role.id, "sent": sent, "failed": failed})
+
+
+@send_meeting_reminders.before_loop
+async def before_send_meeting_reminders() -> None:
     await bot.wait_until_ready()
 
 
@@ -1077,6 +1159,8 @@ async def on_ready() -> None:
         process_platform_actions.start()
     if not deliver_audit_logs.is_running():
         deliver_audit_logs.start()
+    if not send_meeting_reminders.is_running():
+        send_meeting_reminders.start()
 
     if config.guild_id:
         live_guild = bot.get_guild(config.guild_id)
@@ -1308,7 +1392,7 @@ async def postloa(interaction: discord.Interaction) -> None:
 
 
 @bot.tree.command(name="configurerank", description="Configure a Discord role as a Phoenix Order rank.", guild=COMMAND_GUILD)
-@app_commands.describe(role="Discord role to treat as a rank", position="Higher number means more authority", staff_access="Can this rank access the dashboard?", permissions="Comma-separated: admin,members.read,members.rank,blacklist.manage,loa.read,loa.manage,audit.read")
+@app_commands.describe(role="Discord role to treat as a rank", position="Higher number means more authority", staff_access="Can this rank access the dashboard?", permissions="Comma-separated: admin,members.read,members.rank,blacklist.manage,loa.read,loa.manage,audit.read,meetings.manage")
 @app_commands.checks.has_permissions(manage_guild=True)
 async def configure_rank(
     interaction: discord.Interaction,
@@ -1320,7 +1404,7 @@ async def configure_rank(
     if not bot_sync:
         await interaction.response.send_message("Platform database dependencies are not installed.", ephemeral=True)
         return
-    allowed = {"admin", "members.read", "members.rank", "blacklist.manage", "loa.read", "loa.manage", "audit.read"}
+    allowed = {"admin", "members.read", "members.rank", "blacklist.manage", "loa.read", "loa.manage", "audit.read", "meetings.manage"}
     requested = [item.strip() for item in permissions.split(",") if item.strip()]
     invalid = set(requested) - allowed
     if invalid:

@@ -87,9 +87,62 @@ COOKIE_SECURE=true
 
 Add that exact HTTPS callback URL to the Discord application under **OAuth2 → Redirects**. Start the connector with `docker compose up -d cloudflared`, verify it with `docker compose logs --tail=100 cloudflared`, and then recreate `api` so it reads the production URLs. The tunnel makes an outbound connection, so port `8092` does not need to be forwarded through the router.
 
+## Automatic deployment (GitHub Actions)
+
+Every push to the `production` branch redeploys the website and the bot. The workflow (`.github/workflows/deploy.yml`) runs on a self-hosted GitHub Actions runner installed on the production VM, so no inbound port or SSH access is needed. It works with the Cloudflare Tunnel setup.
+
+### Release flow
+
+1. Work on a feature branch and open a pull request into `main`.
+2. When `main` is ready to ship, open a pull request from `main` into `production` and merge it.
+3. The **Deploy production** workflow runs `scripts/deploy.sh` on the server:
+   - resets the server checkout to `origin/production`;
+   - rebuilds and restarts the stack with `docker compose up -d --build`;
+   - waits for `/api/health` (the API applies database migrations when it starts);
+   - checks that the bot container is running.
+4. Follow the run in the repository's **Actions** tab. A failed deploy shows the API, bot and web logs.
+
+To redeploy without a code change, open **Actions → Deploy production → Run workflow**. To roll back, revert the change on `production`; the revert push deploys the previous code.
+
+The bot and website restart during a deploy, so expect roughly 10–20 seconds of downtime.
+
+### One-time server setup
+
+Run these steps on the production VM as the user that will run the runner (for example `deploy`):
+
+1. Give that user Docker access: `sudo usermod -aG docker deploy`, then log out and back in.
+2. Clone the repository where the stack lives and switch it to `production`:
+
+   ```sh
+   sudo mkdir -p /opt/phoenix-order && sudo chown deploy: /opt/phoenix-order
+   git clone https://github.com/<owner>/phoenix-order.git /opt/phoenix-order
+   cd /opt/phoenix-order && git checkout production
+   ```
+
+   For a private repository, use a deploy key or a fine-grained token with read access so `git fetch` works without a prompt.
+3. Put the production `.env` in `/opt/phoenix-order/.env`. It is never committed and the deploy never touches it.
+4. In GitHub, open **Settings → Actions → Runners → New self-hosted runner**, choose **Linux**, and run the commands it shows in a separate folder (for example `~/actions-runner`). When `./config.sh` asks for labels, add `phoenix-production`.
+5. Install the runner as a service so it survives reboots:
+
+   ```sh
+   cd ~/actions-runner
+   sudo ./svc.sh install deploy
+   sudo ./svc.sh start
+   ```
+
+6. If the stack is not in `/opt/phoenix-order`, set a repository variable under **Settings → Secrets and variables → Actions → Variables**: `DEPLOY_PATH` = the folder that contains `docker-compose.yml`.
+
+### Recommended repository settings
+
+- **Branch protection on `production`** (Settings → Branches): require a pull request, so nothing reaches production without a review.
+- **Environment `production`** (Settings → Environments, created on the first run): add required reviewers if every deploy should be approved by hand.
+- **Keep the repository private.** On a public repository, pull requests from forks can run code on a self-hosted runner. If the repository must be public, require approval for workflows from outside collaborators (Settings → Actions → General).
+
 ## Troubleshooting
 
 - If OAuth rejects a user, confirm they are in the guild, member sync has completed, and their configured rank has staff access.
 - If a queue action fails, inspect `docker compose logs bot`; the reason remains in the audit log.
 - If an audit does not arrive, confirm `AUDIT_LOG_CHANNEL_ID` and bot channel permissions.
 - Never put the Discord token, Steam key, or OAuth secret in frontend files.
+- If a deploy job stays queued, the runner is offline: check `sudo ./svc.sh status` in the runner folder on the VM.
+- If a deploy fails on `git fetch`, the server checkout cannot reach GitHub: check the deploy key or token.

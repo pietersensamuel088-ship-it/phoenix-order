@@ -1,6 +1,8 @@
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Literal
 from urllib.parse import urlencode
+import os
+import re
 import secrets
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
@@ -12,12 +14,14 @@ from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 from slowapi.util import get_remote_address
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 from .config import settings
 from .db import get_session
 from .permissions import granted_by_discord
-from .models import ActionStatus, Announcement, AuditLog, Blacklist, DiscordRole, Loa, ManagedAction, Member, Rank, Setting, Wheel
+from . import discord_webhooks, meetings
+from .models import ActionStatus, Announcement, AuditLog, Blacklist, DiscordRole, Loa, ManagedAction, Member, Rank, MeetingForm, Setting, Ticket, Wheel
 
 cfg = settings(); serializer = URLSafeTimedSerializer(cfg.session_secret, salt="phoenix-session")
 def rate_limit_key(request: Request) -> str:
@@ -58,6 +62,11 @@ class AnnouncementPayload(BaseModel):
     published: bool = False
     kind: Literal["general", "meeting"] = "general"
     details: dict | None = None
+    post_to: str | None = Field(default=None, max_length=32)  # webhook id; None keeps it on the website only
+    ping: bool = True  # let @mentions in the text notify people and roles
+class WebhookPayload(BaseModel):
+    name: str = Field(min_length=2, max_length=60)
+    url: str = Field(min_length=20, max_length=300)
 class WinnerPayload(BaseModel):
     name: str = Field(min_length=1, max_length=100)
 class ReasonUpdate(BaseModel):
@@ -80,6 +89,21 @@ class WheelPayload(BaseModel):
     title: str = Field(default="Giveaway wheel", min_length=1, max_length=200)
     names: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(min_length=1, max_length=1000)
     winners: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(default_factory=list, max_length=50)
+
+class TicketCreate(BaseModel):
+    category: str = Field(pattern=r"^(report_player|report_officer|anonymous|general_ticket|suggestion|custom_request)$")
+    title: str = Field(min_length=3, max_length=200)
+    description: str = Field(min_length=5, max_length=4000)
+    target_name: str | None = Field(default=None, max_length=100)
+    target_id: str | None = Field(default=None, max_length=50)
+    is_anonymous: bool = Field(default=False)
+
+class TicketReply(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+
+class TicketStatusUpdate(BaseModel):
+    status: str = Field(pattern=r"^(open|in_progress|resolved|closed)$")
+    staff_notes: str | None = Field(default=None, max_length=2000)
 
 async def add_audit(db: AsyncSession, action: str, actor_id: int, target_id: int | None = None, old=None, new=None, reason: str | None = None) -> AuditLog:
     row=AuditLog(action=action,actor_id=actor_id,target_id=target_id,old_value=old,new_value=new,reason=reason)
@@ -129,7 +153,16 @@ async def callback(request: Request, code: str, db: AsyncSession = Depends(get_s
     roles=[int(r) for r in member_response.json().get("roles",[])]
     member=await db.get(Member,int(identity["id"]))
     if not member: raise HTTPException(403,"Your membership has not synchronized yet; please retry shortly.")
-    response=Response(status_code=302,headers={"Location":cfg.public_app_url+"/command-center"})
+    # Determine staff vs regular member and redirect to the right panel
+    ranks=(await db.scalars(select(Rank).where(Rank.active.is_(True),Rank.discord_role_id.in_(roles)))).all()
+    highest=max(ranks,key=lambda r:r.position,default=None)
+    is_staff=bool(highest and highest.staff_access)
+    login_action="staff_login" if is_staff else "member_login"
+    redirect_path="/command-center" if is_staff else "/member"
+    # Audit the login — deliver_audit_logs routes staff_login/member_login to the login channel
+    db.add(AuditLog(action=login_action,actor_id=int(identity["id"]),target_id=None,old_value=None,new_value={"username":identity.get("username"),"display_name":member.display_name,"rank":highest.name if highest else None,"is_staff":is_staff},reason="Discord OAuth login"))
+    await db.commit()
+    response=Response(status_code=302,headers={"Location":cfg.public_app_url+redirect_path})
     response.set_cookie("phoenix_session",serializer.dumps({"id":int(identity["id"]),"roles":roles}),httponly=True,secure=cfg.cookie_secure,samesite="lax",max_age=28800,path="/")
     return response
 
@@ -137,8 +170,120 @@ async def callback(request: Request, code: str, db: AsyncSession = Depends(get_s
 async def logout():
     response=Response(status_code=204); response.delete_cookie("phoenix_session",path="/"); return response
 
+@app.get("/api/auth/session")
+async def auth_session(request: Request, db: AsyncSession = Depends(get_session)):
+    raw = request.cookies.get("phoenix_session")
+    try: user = serializer.loads(raw, max_age=28800) if raw else None
+    except BadSignature: user = None
+    if not user: return {"logged_in": False}
+    member = await db.get(Member, user["id"])
+    if not member or member.left_at is not None: return {"logged_in": False}
+    ranks = (await db.scalars(select(Rank).where(Rank.active.is_(True), Rank.discord_role_id.in_(member.discord_roles or [])))).all()
+    highest = max(ranks, key=lambda r: r.position, default=None)
+    return {"logged_in": True, "is_staff": bool(highest and highest.staff_access), "discord_id": str(member.discord_id)}
+
 @app.get("/api/me")
-async def me(user: dict=Depends(current_user)): return {"discord_id":str(user["id"]),"permissions":list(user["permissions"]),"rank_position":user["rank_position"]}
+async def me(user: dict=Depends(current_user), db: AsyncSession=Depends(get_session)):
+    member = await db.get(Member, user["id"])
+    ranks = (await db.scalars(select(Rank).where(Rank.active.is_(True), Rank.discord_role_id.in_(member.discord_roles or [])))).all() if member else []
+    highest = max(ranks, key=lambda r: r.position, default=None)
+    return {
+        "discord_id": str(user["id"]),
+        "username": member.username if member else None,
+        "display_name": member.display_name if member else None,
+        "avatar_url": member.avatar_url if member else None,
+        "joined_at": member.joined_at if member else None,
+        "steam_id64": member.steam_id64 if member else None,
+        "rank": {"name": highest.name, "position": highest.position, "role_id": str(highest.discord_role_id)} if highest else None,
+        "permissions": list(user["permissions"]),
+        "rank_position": user["rank_position"],
+    }
+
+# ---------------------------------------------------------------------------
+# member_user — any active guild member (no staff rank required)
+# ---------------------------------------------------------------------------
+async def member_user(request: Request, db: AsyncSession = Depends(get_session)) -> dict:
+    raw = request.cookies.get("phoenix_session")
+    try: user = serializer.loads(raw, max_age=28800) if raw else None
+    except BadSignature: user = None
+    if not user: raise HTTPException(401, "Login required")
+    member = await db.get(Member, user["id"])
+    if not member or member.left_at is not None: raise HTTPException(403, "You must be an active Phoenix Order member")
+    ranks = (await db.scalars(select(Rank).where(Rank.active.is_(True), Rank.discord_role_id.in_(member.discord_roles or [])))).all()
+    highest = max(ranks, key=lambda r: r.position, default=None)
+    is_staff = bool(highest and highest.staff_access)
+    return {**user, "is_staff": is_staff, "rank_name": highest.name if highest else None, "rank_position": highest.position if highest else 0, "permissions": set(highest.permissions or []) if highest else set()}
+
+# ---------------------------------------------------------------------------
+# Member panel routes — /api/member/*
+# ---------------------------------------------------------------------------
+
+@app.get("/api/member/me")
+async def member_me(user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    m=await db.get(Member,user["id"])
+    if not m: raise HTTPException(404,"Member not found")
+    ranks=(await db.scalars(select(Rank).where(Rank.active.is_(True)))).all()
+    current=max((r for r in ranks if r.discord_role_id in (m.discord_roles or [])),key=lambda r:r.position,default=None)
+    loa=await db.scalar(select(Loa).where(Loa.member_id==user["id"],Loa.active.is_(True)))
+    return {"discord_id":str(m.discord_id),"username":m.username,"display_name":m.display_name,"avatar_url":m.avatar_url,"joined_at":m.joined_at,"steam_id64":m.steam_id64,"status":m.status,"rank":{"name":current.name,"role_id":str(current.discord_role_id),"position":current.position} if current else None,"is_staff":user["is_staff"],"active_loa":{"id":loa.id,"reason":loa.reason,"starts_at":loa.starts_at,"ends_at":loa.ends_at} if loa else None}
+
+@app.get("/api/member/roster")
+async def member_roster(q: str="", user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    query=select(Member).where(Member.left_at.is_(None))
+    if q: query=query.where((Member.display_name.ilike(f"%{q[:100]}%"))|(Member.username.ilike(f"%{q[:100]}%")))
+    rows=(await db.scalars(query.order_by(Member.display_name).limit(250))).all()
+    ranks=(await db.scalars(select(Rank).where(Rank.active.is_(True)))).all()
+    loa_ids=set((await db.scalars(select(Loa.member_id).where(Loa.active.is_(True)))).all())
+    result=[]
+    for m in rows:
+        current=max((r for r in ranks if r.discord_role_id in (m.discord_roles or [])),key=lambda r:r.position,default=None)
+        result.append({"discord_id":str(m.discord_id),"display_name":m.display_name,"username":m.username,"avatar_url":m.avatar_url,"status":m.status,"rank":{"name":current.name,"position":current.position,"role_id":str(current.discord_role_id)} if current else None,"on_loa":m.discord_id in loa_ids})
+    return result
+
+@app.get("/api/member/loa")
+async def member_loa_history(user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    rows=(await db.scalars(select(Loa).where(Loa.member_id==user["id"]).order_by(Loa.created_at.desc()))).all()
+    return [{"id":r.id,"reference":f"PO-LOA-{r.id:06d}","reason":r.reason,"starts_at":r.starts_at,"ends_at":r.ends_at,"active":r.active,"created_at":r.created_at} for r in rows]
+
+class MemberLoaRequest(BaseModel):
+    reason: str = Field(min_length=3, max_length=1000)
+    starts_at: datetime
+    ends_at: datetime
+
+@app.post("/api/member/loa", status_code=202)
+@limiter.limit("5/minute")
+async def member_submit_loa(request: Request, data: MemberLoaRequest, user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    if data.starts_at.tzinfo is None or data.ends_at.tzinfo is None or data.ends_at<=data.starts_at: raise HTTPException(422,"LOA dates must include a timezone and end after the start")
+    member=await db.get(Member,user["id"])
+    if not member or member.left_at is not None: raise HTTPException(404,"Active Discord member not found")
+    existing=await db.scalar(select(Loa.id).where(Loa.member_id==user["id"],Loa.active.is_(True)))
+    if existing: raise HTTPException(409,"You already have an active LOA")
+    action=ManagedAction(action="loa_create",actor_id=user["id"],target_id=user["id"],payload={"reason":data.reason,"starts_at":data.starts_at.isoformat(),"ends_at":data.ends_at.isoformat()})
+    db.add(action); await db.flush(); action_id=action.id
+    db.add(AuditLog(action="member_loa_request",actor_id=user["id"],target_id=user["id"],old_value=None,new_value={"reason":data.reason,"starts_at":data.starts_at.isoformat(),"ends_at":data.ends_at.isoformat()},reason=f"Member self-submitted LOA: {data.reason[:200]}"))
+    await db.commit()
+    return {"accepted":True,"action_id":action_id}
+
+@app.get("/api/member/announcements")
+async def member_announcements_list(user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    rows=(await db.scalars(select(Announcement).where(Announcement.published.is_(True),Announcement.kind!="meeting").order_by(Announcement.published_at.desc()).limit(50))).all()
+    return [{"id":r.id,"title":r.title,"body":r.body,"kind":r.kind,"published_at":r.published_at} for r in rows]
+
+@app.get("/api/member/meetings")
+async def member_meetings_list(user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    rows=(await db.scalars(select(Announcement).where(Announcement.published.is_(True),Announcement.kind=="meeting").order_by(Announcement.published_at.desc()).limit(20))).all()
+    return [{"id":r.id,"title":r.title,"body":r.body,"details":r.details,"published_at":r.published_at} for r in rows]
+
+@app.get("/api/member/ranks")
+async def member_ranks(user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    rows=(await db.scalars(select(Rank).where(Rank.active.is_(True)).order_by(Rank.position.desc()))).all()
+    return [{"role_id":str(r.discord_role_id),"name":r.name,"position":r.position,"staff_access":r.staff_access} for r in rows]
+
+@app.get("/api/member/audits")
+async def member_audits(user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    rows=(await db.scalars(select(AuditLog).where(or_(AuditLog.actor_id==user["id"],AuditLog.target_id==user["id"])).order_by(AuditLog.created_at.desc()).limit(100))).all()
+    return [{"id":r.reference,"action":r.action,"reason":r.reason,"at":r.created_at,"old":r.old_value,"new":r.new_value} for r in rows]
+
 
 @app.get("/api/public/members")
 async def public_members(q: str="", rank: int|None=None, db: AsyncSession=Depends(get_session)):
@@ -323,20 +468,31 @@ async def upsert_rank(role_id:int,data:RankPayload,user:dict=Depends(require("ad
 @app.get("/api/audit-logs")
 async def audit_logs(limit:int=100,user:dict=Depends(require("audit.read")),db:AsyncSession=Depends(get_session)):
     rows=(await db.scalars(select(AuditLog).order_by(AuditLog.created_at.desc()).limit(min(max(limit,1),250)))).all()
-    return [{"id":r.reference,"action":r.action,"actor_id":str(r.actor_id) if r.actor_id else None,"target_id":str(r.target_id) if r.target_id else None,"old":r.old_value,"new":r.new_value,"reason":r.reason,"at":r.created_at,"discord_status":r.discord_status,"discord_error":r.discord_error} for r in rows]
+    user_ids=set()
+    for r in rows:
+        if r.actor_id: user_ids.add(r.actor_id)
+        if r.target_id: user_ids.add(r.target_id)
+    members_map={}
+    if user_ids:
+        people=(await db.scalars(select(Member).where(Member.discord_id.in_(user_ids)))).all()
+        members_map={p.discord_id:{"username":p.username,"display_name":p.display_name,"avatar_url":p.avatar_url} for p in people}
+    return [{"id":r.reference,"action":r.action,"actor_id":str(r.actor_id) if r.actor_id else None,"actor":members_map.get(r.actor_id),"target_id":str(r.target_id) if r.target_id else None,"target":members_map.get(r.target_id),"old":r.old_value,"new":r.new_value,"reason":r.reason,"at":r.created_at,"discord_status":r.discord_status,"discord_error":r.discord_error} for r in rows]
 
 @app.get("/api/blacklists")
 async def blacklists(q:str="",user:dict=Depends(require("blacklist.manage")),db:AsyncSession=Depends(get_session)):
     query=select(Blacklist).order_by(Blacklist.created_at.desc())
     if q: query=query.where(Blacklist.steam_id64.ilike(f"%{q[:100]}%"))
     rows=(await db.scalars(query.limit(250))).all()
-    return [{"id":r.public_id,"steam_id64":r.steam_id64,"in_game_name":r.in_game_name,"reason":r.reason,"active":r.active,"steam":r.steam_snapshot,"created_at":r.created_at,"created_by":str(r.created_by)} for r in rows]
+    # Members who linked their Steam account in the member panel show up next to their blacklist entries.
+    linked={m.steam_id64:m for m in (await db.scalars(select(Member).where(Member.steam_id64.in_({r.steam_id64 for r in rows})))).all()} if rows else {}
+    member=lambda m:{"discord_id":str(m.discord_id),"display_name":m.display_name,"username":m.username,"avatar_url":m.avatar_url,"in_server":m.left_at is None} if m else None
+    return [{"id":r.public_id,"steam_id64":r.steam_id64,"in_game_name":r.in_game_name,"reason":r.reason,"active":r.active,"steam":r.steam_snapshot,"created_at":r.created_at,"created_by":str(r.created_by),"linked_member":member(linked.get(r.steam_id64))} for r in rows]
 
 @app.get("/api/loas")
 async def loas(user:dict=Depends(require("loa.read")),db:AsyncSession=Depends(get_session)):
     rows=(await db.scalars(select(Loa).order_by(Loa.ends_at.desc()).limit(250))).all()
     people=(await db.scalars(select(Member).where(Member.discord_id.in_({r.member_id for r in rows})))).all() if rows else []
-    names={m.discord_id:{"display_name":m.display_name,"username":m.username,"avatar_url":m.avatar_url} for m in people}
+    names={m.discord_id:{"display_name":m.display_name,"username":m.username,"avatar_url":m.avatar_url,"steam_id64":m.steam_id64} for m in people}
     return [{"id":r.id,"reference":f"PO-LOA-{r.id:06d}","member_id":str(r.member_id),"member":names.get(r.member_id),"reason":r.reason,"starts_at":r.starts_at,"ends_at":r.ends_at,"active":r.active} for r in rows]
 
 @app.get("/api/announcements")
@@ -373,11 +529,80 @@ async def apply_meeting_ranks(details:dict|None,title:str,user:dict,db:AsyncSess
             queued_keys.add((target.discord_id,int(role_id))); queued+=1
     return {"queued":queued,"already":already,"failed":failed}
 
+WEBHOOKS_KEY="discord_webhooks"
+
+async def stored_webhooks(db:AsyncSession) -> list[dict]:
+    setting=await db.get(Setting,WEBHOOKS_KEY)
+    return list((setting.value or {}).get("items",[])) if setting else []
+
+async def save_webhooks(db:AsyncSession,items:list[dict]) -> None:
+    setting=await db.get(Setting,WEBHOOKS_KEY)
+    if setting is None: db.add(Setting(key=WEBHOOKS_KEY,value={"items":items}))
+    else: setting.value={"items":items}
+
+def webhook_public(item:dict) -> dict:
+    # The URL contains the webhook's secret token, so it never goes back to the browser.
+    return {"id":item["id"],"name":item["name"],"channel_id":item.get("channel_id"),"webhook_name":item.get("webhook_name"),"hint":"…"+item["url"][-4:],"created_at":item.get("created_at")}
+
+async def post_announcement(row:Announcement,webhook_id:str,ping:bool,user:dict,db:AsyncSession) -> dict:
+    """Post (or update) the announcement in the chosen Discord channel. Errors are reported, not raised."""
+    hook=next((h for h in await stored_webhooks(db) if h["id"]==webhook_id),None)
+    if not hook: return {"ok":False,"error":"That Discord channel is no longer configured."}
+    text=row.body if row.kind=="meeting" else f"**{row.title}**\n\n{row.body}"
+    posts=dict(row.discord_posts or {})
+    try:
+        ids=await discord_webhooks.publish(hook["url"],text,posts.get(webhook_id),ping=ping,avatar_url=cfg.phoenix_logo_url)
+    except (discord_webhooks.WebhookError,httpx.HTTPError) as exc:
+        return {"ok":False,"channel":hook["name"],"error":str(exc) or "Discord could not be reached."}
+    edited=bool(posts.get(webhook_id))
+    posts[webhook_id]=ids; row.discord_posts=posts
+    await add_audit(db,"announcement_posted",user["id"],new={"id":row.id,"title":row.title,"channel":hook["name"],"messages":len(ids),"edited":edited},reason=f"{'Updated' if edited else 'Posted'} in Discord: {hook['name']}")
+    await db.commit()
+    return {"ok":True,"channel":hook["name"],"edited":edited}
+
+@app.get("/api/webhooks")
+async def list_webhooks(user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):
+    return [webhook_public(h) for h in await stored_webhooks(db)]
+
+@app.post("/api/webhooks",status_code=201)
+@limiter.limit("10/minute")
+async def add_webhook(request:Request,data:WebhookPayload,user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):
+    url=data.url.strip().rstrip("/")
+    if not discord_webhooks.parse_webhook_url(url): raise HTTPException(400,"That is not a Discord webhook URL. It should start with https://discord.com/api/webhooks/")
+    items=await stored_webhooks(db)
+    if any(h["url"]==url for h in items): raise HTTPException(409,"This webhook is already configured.")
+    try: info=await discord_webhooks.webhook_info(url)
+    except discord_webhooks.WebhookError as exc: raise HTTPException(400,str(exc))
+    except httpx.HTTPError: raise HTTPException(502,"Discord could not be reached. Try again in a moment.")
+    item={"id":secrets.token_hex(4),"name":data.name.strip(),"url":url,**info,"created_by":str(user["id"]),"created_at":datetime.now(timezone.utc).isoformat()}
+    await save_webhooks(db,[*items,item])
+    await add_audit(db,"webhook_added",user["id"],new={"name":item["name"],"channel_id":item.get("channel_id")},reason=f"Discord webhook added: {item['name']}")
+    await db.commit(); return webhook_public(item)
+
+@app.delete("/api/webhooks/{webhook_id}")
+async def remove_webhook(webhook_id:str,user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):
+    items=await stored_webhooks(db); hook=next((h for h in items if h["id"]==webhook_id),None)
+    if not hook: raise HTTPException(404,"Webhook not found")
+    await save_webhooks(db,[h for h in items if h["id"]!=webhook_id])
+    await add_audit(db,"webhook_removed",user["id"],old={"name":hook["name"],"channel_id":hook.get("channel_id")},reason=f"Discord webhook removed: {hook['name']}")
+    await db.commit(); return {"ok":True}
+
+@app.post("/api/webhooks/{webhook_id}/test")
+@limiter.limit("6/minute")
+async def test_webhook(request:Request,webhook_id:str,user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):
+    hook=next((h for h in await stored_webhooks(db) if h["id"]==webhook_id),None)
+    if not hook: raise HTTPException(404,"Webhook not found")
+    try: await discord_webhooks.publish(hook["url"],f"✅ Test message from the Phoenix Order Command Center. Announcements sent to **{hook['name']}** will appear here.",ping=False,avatar_url=cfg.phoenix_logo_url)
+    except (discord_webhooks.WebhookError,httpx.HTTPError) as exc: raise HTTPException(502,str(exc) or "Discord could not be reached.")
+    return {"ok":True}
+
 @app.post("/api/announcements")
 async def create_announcement(data:AnnouncementPayload,user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):
     row=Announcement(title=data.title,body=data.body,published=data.published,kind=data.kind,details=data.details,author_id=user["id"],published_at=datetime.now(timezone.utc) if data.published else None)
     ranks=await apply_meeting_ranks(data.details,data.title,user,db) if data.kind=="meeting" and data.published else None
-    db.add(row); audit=await add_audit(db,"announcement_created",user["id"],new={"title":data.title,"published":data.published},reason="Announcement created"); await db.commit(); await db.refresh(row); return {"id":row.id,"audit_id":audit.reference,"rank_changes":ranks}
+    db.add(row); audit=await add_audit(db,"announcement_created",user["id"],new={"title":data.title,"published":data.published},reason="Announcement created"); await db.commit(); await db.refresh(row)
+    discord=await post_announcement(row,data.post_to,data.ping,user,db) if data.published and data.post_to else None
+    return {"id":row.id,"audit_id":audit.reference,"rank_changes":ranks,"discord":discord}
 
 @app.patch("/api/announcements/{announcement_id}")
 async def update_announcement(announcement_id:int,data:AnnouncementPayload,user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):
@@ -386,12 +611,15 @@ async def update_announcement(announcement_id:int,data:AnnouncementPayload,user:
     row.title,row.body,row.published,row.kind,row.details=data.title,data.body,data.published,data.kind,data.details
     if data.published and not row.published_at: row.published_at=datetime.now(timezone.utc)
     ranks=await apply_meeting_ranks(data.details,data.title,user,db) if data.kind=="meeting" and data.published else None
-    audit=await add_audit(db,"announcement_updated",user["id"],new={"id":row.id,"published":row.published},reason="Announcement edited"); await db.commit(); return {"ok":True,"audit_id":audit.reference,"rank_changes":ranks}
+    audit=await add_audit(db,"announcement_updated",user["id"],new={"id":row.id,"published":row.published},reason="Announcement edited"); await db.commit()
+    discord=await post_announcement(row,data.post_to,data.ping,user,db) if data.published and data.post_to else None
+    return {"ok":True,"audit_id":audit.reference,"rank_changes":ranks,"discord":discord}
 
 @app.get("/api/admin/announcements")
 async def admin_announcements(user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):
     rows=(await db.scalars(select(Announcement).order_by(Announcement.id.desc()))).all()
-    return [{"id":r.id,"title":r.title,"body":r.body,"published":r.published,"published_at":r.published_at,"kind":r.kind,"details":r.details} for r in rows]
+    hooks={h["id"]:h["name"] for h in await stored_webhooks(db)}
+    return [{"id":r.id,"title":r.title,"body":r.body,"published":r.published,"published_at":r.published_at,"kind":r.kind,"details":r.details,"posted_to":[{"id":k,"name":hooks.get(k,"Removed channel")} for k in (r.discord_posts or {})]} for r in rows]
 
 @app.delete("/api/announcements/{announcement_id}",status_code=200)
 async def delete_announcement(announcement_id:int,user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):
@@ -469,3 +697,247 @@ async def meeting_prefill(since:datetime|None=None,user:dict=Depends(require("ad
     wheels=(await db.scalars(select(Wheel).where(Wheel.created_at>=since).order_by(Wheel.created_at))).all()
     giveaways=[{"wheel_id":w.id,"title":w.title,"entries":len(w.names or []),"winners":[x["name"] for x in (w.winners or [])],"at":w.created_at} for w in wheels if w.winners]
     return {"since":since,"promotions":promotions,"demotions":demotions,"kicks":kicks,"giveaways":giveaways}
+
+# ---------------------------------------------------------------------------
+# Tickets & Member Forms routes
+# ---------------------------------------------------------------------------
+
+@app.get("/api/member/tickets")
+async def member_tickets(user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    rows = (await db.scalars(select(Ticket).where(Ticket.author_id==user["id"]).order_by(Ticket.created_at.desc()).limit(100))).all()
+    return [{"id":r.id,"category":r.category,"title":r.title,"description":r.description,"target_name":r.target_name,"target_id":r.target_id,"is_anonymous":r.is_anonymous,"status":r.status,"staff_notes":r.staff_notes,"messages":r.messages or [],"created_at":r.created_at,"updated_at":r.updated_at} for r in rows]
+
+@app.post("/api/member/tickets", status_code=201)
+@limiter.limit("15/minute")
+async def create_member_ticket(request: Request, data: TicketCreate, user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    ticket = Ticket(
+        category=data.category,
+        title=data.title,
+        description=data.description,
+        target_name=data.target_name,
+        target_id=data.target_id,
+        is_anonymous=data.is_anonymous,
+        author_id=user["id"],
+        status="open",
+        messages=[],
+    )
+    db.add(ticket)
+    await db.flush()
+    actor_label = "Anonymous Member" if data.is_anonymous else user.get("display_name", str(user["id"]))
+    db.add(AuditLog(action="ticket_created", actor_id=None if data.is_anonymous else user["id"], target_id=None, old_value=None, new_value={"ticket_id": ticket.id, "category": data.category, "title": data.title, "is_anonymous": data.is_anonymous}, reason=f"New {data.category.replace('_',' ')} ticket submitted by {actor_label}"))
+    await db.commit()
+    return {"id": ticket.id, "ok": True}
+
+@app.post("/api/member/tickets/{ticket_id}/reply")
+@limiter.limit("30/minute")
+async def reply_member_ticket(request: Request, ticket_id: int, data: TicketReply, user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    ticket = await db.get(Ticket, ticket_id)
+    if not ticket or ticket.author_id != user["id"]: raise HTTPException(404, "Ticket not found")
+    if ticket.status == "closed": raise HTTPException(400, "Ticket is closed")
+    member = await db.get(Member, user["id"])
+    sender_name = "Anonymous" if ticket.is_anonymous else (member.display_name if member else "Member")
+    new_msg = {
+        "sender_id": str(user["id"]),
+        "sender_name": sender_name,
+        "is_staff": False,
+        "text": data.text,
+        "at": datetime.now(timezone.utc).isoformat(),
+    }
+    ticket.messages = [*(ticket.messages or []), new_msg]
+    if ticket.status == "resolved": ticket.status = "open"
+    await db.commit()
+    return {"ok": True, "messages": ticket.messages}
+
+@app.get("/api/admin/tickets")
+async def admin_tickets(user: dict=Depends(require("members.read")), db: AsyncSession=Depends(get_session)):
+    rows = (await db.scalars(select(Ticket).order_by(Ticket.created_at.desc()).limit(200))).all()
+    author_ids = {r.author_id for r in rows}
+    authors = {}
+    if author_ids:
+        people = (await db.scalars(select(Member).where(Member.discord_id.in_(author_ids)))).all()
+        authors = {p.discord_id: {"username": p.username, "display_name": p.display_name, "avatar_url": p.avatar_url} for p in people}
+    result = []
+    for r in rows:
+        author_info = None if r.is_anonymous else authors.get(r.author_id)
+        result.append({
+            "id": r.id,
+            "category": r.category,
+            "title": r.title,
+            "description": r.description,
+            "target_name": r.target_name,
+            "target_id": r.target_id,
+            "is_anonymous": r.is_anonymous,
+            "author_id": None if r.is_anonymous else str(r.author_id),
+            "author": author_info,
+            "status": r.status,
+            "staff_notes": r.staff_notes,
+            "messages": r.messages or [],
+            "created_at": r.created_at,
+            "updated_at": r.updated_at,
+        })
+    return result
+
+@app.post("/api/admin/tickets/{ticket_id}/reply")
+@limiter.limit("60/minute")
+async def admin_reply_ticket(request: Request, ticket_id: int, data: TicketReply, user: dict=Depends(require("members.read")), db: AsyncSession=Depends(get_session)):
+    ticket = await db.get(Ticket, ticket_id)
+    if not ticket: raise HTTPException(404, "Ticket not found")
+    staff_member = await db.get(Member, user["id"])
+    staff_name = staff_member.display_name if staff_member else "Staff"
+    new_msg = {
+        "sender_id": str(user["id"]),
+        "sender_name": f"{staff_name} (Staff)",
+        "is_staff": True,
+        "text": data.text,
+        "at": datetime.now(timezone.utc).isoformat(),
+    }
+    ticket.messages = [*(ticket.messages or []), new_msg]
+    if ticket.status == "open": ticket.status = "in_progress"
+    db.add(AuditLog(action="ticket_reply", actor_id=user["id"], target_id=ticket.author_id if not ticket.is_anonymous else None, old_value=None, new_value={"ticket_id": ticket.id, "title": ticket.title}, reason=f"Staff reply on ticket #{ticket.id}"))
+    await db.commit()
+    return {"ok": True, "messages": ticket.messages, "status": ticket.status}
+
+@app.patch("/api/admin/tickets/{ticket_id}/status")
+async def admin_update_ticket_status(ticket_id: int, data: TicketStatusUpdate, user: dict=Depends(require("members.read")), db: AsyncSession=Depends(get_session)):
+    ticket = await db.get(Ticket, ticket_id)
+    if not ticket: raise HTTPException(404, "Ticket not found")
+    old_status = ticket.status
+    ticket.status = data.status
+    if data.staff_notes is not None: ticket.staff_notes = data.staff_notes
+    db.add(AuditLog(action="ticket_status_changed", actor_id=user["id"], target_id=ticket.author_id if not ticket.is_anonymous else None, old_value={"status": old_status}, new_value={"status": data.status, "ticket_id": ticket.id, "title": ticket.title}, reason=f"Ticket #{ticket.id} status changed: {old_status} → {data.status}"))
+    await db.commit()
+    return {"ok": True, "status": ticket.status, "staff_notes": ticket.staff_notes}
+
+@app.delete("/api/admin/tickets/{ticket_id}")
+async def admin_delete_ticket(ticket_id: int, user: dict=Depends(require("admin")), db: AsyncSession=Depends(get_session)):
+    ticket = await db.get(Ticket, ticket_id)
+    if not ticket: raise HTTPException(404, "Ticket not found")
+    db.add(AuditLog(action="ticket_deleted", actor_id=user["id"], target_id=None, old_value={"ticket_id": ticket.id, "title": ticket.title, "category": ticket.category}, new_value=None, reason=f"Ticket #{ticket.id} deleted by admin"))
+    await db.delete(ticket)
+    await db.commit()
+    return {"ok": True}
+
+
+
+# ---------------------------------------------------------------------------
+# Steam account linking (member panel)
+# ---------------------------------------------------------------------------
+STEAM_PROFILE = re.compile(r"steamcommunity\.com/(profiles|id)/([^/?#]+)", re.I)
+
+class SteamLink(BaseModel):
+    steam: str = Field(min_length=2, max_length=200)  # SteamID64 or a steamcommunity.com profile link
+
+async def resolve_steam(value:str) -> dict:
+    """Turn a SteamID64 or profile link into {steam_id64, persona_name, avatar_url, profile_url}."""
+    value=value.strip(); match=STEAM_PROFILE.search(value); vanity=None
+    if re.fullmatch(r"\d{17}",value): steam_id=value
+    elif match and match.group(1).lower()=="profiles" and re.fullmatch(r"\d{17}",match.group(2)): steam_id=match.group(2)
+    elif match: steam_id,vanity=None,match.group(2)
+    else: raise HTTPException(400,"Enter your 17-digit SteamID64 or paste your Steam profile link.")
+    if not cfg.steam_api_key:
+        if vanity: raise HTTPException(400,"Custom profile links can't be resolved right now. Use your 17-digit SteamID64 instead (steamcommunity.com/profiles/7656…).")
+        return {"steam_id64":steam_id,"persona_name":None,"avatar_url":None,"profile_url":f"https://steamcommunity.com/profiles/{steam_id}"}
+    async with httpx.AsyncClient(timeout=10) as client:
+        try:
+            if vanity:
+                data=(await client.get("https://api.steampowered.com/ISteamUser/ResolveVanityURL/v1/",params={"key":cfg.steam_api_key,"vanityurl":vanity})).json().get("response",{})
+                if data.get("success")!=1: raise HTTPException(404,"No Steam profile uses that custom link.")
+                steam_id=data["steamid"]
+            players=(await client.get("https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v0002/",params={"key":cfg.steam_api_key,"steamids":steam_id})).json().get("response",{}).get("players",[])
+        except httpx.HTTPError: raise HTTPException(502,"Steam could not be reached. Try again in a moment.")
+    if not players: raise HTTPException(404,"No Steam profile has that SteamID64.")
+    p=players[0]
+    return {"steam_id64":steam_id,"persona_name":p.get("personaname"),"avatar_url":p.get("avatarfull"),"profile_url":p.get("profileurl") or f"https://steamcommunity.com/profiles/{steam_id}"}
+
+@app.post("/api/member/steam/lookup")
+@limiter.limit("20/minute")
+async def member_steam_lookup(request:Request,data:SteamLink,user:dict=Depends(member_user)):
+    return await resolve_steam(data.steam)
+
+@app.put("/api/member/steam")
+@limiter.limit("10/minute")
+async def member_steam_link(request:Request,data:SteamLink,user:dict=Depends(member_user),db:AsyncSession=Depends(get_session)):
+    profile=await resolve_steam(data.steam)
+    owner=await db.scalar(select(Member).where(Member.steam_id64==profile["steam_id64"],Member.discord_id!=user["id"]))
+    if owner: raise HTTPException(409,"That Steam account is already linked to another member. Ask staff if this is wrong.")
+    member=await db.get(Member,user["id"]); old=member.steam_id64
+    member.steam_id64=profile["steam_id64"]
+    active=await db.scalar(select(Blacklist).where(Blacklist.steam_id64==profile["steam_id64"],Blacklist.active.is_(True)))
+    await add_audit(db,"steam_linked",user["id"],user["id"],old={"steam_id64":old} if old else None,new={"steam_id64":profile["steam_id64"],"persona_name":profile["persona_name"],"blacklisted":bool(active)},reason="Member linked a Steam account"+(f" (matches blacklist {active.public_id})" if active else ""))
+    await db.commit(); return {**profile,"blacklisted":bool(active)}
+
+@app.delete("/api/member/steam")
+async def member_steam_unlink(user:dict=Depends(member_user),db:AsyncSession=Depends(get_session)):
+    member=await db.get(Member,user["id"])
+    if not member.steam_id64: return {"ok":True}
+    old=member.steam_id64; member.steam_id64=None
+    await add_audit(db,"steam_unlinked",user["id"],user["id"],old={"steam_id64":old},reason="Member unlinked their Steam account")
+    await db.commit(); return {"ok":True}
+
+
+# ---------------------------------------------------------------------------
+# Weekly meeting forms
+# ---------------------------------------------------------------------------
+class MeetingFormPayload(BaseModel):
+    attendance: Literal["yes","maybe","no"]
+    absence_reason: str | None = Field(default=None, max_length=1000)
+    topics: str | None = Field(default=None, max_length=3000)
+    suggestions: str | None = Field(default=None, max_length=3000)
+    concerns: str | None = Field(default=None, max_length=3000)
+    shoutouts: str | None = Field(default=None, max_length=1500)
+
+class MeetingReview(BaseModel):
+    status: Literal["approved","rejected","pending"]
+    staff_note: str | None = Field(default=None, max_length=1000)
+
+def meeting_form_payload(row:MeetingForm, member:Member|None=None, staff:bool=False) -> dict:
+    data={"id":row.id,"meeting_date":row.meeting_date.isoformat(),"attendance":row.attendance,"absence_reason":row.absence_reason,"topics":row.topics,"suggestions":row.suggestions,"concerns":row.concerns,"shoutouts":row.shoutouts,"status":row.status,"staff_note":row.staff_note,"reviewed_at":row.reviewed_at,"created_at":row.created_at,"updated_at":row.updated_at}
+    if staff: data.update({"member_id":str(row.member_id),"member":{"display_name":member.display_name,"username":member.username,"avatar_url":member.avatar_url,"steam_id64":member.steam_id64} if member else None,"reviewed_by":str(row.reviewed_by) if row.reviewed_by else None})
+    return data
+
+@app.get("/api/member/meeting-form")
+async def member_meeting_form(user:dict=Depends(member_user),db:AsyncSession=Depends(get_session)):
+    info=meetings.schedule_info()
+    row=await db.scalar(select(MeetingForm).where(MeetingForm.meeting_date==date.fromisoformat(info["meeting_date"]),MeetingForm.member_id==user["id"]))
+    past=(await db.scalars(select(MeetingForm).where(MeetingForm.member_id==user["id"],MeetingForm.meeting_date<date.fromisoformat(info["meeting_date"])).order_by(MeetingForm.meeting_date.desc()).limit(8))).all()
+    return {"schedule":info,"form":meeting_form_payload(row) if row else None,"history":[meeting_form_payload(r) for r in past]}
+
+@app.put("/api/member/meeting-form")
+@limiter.limit("10/minute")
+async def member_meeting_form_submit(request:Request,data:MeetingFormPayload,user:dict=Depends(member_user),db:AsyncSession=Depends(get_session)):
+    info=meetings.schedule_info()
+    if not info["forms_open"]: raise HTTPException(409,"This meeting has started, so its form is closed. The next one opens after the meeting.")
+    if data.attendance=="no" and not (data.absence_reason or "").strip(): raise HTTPException(422,"Tell staff why you can't attend.")
+    meeting_day=date.fromisoformat(info["meeting_date"])
+    row=await db.scalar(select(MeetingForm).where(MeetingForm.meeting_date==meeting_day,MeetingForm.member_id==user["id"]))
+    if row and row.status!="pending": raise HTTPException(409,f"Staff already {'declined' if row.status=='rejected' else row.status} your form, so it can no longer be changed. Ask staff if something needs updating.")
+    values={k:(v.strip() or None) if isinstance(v,str) else v for k,v in data.model_dump().items()}
+    if row is None: row=MeetingForm(meeting_date=meeting_day,member_id=user["id"],**values); db.add(row)
+    else:
+        for k,v in values.items(): setattr(row,k,v)  # only pending forms get here; reviewed ones are locked above
+    await db.commit(); await db.refresh(row)
+    return meeting_form_payload(row)
+
+@app.get("/api/meeting-forms")
+async def staff_meeting_forms(meeting_date:date|None=None,user:dict=Depends(require("meetings.manage")),db:AsyncSession=Depends(get_session)):
+    info=meetings.schedule_info(); day=meeting_date or date.fromisoformat(info["meeting_date"])
+    rows=(await db.scalars(select(MeetingForm).where(MeetingForm.meeting_date==day).order_by(MeetingForm.created_at))).all()
+    members={m.discord_id:m for m in (await db.scalars(select(Member).where(Member.discord_id.in_([r.member_id for r in rows])))).all()} if rows else {}
+    dates=(await db.scalars(select(MeetingForm.meeting_date).distinct().order_by(MeetingForm.meeting_date.desc()).limit(12))).all()
+    role=meetings_reminder_role()
+    reminded=await db.scalar(select(func.count()).select_from(Member).where(Member.left_at.is_(None),Member.discord_roles.cast(JSONB).contains([role]))) if role else 0
+    return {"schedule":info,"meeting_date":day.isoformat(),"dates":sorted({*[d.isoformat() for d in dates],info["meeting_date"]},reverse=True),"reminder_recipients":reminded,"forms":[meeting_form_payload(r,members.get(r.member_id),staff=True) for r in rows]}
+
+@app.patch("/api/meeting-forms/{form_id}")
+async def review_meeting_form(form_id:int,data:MeetingReview,user:dict=Depends(require("meetings.manage")),db:AsyncSession=Depends(get_session)):
+    row=await db.get(MeetingForm,form_id)
+    if not row: raise HTTPException(404,"Meeting form not found")
+    old=row.status
+    row.status,row.staff_note=data.status,(data.staff_note or "").strip() or None
+    row.reviewed_by,row.reviewed_at=(None,None) if data.status=="pending" else (user["id"],datetime.now(timezone.utc))
+    await add_audit(db,f"meeting_form_{data.status}",user["id"],row.member_id,old={"status":old},new={"form_id":row.id,"meeting_date":row.meeting_date.isoformat(),"status":data.status},reason=row.staff_note or f"Meeting form {data.status}")
+    await db.commit(); await db.refresh(row)  # updated_at changed in the database
+    return meeting_form_payload(row)
+
+def meetings_reminder_role() -> int:
+    return int(os.getenv("MEETING_REMINDER_ROLE_ID","1516016434059149472") or 0)

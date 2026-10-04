@@ -19,6 +19,9 @@ export function usePath() {
   useEffect(() => {
     const listener = () => setPath(currentPath());
     listeners.add(listener);
+    // Child effects run before this one, so a child may already have navigated
+    // (e.g. /command-center → /command-center/dashboard) before we subscribed.
+    listener();
     return () => { listeners.delete(listener); };
   }, []);
   return path;

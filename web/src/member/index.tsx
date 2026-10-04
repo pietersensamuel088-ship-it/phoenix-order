@@ -4,7 +4,7 @@ import {
 } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
 import {
-  LuArrowLeft, LuCalendarClock, LuCalendarPlus, LuClipboardPen, LuCrown, LuGamepad2, LuHistory, LuInbox, LuLogIn,
+  LuArrowLeft, LuBellRing, LuCalendarClock, LuCalendarPlus, LuClipboardPen, LuCrown, LuGamepad2, LuHistory, LuInbox, LuLogIn,
   LuMegaphone, LuNotebookText, LuUserRound, LuUsers,
 } from 'react-icons/lu';
 import { api, Row } from '../api';
@@ -19,6 +19,7 @@ import { MeetingFormPage } from './meeting-form';
 import { FormsPage } from './tickets';
 import { MyLoaPage, SubmitLoaPage } from './loa';
 import { AnnouncementsPage, HistoryPage, MeetingsPage, RanksPage, RosterPage } from './info';
+import { AlertsPage } from './alerts';
 
 const navItems = [
   { slug: 'profile', label: 'My Profile', icon: <LuUserRound /> },
@@ -32,9 +33,11 @@ const navItems = [
   { slug: 'announcements', label: 'Announcements', icon: <LuMegaphone /> },
   { slug: 'meetings', label: 'Meeting Notes', icon: <LuNotebookText /> },
   { slug: 'submit-loa', label: 'Request LOA', icon: <LuCalendarPlus /> },
+  { slug: 'alerts', label: 'Game Alerts', icon: <LuBellRing /> },
 ];
 const navGroups = [
   { label: 'My Account', slugs: ['profile', 'steam', 'my-loa', 'history'] },
+  { label: 'In Game', slugs: ['alerts'] },
   { label: 'The Order', slugs: ['roster', 'ranks'] },
   { label: 'Updates', slugs: ['announcements', 'meetings'] },
   { label: 'Actions', slugs: ['meeting-form', 'forms', 'submit-loa'] },
@@ -111,6 +114,7 @@ export function MemberPanel({ path }: { path: string }) {
   else if (slug === 'ranks') content = <RanksPage currentRoleId={me.rank?.role_id} />;
   else if (slug === 'announcements') content = <AnnouncementsPage />;
   else if (slug === 'meetings') content = <MeetingsPage />;
+  else if (slug === 'alerts') content = <AlertsPage me={me} onChanged={loadMe} />;
   else content = (
     <EmptyState
       title="Not found"

@@ -39,6 +39,7 @@ ACTIONS: dict[str, tuple[str, str, str]] = {
     "meeting_form_pending": ("↩️", "Meeting form reset to pending", "meeting"),
     "meeting_reminder_sent": ("⏰", "Meeting reminders sent", "meeting"),
     "channels_updated": ("⚙️", "Discord channels changed", "system"),
+    "game_counters_reset": ("🔄", "Game alert counters reset", "system"),
     # queued website actions (used in "<action>_failed" when the bot could not carry them out)
     "blacklist": ("⛔", "Blacklist", "blacklist"), "blacklist_edit": ("✏️", "Blacklist edit", "blacklist"), "blacklist_remove": ("✅", "Blacklist removal", "blacklist"),
     "blacklist_sync": ("🔄", "Blacklist sync", "blacklist"), "loa_create": ("🌙", "LOA creation", "loa"), "loa_edit": ("🗓️", "LOA edit", "loa"),

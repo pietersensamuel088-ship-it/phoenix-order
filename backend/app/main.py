@@ -14,16 +14,16 @@ from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 from slowapi.util import get_remote_address
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import undefer
 from .config import settings
 from .db import get_session
 from .permissions import granted_by_discord
-from . import meetings
+from . import game_alerts, meetings
 from .channels import ANNOUNCEMENT_KEYS, CHANNEL_KEYS, CHANNEL_SETTINGS
-from .models import ActionStatus, Announcement, AuditLog, Blacklist, DiscordRole, Loa, ManagedAction, Member, Rank, MeetingForm, Setting, Ticket, Wheel
+from .models import ActionStatus, Announcement, AuditLog, Blacklist, DiscordRole, GameAlert, Loa, ManagedAction, Member, Rank, MeetingForm, Setting, Ticket, Wheel
 
 cfg = settings(); serializer = URLSafeTimedSerializer(cfg.session_secret, salt="phoenix-session")
 def rate_limit_key(request: Request) -> str:
@@ -238,7 +238,7 @@ async def member_me(user: dict=Depends(member_user), db: AsyncSession=Depends(ge
     ranks=(await db.scalars(select(Rank).where(Rank.active.is_(True)))).all()
     current=max((r for r in ranks if r.discord_role_id in (m.discord_roles or [])),key=lambda r:r.position,default=None)
     loa=await db.scalar(select(Loa).where(Loa.member_id==user["id"],Loa.active.is_(True)))
-    return {"discord_id":str(m.discord_id),"username":m.username,"display_name":m.display_name,"avatar_url":m.avatar_url,"joined_at":m.joined_at,"steam_id64":m.steam_id64,"status":m.status,"rank":{"name":current.name,"role_id":str(current.discord_role_id),"position":current.position} if current else None,"is_staff":user["is_staff"],"active_loa":{"id":loa.id,"reason":loa.reason,"starts_at":loa.starts_at,"ends_at":loa.ends_at} if loa else None}
+    return {"discord_id":str(m.discord_id),"username":m.username,"display_name":m.display_name,"avatar_url":m.avatar_url,"joined_at":m.joined_at,"steam_id64":m.steam_id64,"game_name":m.game_name,"status":m.status,"rank":{"name":current.name,"role_id":str(current.discord_role_id),"position":current.position} if current else None,"is_staff":user["is_staff"],"active_loa":{"id":loa.id,"reason":loa.reason,"starts_at":loa.starts_at,"ends_at":loa.ends_at} if loa else None}
 
 @app.get("/api/member/roster")
 async def member_roster(q: str="", user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
@@ -296,6 +296,185 @@ async def member_ranks(user: dict=Depends(member_user), db: AsyncSession=Depends
 async def member_audits(user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
     rows=(await db.scalars(select(AuditLog).where(or_(AuditLog.actor_id==user["id"],AuditLog.target_id==user["id"])).order_by(AuditLog.created_at.desc()).limit(100))).all()
     return [{"id":r.reference,"action":r.action,"reason":r.reason,"at":r.created_at,"old":r.old_value,"new":r.new_value} for r in rows]
+
+
+# ---------------------------------------------------------------------------
+# Game alerts — reported by members' browsers, posted to Discord once by the bot
+# ---------------------------------------------------------------------------
+class GameAlertReport(BaseModel):
+    kind: Literal["scanner", "territory", "payout"]
+    num: str | None = Field(default=None, pattern=r"^\d{1,4}$")
+    who: str | None = Field(default=None, min_length=1, max_length=100)
+    job: str | None = Field(default=None, max_length=100)
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    amount: int | None = Field(default=None, ge=1, le=10**12)
+    tax: float = Field(default=0, ge=0, le=100)
+    tip: bool = False
+
+class KillReport(BaseModel):
+    killer: str = Field(min_length=1, max_length=100)
+    victim: str = Field(min_length=1, max_length=100)
+    weapon: str = Field(default="", max_length=100)
+
+class GameName(BaseModel):
+    game_name: str | None = Field(default=None, max_length=100)
+
+async def gang_game_names(db: AsyncSession) -> set[str]:
+    """Active members' in-game names, casefolded."""
+    return {n.casefold() for n in (await db.scalars(select(Member.game_name).where(Member.left_at.is_(None),Member.game_name.is_not(None)))).all() if n}
+
+async def store_game_alert(db: AsyncSession, kind: str, info: dict, reporter: int) -> dict:
+    """Save a report, or add the reporter to the same event reported moments ago by someone else."""
+    key=game_alerts.dedup_key(kind,info,reporter)
+    if db.bind.dialect.name=="postgresql":  # two members reporting the same event at the same moment must not both create it
+        await db.execute(text("select pg_advisory_xact_lock(hashtext(:key))"),{"key":key})
+    now=datetime.now(timezone.utc)
+    existing=await db.scalar(select(GameAlert).where(GameAlert.dedup_key==key,GameAlert.created_at>=now-timedelta(seconds=game_alerts.WINDOWS[kind])).order_by(GameAlert.id.desc()).limit(1))
+    if existing:
+        if reporter not in existing.reporters: existing.reporters=[*existing.reporters,reporter]
+        await db.commit(); return {"id":existing.id,"duplicate":True}
+    row=GameAlert(kind=kind,dedup_key=key,details=info,reporter_id=reporter,reporters=[reporter],created_at=now)
+    db.add(row); await db.commit()
+    return {"id":row.id,"duplicate":False}
+
+@app.post("/api/member/game-alerts")
+@limiter.limit("60/minute")
+async def report_game_alert(request: Request, data: GameAlertReport, user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    try: info=game_alerts.details(data.kind,data.num,data.who,data.job,data.name,data.amount,data.tax,data.tip)
+    except ValueError as exc: raise HTTPException(422,str(exc))
+    return await store_game_alert(db,data.kind,info,user["id"])
+
+# Kills have their own endpoint and limit, so a busy fight can never use up the budget scanner alerts need.
+@app.post("/api/member/game-kills")
+@limiter.limit("120/minute")
+async def report_game_kill(request: Request, data: KillReport, user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    info=game_alerts.details("kill",None,data.killer,None,None,None,0,False,data.victim,data.weapon)
+    since=datetime.now(timezone.utc)-game_alerts.RAID_GAP
+    recent=(await db.execute(select(GameAlert.kind,GameAlert.details).where(GameAlert.kind.in_(["scanner","territory"]),GameAlert.created_at>=since))).all()
+    trippers={d["who"].casefold() for kind,d in recent if kind=="scanner"}
+    names={info["killer"].casefold(),info["victim"].casefold()}
+    # Only kills during a raid or turf fight that involve whoever tripped a scanner or one of our members.
+    gang=await gang_game_names(db)
+    if not recent or not names&(trippers|gang): return {"ignored":True}
+    result=await store_game_alert(db,"kill",info,user["id"])
+    # Whoever tripped the scanner just killed one of ours: raid alert in gang chat (merged per raider, so no spam).
+    if not result["duplicate"] and info["killer"].casefold() in trippers and info["victim"].casefold() in gang and info["killer"].casefold() not in gang:
+        await store_game_alert(db,"raid",info,user["id"])
+    return result
+
+# Server staff press a keybind in game (`echo PO_SIT_TAKEN`) when they take a sit; their own console log reports it.
+# Sits are personal: only the member sees and resets their own count.
+@app.post("/api/member/sits")
+@limiter.limit("30/minute")
+async def report_sit(request: Request, user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    return await store_game_alert(db,"sit",{},user["id"])
+
+@app.post("/api/member/sits/reset")
+@limiter.limit("10/minute")
+async def reset_my_sits(request: Request, user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    key=f"sit_reset:{user['id']}"; now=datetime.now(timezone.utc)
+    row=await db.get(Setting,key)
+    if row is None: db.add(Setting(key=key,value={"reset_at":now.isoformat()}))
+    else: row.value={"reset_at":now.isoformat()}
+    await db.commit(); return {"reset_at":now}
+
+@app.put("/api/member/game-name")
+@limiter.limit("10/minute")
+async def set_game_name(request: Request, data: GameName, user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    member=await db.get(Member,user["id"])
+    member.game_name=(data.game_name or "").strip() or None
+    await db.commit(); return {"game_name":member.game_name}
+
+@app.get("/api/member/game-names")
+async def member_game_names(user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    """The gang's in-game names, so members' browsers only report kills that involve us."""
+    return sorted(await gang_game_names(db))
+
+async def counters_since(db: AsyncSession, key: str="game_counters") -> tuple[datetime, datetime | None]:
+    row=await db.get(Setting,key)
+    reset_at=datetime.fromisoformat(row.value["reset_at"]) if row and row.value.get("reset_at") else None
+    return game_alerts.counter_start(datetime.now(timezone.utc),reset_at),reset_at
+
+async def counter_rows(db: AsyncSession, since: datetime) -> list[GameAlert]:
+    return (await db.scalars(select(GameAlert).where(GameAlert.created_at>=since,GameAlert.kind.in_(game_alerts.COUNTED)))).all()
+
+@app.get("/api/member/game-stats")
+async def my_game_stats(user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    """The member's own counters: sits since Monday or their own reset, alerts reported since the gang's weekly start."""
+    sits_since,_=await counters_since(db,f"sit_reset:{user['id']}")
+    since,_=await counters_since(db)
+    sits=await db.scalar(select(func.count()).select_from(GameAlert).where(GameAlert.kind=="sit",GameAlert.reporter_id==user["id"],GameAlert.created_at>=sits_since))
+    return {"sits":sits,"sits_since":sits_since,"since":since,"reports":sum(1 for r in await counter_rows(db,since) if user["id"] in r.reporters)}
+
+@app.get("/api/game-alerts/counters")
+async def game_counters(user: dict=Depends(require("members.read")), db: AsyncSession=Depends(get_session)):
+    """Per-person alerts reported this week; resets every Monday or with the reset button."""
+    since,reset_at=await counters_since(db)
+    people:dict[int,dict]={}
+    for row in await counter_rows(db,since):
+        for i in row.reporters: people.setdefault(i,{k:0 for k in game_alerts.COUNTED})[row.kind]+=1
+    members={m.discord_id:m for m in (await db.scalars(select(Member).where(Member.discord_id.in_(people)))).all()} if people else {}
+    result=[{"discord_id":str(i),"name":members[i].display_name if i in members else "Unknown member","avatar_url":members[i].avatar_url if i in members else None,
+             **c,"reports":sum(c[k] for k in game_alerts.COUNTED)} for i,c in people.items()]
+    return {"since":since,"reset_at":reset_at,"next_reset":game_alerts.week_start(datetime.now(timezone.utc))+timedelta(days=7),
+            "people":sorted(result,key=lambda p:-p["reports"])}
+
+@app.post("/api/game-alerts/counters/reset")
+async def reset_game_counters(user: dict=Depends(require("admin")), db: AsyncSession=Depends(get_session)):
+    """Start the counters from zero now. The alerts themselves are kept."""
+    now=datetime.now(timezone.utc)
+    since,_=await counters_since(db)
+    row=await db.get(Setting,"game_counters")
+    if row is None: db.add(Setting(key="game_counters",value={"reset_at":now.isoformat()}))
+    else: row.value={"reset_at":now.isoformat()}
+    await add_audit(db,"game_counters_reset",user["id"],None,old={"since":since.isoformat()},new={"reset_at":now.isoformat()},reason="Weekly alert counters reset from the Command Center")
+    await db.commit(); return {"reset_at":now}
+
+@app.get("/api/member/game-alerts")
+async def recent_game_alerts(user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    rows=(await db.scalars(select(GameAlert).where(GameAlert.kind.in_(list(game_alerts.CHANNEL_FIELDS)),GameAlert.created_at>=datetime.now(timezone.utc)-timedelta(hours=24)).order_by(GameAlert.id.desc()).limit(30))).all()
+    ids={r for row in rows for r in row.reporters}
+    names={m.discord_id:m.display_name for m in (await db.scalars(select(Member).where(Member.discord_id.in_(ids)))).all()} if ids else {}
+    return [{"id":r.id,"kind":r.kind,"text":game_alerts.summary(r.kind,r.details),"at":r.created_at,"posted":r.posted_at is not None,
+             "reporters":[names.get(i,"Unknown member") for i in r.reporters]} for r in rows]
+
+
+@app.get("/api/game-alerts/overview")
+async def game_alerts_overview(days: int=7, user: dict=Depends(require("members.read")), db: AsyncSession=Depends(get_session)):
+    """Staff view: alert counts, who reports, who raids us, and how each raid went."""
+    days=max(1,min(days,90))
+    rows=(await db.scalars(select(GameAlert).where(GameAlert.kind!="sit",GameAlert.created_at>=datetime.now(timezone.utc)-timedelta(days=days)).order_by(GameAlert.id).limit(20000))).all()
+    ids={r for row in rows for r in row.reporters}
+    members={m.discord_id:m for m in (await db.scalars(select(Member).where(Member.discord_id.in_(ids)))).all()} if ids else {}
+    def person(i:int) -> dict:
+        m=members.get(i)
+        return {"discord_id":str(i),"name":m.display_name if m else "Unknown member","avatar_url":m.avatar_url if m else None}
+    totals={kind:0 for kind in game_alerts.KINDS if kind!="sit"}; reports:dict[int,int]={}; intruders:dict[str,dict]={}; territories:dict[str,int]={}; payout_total=0
+    for row in rows:
+        totals[row.kind]=totals.get(row.kind,0)+1
+        if row.kind=="raid": continue  # the kill it came from is already counted
+        for i in row.reporters: reports[i]=reports.get(i,0)+1
+        if row.kind=="scanner":
+            entry=intruders.setdefault(row.details["who"].casefold(),{"name":row.details["who"],"trips":0,"kills":0,"deaths":0}); entry["trips"]+=1
+        elif row.kind=="territory": territories[row.details["name"]]=territories.get(row.details["name"],0)+1
+        elif row.kind=="payout": payout_total+=row.details.get("amount",0)
+    gang=await gang_game_names(db)
+    fights=game_alerts.fights([{"kind":r.kind,"details":r.details,"at":r.created_at,"reporters":r.reporters} for r in rows],gang)
+    raids=[f for f in fights if f["type"]=="raid"]; turf_fights=[f for f in fights if f["type"]=="turf"]
+    for raid in fights:
+        for kill in raid["kills"]:
+            kill["killer_ours"],kill["victim_ours"]=kill["killer"].casefold() in gang,kill["victim"].casefold() in gang
+            if kill["side"]=="lost" and kill["killer"].casefold() in intruders: intruders[kill["killer"].casefold()]["kills"]+=1
+            if kill["side"]=="won" and kill["victim"].casefold() in intruders: intruders[kill["victim"].casefold()]["deaths"]+=1
+        raid["reporters"]=[person(i) for i in raid["reporters"]]
+        raid["outcome_label"]=game_alerts.OUTCOMES[raid["outcome"]]
+    return {"days":days,"totals":totals,"payout_total":payout_total,
+            "outcomes":{key:sum(1 for r in raids if r["outcome"]==key) for key in game_alerts.OUTCOMES},
+            "reporters":[{**person(i),"reports":n} for i,n in sorted(reports.items(),key=lambda x:-x[1])[:10]],
+            "intruders":sorted(intruders.values(),key=lambda x:(-x["trips"],-x["kills"]))[:15],
+            "territories":[{"name":k,"captures":v} for k,v in sorted(territories.items(),key=lambda x:-x[1])],
+            "turf":{"fights":len(turf_fights),"won":sum(f["won"] for f in turf_fights),"lost":sum(f["lost"] for f in turf_fights)},
+            "raids":raids[:50],"turf_fights":turf_fights[:50]}
 
 
 @app.get("/api/public/members")

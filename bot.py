@@ -78,6 +78,11 @@ class BotConfig:
     steam_unlink_log_channel_id: int
     announcement_channel_id: int | None
     officer_announcement_channel_id: int | None
+    scanner_alert_channel_id: int | None
+    territory_alert_channel_id: int | None
+    payout_alert_channel_id: int | None
+    raid_alert_channel_id: int | None
+    defender_role_id: int | None
     meeting_reminder_role_id: int | None
     loa_role_id: int | None
     phoenix_logo_url: str
@@ -107,6 +112,11 @@ config = BotConfig(
     steam_unlink_log_channel_id=optional_int_env("STEAM_UNLINK_LOG_CHANNEL_ID") or 1556268762431229993,
     announcement_channel_id=optional_int_env("ANNOUNCEMENT_CHANNEL_ID"),
     officer_announcement_channel_id=optional_int_env("OFFICER_ANNOUNCEMENT_CHANNEL_ID"),
+    scanner_alert_channel_id=optional_int_env("SCANNER_ALERT_CHANNEL_ID") or 1520162455982968993,
+    territory_alert_channel_id=optional_int_env("TERRITORY_ALERT_CHANNEL_ID") or 1554182782714904636,
+    payout_alert_channel_id=optional_int_env("PAYOUT_ALERT_CHANNEL_ID") or 1516016435850252291,
+    raid_alert_channel_id=optional_int_env("RAID_ALERT_CHANNEL_ID") or 1551253071345225788,  # gang chat
+    defender_role_id=optional_int_env("DEFENDER_ROLE_ID") or 1516016433862148291,  # pinged on scanner trips and raids
     meeting_reminder_role_id=optional_int_env("MEETING_REMINDER_ROLE_ID") or 1516016434059149472,
     loa_role_id=optional_int_env("LOA_ROLE_ID"),
     phoenix_logo_url=os.getenv("PHOENIX_LOGO_URL", ""),
@@ -1179,6 +1189,77 @@ async def before_deliver_audit_logs() -> None:
     await bot.wait_until_ready()
 
 
+GAME_ALERT_STYLE = {
+    "scanner": (discord.Color.from_rgb(95, 212, 208), "📡 Scanner tripped"),
+    "territory": (discord.Color.from_rgb(229, 72, 77), "🚨 Territory under attack"),
+    "payout": (discord.Color.from_rgb(245, 183, 62), "💰 Payout recorded"),
+    "raid": (discord.Color.from_rgb(229, 72, 77), "🚨 RAID — the base is under attack"),
+}
+# Alerts that need defenders now: the post pings the Defender role.
+GAME_ALERT_PINGS = {"scanner", "raid"}
+
+
+def plain(text: object) -> str:
+    """In-game names are chosen by players: show them literally, so a name like "[free skins](https://…)"
+    can't become a link and "**" or "<@&…>" can't change the card."""
+    return re.sub(r"([\\*_~|`>\[\]()<#:-])", r"\\\1", str(text))
+
+
+def game_alert_embed(alert: dict) -> discord.Embed:
+    """Card for an alert members reported from their game console (Member Panel → Game Alerts)."""
+    info = {key: plain(value) if isinstance(value, str) else value for key, value in alert["details"].items()}
+    color, title = GAME_ALERT_STYLE[alert["kind"]]
+    embed = discord.Embed(title=title, color=color, timestamp=alert["created_at"])
+    if alert["kind"] == "scanner":
+        embed.description = f"**Scanner {info['num']}** was tripped by **{info['who']}**" + (f" ({info['job']})" if info.get("job") else "")
+    elif alert["kind"] == "territory":
+        embed.description = f"**{info['name']}** is being captured!"
+    elif alert["kind"] == "raid":
+        embed.description = (f"**{info['killer']}** tripped the base scanner and killed **{info['victim']}**"
+                             + (f" ({info['weapon']})" if info.get("weapon") else "") + ". Get to the base!")
+    else:
+        embed.add_field(name="👤 Player", value=info["name"][:1024], inline=True)
+        embed.add_field(name="💵 Payout", value=f"${info['amount']:,}" + (" (tip jar)" if info.get("tip") else ""), inline=True)
+        embed.add_field(name="🏦 Tax", value=f"{info.get('tax', 0):g}%", inline=True)
+    reporters = alert["reporters"]
+    embed.add_field(name="Paid by" if alert["kind"] == "payout" else "Reported by",
+                    value=f"<@{reporters[0]}>" + (f" and {len(reporters) - 1} more" if len(reporters) > 1 else ""), inline=False)
+    embed.set_footer(text="Phoenix Order · Game Alerts")
+    return embed
+
+
+@tasks.loop(seconds=2)
+async def deliver_game_alerts() -> None:
+    """Post member-reported game alerts; the API already merged duplicates, so each event posts once."""
+    if not bot_sync or not config.guild_id:
+        return
+    guild = bot.get_guild(config.guild_id)
+    if guild is None:
+        return
+    from backend.app.game_alerts import CHANNEL_FIELDS
+    for alert in await bot_sync.pending_game_alerts():
+        channel_id = getattr(config, CHANNEL_FIELDS[alert["kind"]])
+        try:
+            if not channel_id:
+                raise RuntimeError(f"No Discord channel is set for {alert['kind']} alerts (Command Center → Settings)")
+            channel = await get_messageable_channel(guild, channel_id)
+            role = config.defender_role_id if alert["kind"] in GAME_ALERT_PINGS else None
+            message = await channel.send(
+                content=f"<@&{role}>" if role else None,
+                embed=game_alert_embed(alert),
+                allowed_mentions=discord.AllowedMentions(everyone=False, users=False, roles=[discord.Object(role)] if role else False),
+            )
+            await bot_sync.finish_game_alert(alert["id"], channel_id, message.id)
+        except Exception as exc:
+            logger.exception("Failed to post game alert %s", alert["id"])
+            await bot_sync.finish_game_alert(alert["id"], error=str(exc)[:1000])
+
+
+@deliver_game_alerts.before_loop
+async def before_deliver_game_alerts() -> None:
+    await bot.wait_until_ready()
+
+
 # Channel IDs from the code / .env are the defaults; Command Center → Settings can override them.
 CHANNEL_DEFAULTS = {field: getattr(config, field) for field in BotConfig.__dataclass_fields__ if field.endswith("_channel_id")}
 
@@ -1319,6 +1400,8 @@ async def on_ready() -> None:
         process_platform_actions.start()
     if not deliver_audit_logs.is_running():
         deliver_audit_logs.start()
+    if not deliver_game_alerts.is_running():
+        deliver_game_alerts.start()
     if not send_meeting_reminders.is_running():
         send_meeting_reminders.start()
     if not refresh_channel_settings.is_running():

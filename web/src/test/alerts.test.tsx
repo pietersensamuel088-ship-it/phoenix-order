@@ -2,8 +2,8 @@ import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen } from '@testing-library/react';
 import { renderWithProviders } from './render';
-import { applyPayment, discordReport, emptyRound, giveCommand, parseLine, reportBody, roundNet } from '../member/alerts/engine';
-import { copyGive, getAlertsState, handleLine, loadGangNames, resetForTests, updateSettings } from '../member/alerts/store';
+import { PAYCHECK_SEC, applyPayment, discordReport, emptyRound, estimateTimes, giveCommand, historyEvents, parseLine, reportBody, roundNet } from '../member/alerts/engine';
+import { adjustSits, copyGive, getAlertsState, handleLine, loadGangNames, resetForTests, updateSettings } from '../member/alerts/store';
 import { AlertsPage } from '../member/alerts';
 import { GameAlertsPage } from '../pages/game-alerts';
 
@@ -20,6 +20,8 @@ describe('parseLine', () => {
   });
   it('reads territory captures', () => {
     expect(parseLine('Your gang territory Car Park is being captured!')).toEqual({ kind: 'territory', name: 'Car Park' });
+    expect(parseLine('{orange MUTINY Turf} | {yellow TURF WAR} started for {green Town Square}! Get to the zone!'))
+      .toEqual({ kind: 'territory', name: 'Town Square' });
   });
   it('reads printer and bot rack withdrawals', () => {
     expect(parseLine('[Printer] You withdrew $12,500')).toEqual({ kind: 'withdrawal', amount: 12500, src: 'printer' });
@@ -197,5 +199,45 @@ describe('GameAlertsPage (staff)', () => {
     expect(api).toHaveBeenCalledWith('/game-alerts/overview?days=7');
     expect(await screen.findByText('Officer')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Reset' })).toBeInTheDocument();
+  });
+});
+
+describe('history from an old console log', () => {
+  const PAY = PAYCHECK_SEC * 1000, END = Date.UTC(2026, 9, 4, 20);
+  const paycheck = "[DarkRP] [Paycheck] You've received $200.";
+
+  it('dates old lines by counting paychecks back from the last write', () => {
+    const t = estimateTimes(['boot', paycheck, 'a', paycheck, 'b'], END);
+    expect(t[4]).toBe(END);
+    expect(t[3]).toBe(END - PAY / 2);
+    expect(t[1]).toBe(END - 1.5 * PAY);
+    expect(t[2]).toBe(END - PAY);  // halfway between the two paychecks
+    expect(t[0]).toBe(END - 2.5 * PAY);
+    expect(t).toEqual([...t].sort((a, b) => a - b));
+  });
+
+  it('never dates a line before where reading stopped last time', () => {
+    const start = END - 60_000;
+    expect(estimateTimes(['a', paycheck, paycheck, paycheck, 'b'], END, start).every(t => t >= start && t <= END)).toBe(true);
+    expect(estimateTimes(['a', 'b', 'c'], END, start)).toEqual([start, start + 30_000, END]);
+    expect(estimateTimes([], END)).toEqual([]);
+  });
+
+  it('keeps sits, alerts and only the kills in a fight that involve us or the intruder', () => {
+    const lines = ['PO_SIT_TAKEN', 'Lone killed Wolf using m9k_ak47', 'Scanner 2 was tripped by Raider (Thief).',
+      'Raider killed Stranger using m9k_ak47', 'Random killed Stranger using m9k_ak47', 'Enemy killed Our Guy using m9k_ak47', 'x'.repeat(150) + ' killed Our Guy using m9k_ak47'];
+    const events = historyEvents(lines, lines.map((_, i) => END + i * 1000), new Set(['our guy']));
+    expect(events.map(e => e.kind === 'kill' ? `kill:${e.who}` : e.kind)).toEqual(['sit', 'scanner', 'kill:Raider', 'kill:Enemy']);
+    expect(events[0].at).toBe(new Date(END).toISOString());
+  });
+});
+
+describe('sit counter by hand', () => {
+  beforeEach(() => { resetForTests(); api.mockReset(); });
+  it('sets the count the server returns', async () => {
+    api.mockResolvedValue({ sits: 4 });
+    await adjustSits(1);
+    expect(api).toHaveBeenCalledWith('/member/sits/adjust', { method: 'POST', body: JSON.stringify({ delta: 1 }) });
+    expect(getAlertsState().sits).toBe(4);
   });
 });

@@ -1,9 +1,10 @@
 import { useSyncExternalStore } from 'react';
 import { api } from '../../api';
 import {
-  AlertModule, LineEvent, Round, applyPayment, clampTax, emptyRound, giveCommand, parseLine, reportBody, roundNet, roundTotal,
+  AlertModule, FIGHT_WINDOW_MS, LineEvent, Round, applyPayment, clampTax, emptyRound, estimateTimes, giveCommand, historyEvents, parseLine,
+  reportBody, roundNet, roundTotal,
 } from './engine';
-import type { TailMessage } from './tail.worker';
+import type { Cursor, TailMessage } from './tail.worker';
 
 // Game Alerts runtime: tails the member's Garry's Mod console.log in the browser (File System Access API),
 // plays sounds, and reports alerts to the server, which has the bot post each event to Discord once.
@@ -35,7 +36,7 @@ export type AlertsState = {
 
 const STORAGE_KEY = 'po.alerts';
 // Kills are only interesting right after someone trips a scanner: they show how the raid went.
-const RAID_WINDOW_MS = 5 * 60 * 1000;
+const RAID_WINDOW_MS = FIGHT_WINDOW_MS;
 
 const defaultSettings: Settings = {
   enabled: { scanner: true, territory: true, payouts: true },
@@ -128,16 +129,78 @@ export function playAlert(module: AlertModule, speech?: string) {
 
 const kindLabel: Record<LineEvent['kind'], string> = { scanner: 'Scanner', territory: 'Territory', payment: 'Payout', withdrawal: 'Payout', kill: 'Kill', sit: 'Sit' };
 
+// Sits that could not be sent, with when they happened; retried with the next cursor save.
+const unsentSits: string[] = [];
+
 /** Sits are a personal counter, whatever the Discord setting: never posted, only the member sees them. */
 async function reportSit() {
+  const at = new Date().toISOString();
   try {
     const result = await api('/member/sits', { method: 'POST' });
+    saveCursor();  // a counted sit is never read again from the log
     if (result?.duplicate) return;
     set({ sits: state.sits + 1 });
     log('sit', `Sit counted (${state.sits} this week)`);
   } catch (e) {
-    log('system', `Could not count the sit: ${(e as Error).message}`);
+    unsentSits.push(at);
+    log('system', `Could not count the sit (${(e as Error).message}) — trying again in 30 seconds.`);
   }
+}
+
+async function retrySits() {
+  if (!unsentSits.length) return;
+  const events = unsentSits.map(at => ({ kind: 'sit', at }));
+  try {
+    const result = await api('/member/game-history', { method: 'POST', body: JSON.stringify({ events }) });
+    unsentSits.splice(0, events.length);
+    if (result.saved) log('sit', `${result.saved} missed ${result.saved === 1 ? 'sit' : 'sits'} counted`);
+    loadMySits();
+  } catch { /* next time */ }
+}
+
+export async function adjustSits(delta: 1 | -1) {
+  const result = await api('/member/sits/adjust', { method: 'POST', body: JSON.stringify({ delta }) });
+  set({ sits: result.sits });
+}
+
+// ─────────── Reading position (so lines are never counted twice) ───────────
+
+let cursor: Cursor | null = null;
+let cursorSaved = '';
+let historyPending = false;  // the live position is only saved once the older lines are in
+let cursorTimer: ReturnType<typeof setInterval> | null = null;
+
+async function saveCursor() {
+  await retrySits();
+  const body = cursor && JSON.stringify(cursor);
+  if (!body || historyPending || body === cursorSaved || unsentSits.length) return;
+  try { await api('/member/log-cursor', { method: 'PUT', body }); cursorSaved = body; } catch { /* next time */ }
+}
+
+/** Lines written while the page was closed: saved for the stats, never posted, no sounds. */
+async function replayHistory(message: Extract<TailMessage, { type: 'history' }>, since: Partial<Cursor>, names: Promise<void>) {
+  await names;
+  const start = message.resumed && since.at ? Date.parse(since.at) : undefined;
+  const events = historyEvents(message.lines, estimateTimes(message.lines, message.modified, start), gangNames);
+  const count = (kind: string) => events.filter(e => e.kind === kind).length;
+  try {
+    for (let i = 0; i === 0 || i < events.length; i += 300) {
+      const last = i + 300 >= events.length;
+      await api('/member/game-history', { method: 'POST', body: JSON.stringify({ events: events.slice(i, i + 300), ...(last && { cursor: message.cursor }) }) });
+    }
+    cursorSaved = JSON.stringify(message.cursor);
+    historyPending = false;
+    saveCursor();
+  } catch (e) {
+    log('system', `Could not save the older lines (${(e as Error).message}) — they are read again next time you connect.`);
+    return;
+  }
+  if (!message.lines.length) return;
+  const found = [[count('sit'), 'sit'], [count('scanner'), 'scanner trip'], [count('territory'), 'turf alert'], [count('kill'), 'kill']]
+    .filter(([n]) => n).map(([n, label]) => `${n} ${label}${n === 1 ? '' : 's'}`);
+  log('system', `Read ${message.lines.length.toLocaleString()} older lines${message.resumed ? ' since last time' : ''}: `
+    + (found.length ? `${found.join(', ')} saved for the stats (not posted).` : 'nothing missed.'));
+  if (count('sit')) loadMySits();
 }
 
 async function report(ev: LineEvent, tax = 0) {
@@ -281,9 +344,15 @@ export const canWatchFiles = () => typeof window !== 'undefined' && typeof (wind
 let worker: Worker | null = null;
 let namesTimer: ReturnType<typeof setInterval> | null = null;
 
+let historyStart: { since: Partial<Cursor>; names: Promise<void> } = { since: {}, names: Promise.resolve() };
+
 function onWorkerMessage(event: MessageEvent<TailMessage>) {
   const message = event.data;
-  if (message.type === 'lines') {
+  if (message.type === 'history') {
+    cursor = message.cursor;
+    replayHistory(message, historyStart.since, historyStart.names);
+  } else if (message.type === 'lines') {
+    cursor = message.cursor;
     for (const line of message.lines) handleLine(line);
     set({ lines: state.lines + message.lines.length });
   } else if (message.type === 'reset') {
@@ -305,12 +374,15 @@ export async function pickConsoleLog() {
   } catch {
     return; // closed the picker
   }
-  stopWatching(false);
+  await stopWatching(false);  // the old position must be saved before it is read back
+  const since: Partial<Cursor> = await api('/member/log-cursor').catch(() => ({}));
+  historyStart = { since, names: loadGangNames() };
+  historyPending = true;
   worker ??= new Worker(new URL('./tail.worker.ts', import.meta.url), { type: 'module' });
   worker.onmessage = onWorkerMessage;
-  worker.postMessage({ type: 'start', handle: picked });
-  loadGangNames();
+  worker.postMessage({ type: 'start', handle: picked, cursor: since });
   namesTimer = setInterval(loadGangNames, 5 * 60 * 1000);
+  cursorTimer = setInterval(saveCursor, 30 * 1000);
   set({ status: 'live', statusText: 'Watching live', fileName: picked.name, lines: 0 });
   log('system', `Now watching ${picked.name}.`);
 }
@@ -319,10 +391,15 @@ export function stopWatching(announce = true) {
   worker?.postMessage({ type: 'stop' });
   if (namesTimer) clearInterval(namesTimer);
   namesTimer = null;
+  if (cursorTimer) clearInterval(cursorTimer);
+  cursorTimer = null;
+  const last = cursor;
+  const saved = saveCursor().finally(() => { if (cursor === last) cursor = null; });
   if (announce) {
     set({ status: 'idle', statusText: 'Not connected', fileName: '' });
     log('system', 'Stopped watching.');
   }
+  return saved;
 }
 
 // ─────────── Settings & payout actions ───────────
@@ -350,6 +427,10 @@ export function resetForTests() {
   lastTripAt = 0;
   lastTurfAt = 0;
   trippers.clear();
+  cursor = null;
+  cursorSaved = '';
+  historyPending = false;
+  unsentSits.length = 0;
   gangNames = new Set();
   state = { status: 'idle', statusText: 'Not connected', fileName: '', lines: 0, feed: [], last: {}, turf: [], sits: 0, settings: defaultSettings, round: emptyRound() };
 }

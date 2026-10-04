@@ -330,19 +330,42 @@ async def gang_game_names(db: AsyncSession) -> set[str]:
     """Active members' in-game names, casefolded."""
     return {n.casefold() for n in (await db.scalars(select(Member.game_name).where(Member.left_at.is_(None),Member.game_name.is_not(None)))).all() if n}
 
-async def store_game_alert(db: AsyncSession, kind: str, info: dict, reporter: int) -> dict:
-    """Save a report, or add the reporter to the same event reported moments ago by someone else."""
+async def store_game_alert(db: AsyncSession, kind: str, info: dict, reporter: int, at: datetime | None=None) -> dict:
+    """Save a report, or add the reporter to the same event reported moments ago by someone else.
+
+    `at` is set for events read later from an old console log: their time is only estimated, so they merge with
+    the same event within HISTORY_SLACK either side, and they are stored so the bot never posts them.
+    """
     key=game_alerts.dedup_key(kind,info,reporter)
     if db.bind.dialect.name=="postgresql":  # two members reporting the same event at the same moment must not both create it
         await db.execute(text("select pg_advisory_xact_lock(hashtext(:key))"),{"key":key})
-    now=datetime.now(timezone.utc)
-    existing=await db.scalar(select(GameAlert).where(GameAlert.dedup_key==key,GameAlert.created_at>=now-timedelta(seconds=game_alerts.WINDOWS[kind])).order_by(GameAlert.id.desc()).limit(1))
+    now=at or datetime.now(timezone.utc)
+    window=timedelta(seconds=game_alerts.WINDOWS[kind])
+    if at and kind!="sit": window=max(window,game_alerts.HISTORY_SLACK)
+    existing=await db.scalar(select(GameAlert).where(GameAlert.dedup_key==key,GameAlert.created_at>=now-window,GameAlert.created_at<=now+(window if at else timedelta(0)))
+                             .order_by(GameAlert.id.desc()).limit(1))
     if existing:
         if reporter not in existing.reporters: existing.reporters=[*existing.reporters,reporter]
         await db.commit(); return {"id":existing.id,"duplicate":True}
     row=GameAlert(kind=kind,dedup_key=key,details=info,reporter_id=reporter,reporters=[reporter],created_at=now)
+    if at: row.attempts,row.error=3,game_alerts.HISTORY_NOTE  # the bot only takes rows with attempts < 3
     db.add(row); await db.commit()
     return {"id":row.id,"duplicate":False}
+
+async def store_kill(db: AsyncSession, info: dict, reporter: int, at: datetime | None=None) -> dict:
+    """Keep a kill only during a raid or turf fight and when it involves whoever tripped a scanner or one of our members."""
+    now=at or datetime.now(timezone.utc)
+    recent=(await db.execute(select(GameAlert.kind,GameAlert.details).where(GameAlert.kind.in_(["scanner","territory"]),
+                                                                           GameAlert.created_at>=now-game_alerts.RAID_GAP,GameAlert.created_at<=now))).all()
+    trippers={d["who"].casefold() for kind,d in recent if kind=="scanner"}
+    names={info["killer"].casefold(),info["victim"].casefold()}
+    gang=await gang_game_names(db)
+    if not recent or not names&(trippers|gang): return {"ignored":True}
+    result=await store_game_alert(db,"kill",info,reporter,at)
+    # Whoever tripped the scanner just killed one of ours: raid alert in gang chat (merged per raider, so no spam).
+    if not result["duplicate"] and info["killer"].casefold() in trippers and info["victim"].casefold() in gang and info["killer"].casefold() not in gang:
+        await store_game_alert(db,"raid",info,reporter,at)
+    return result
 
 @app.post("/api/member/game-alerts")
 @limiter.limit("60/minute")
@@ -356,18 +379,59 @@ async def report_game_alert(request: Request, data: GameAlertReport, user: dict=
 @limiter.limit("120/minute")
 async def report_game_kill(request: Request, data: KillReport, user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
     info=game_alerts.details("kill",None,data.killer,None,None,None,0,False,data.victim,data.weapon)
-    since=datetime.now(timezone.utc)-game_alerts.RAID_GAP
-    recent=(await db.execute(select(GameAlert.kind,GameAlert.details).where(GameAlert.kind.in_(["scanner","territory"]),GameAlert.created_at>=since))).all()
-    trippers={d["who"].casefold() for kind,d in recent if kind=="scanner"}
-    names={info["killer"].casefold(),info["victim"].casefold()}
-    # Only kills during a raid or turf fight that involve whoever tripped a scanner or one of our members.
-    gang=await gang_game_names(db)
-    if not recent or not names&(trippers|gang): return {"ignored":True}
-    result=await store_game_alert(db,"kill",info,user["id"])
-    # Whoever tripped the scanner just killed one of ours: raid alert in gang chat (merged per raider, so no spam).
-    if not result["duplicate"] and info["killer"].casefold() in trippers and info["victim"].casefold() in gang and info["killer"].casefold() not in gang:
-        await store_game_alert(db,"raid",info,user["id"])
-    return result
+    return await store_kill(db,info,user["id"])
+
+class HistoryEvent(BaseModel):
+    kind: Literal["scanner", "territory", "kill", "sit"]
+    at: datetime
+    num: str | None = Field(default=None, pattern=r"^\d{1,4}$")
+    who: str | None = Field(default=None, min_length=1, max_length=100)  # scanner tripper, or the killer
+    job: str | None = Field(default=None, max_length=100)
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    victim: str | None = Field(default=None, min_length=1, max_length=100)
+    weapon: str | None = Field(default=None, max_length=100)
+
+class LogCursor(BaseModel):
+    """Where the member's browser finished reading console.log: byte offset, a hash of the bytes before it, and when."""
+    offset: int = Field(ge=0)
+    tail: str = Field(pattern=r"^[0-9a-f]{64}$")
+    at: datetime
+
+class LogHistory(BaseModel):
+    events: list[HistoryEvent] = Field(max_length=500)
+    cursor: LogCursor | None = None
+
+async def save_log_cursor(db: AsyncSession, member_id: int, cursor: LogCursor) -> None:
+    key=f"log_cursor:{member_id}"; row=await db.get(Setting,key)
+    value=cursor.model_dump(mode="json")
+    if row is None: db.add(Setting(key=key,value=value))
+    else: row.value=value
+
+@app.get("/api/member/log-cursor")
+async def my_log_cursor(user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    row=await db.get(Setting,f"log_cursor:{user['id']}")
+    return row.value if row else {}
+
+@app.put("/api/member/log-cursor")
+@limiter.limit("30/minute")
+async def put_log_cursor(request: Request, data: LogCursor, user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    await save_log_cursor(db,user["id"],data); await db.commit(); return {"ok":True}
+
+# Lines written while the website was not connected, read on the next connect: saved for the stats, never posted or pinged.
+@app.post("/api/member/game-history")
+@limiter.limit("30/minute")
+async def report_game_history(request: Request, data: LogHistory, user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    now=datetime.now(timezone.utc); saved=0
+    for ev in sorted(data.events,key=lambda e:e.at):
+        at=min(ev.at.astimezone(timezone.utc) if ev.at.tzinfo else ev.at.replace(tzinfo=timezone.utc),now)
+        if at<now-game_alerts.HISTORY_MAX_AGE: continue
+        try:
+            if ev.kind=="kill": result=await store_kill(db,game_alerts.details("kill",None,ev.who,None,None,None,0,False,ev.victim,ev.weapon),user["id"],at)
+            else: result=await store_game_alert(db,ev.kind,game_alerts.details(ev.kind,ev.num,ev.who,ev.job,ev.name,None,0,False),user["id"],at)
+        except ValueError: continue
+        saved+=not result.get("duplicate") and not result.get("ignored")
+    if data.cursor: await save_log_cursor(db,user["id"],data.cursor)
+    await db.commit(); return {"saved":saved}
 
 # Server staff press a keybind in game (`echo PO_SIT_TAKEN`) when they take a sit; their own console log reports it.
 # Sits are personal: only the member sees and resets their own count.
@@ -384,6 +448,23 @@ async def reset_my_sits(request: Request, user: dict=Depends(member_user), db: A
     if row is None: db.add(Setting(key=key,value={"reset_at":now.isoformat()}))
     else: row.value={"reset_at":now.isoformat()}
     await db.commit(); return {"reset_at":now}
+
+class SitAdjust(BaseModel):
+    delta: Literal[1, -1]
+
+@app.post("/api/member/sits/adjust")
+@limiter.limit("60/minute")
+async def adjust_my_sits(request: Request, data: SitAdjust, user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    """Fix the count by hand: +1 adds a sit now, -1 removes this week's latest one."""
+    if data.delta==1:
+        db.add(GameAlert(kind="sit",dedup_key=f"sit:{user['id']}:manual",details={"manual":True},reporter_id=user["id"],reporters=[user["id"]],created_at=datetime.now(timezone.utc)))
+    else:
+        sits_since,_=await counters_since(db,f"sit_reset:{user['id']}")
+        latest=await db.scalar(select(GameAlert).where(GameAlert.kind=="sit",GameAlert.reporter_id==user["id"],GameAlert.created_at>=sits_since)
+                               .order_by(GameAlert.created_at.desc(),GameAlert.id.desc()).limit(1))
+        if latest: await db.delete(latest)
+    await db.commit()
+    return await my_game_stats(user,db)
 
 @app.put("/api/member/game-name")
 @limiter.limit("10/minute")
@@ -442,7 +523,7 @@ async def recent_game_alerts(user: dict=Depends(member_user), db: AsyncSession=D
     rows=(await db.scalars(select(GameAlert).where(GameAlert.kind.in_(list(game_alerts.CHANNEL_FIELDS)),GameAlert.created_at>=datetime.now(timezone.utc)-timedelta(hours=24)).order_by(GameAlert.id.desc()).limit(30))).all()
     ids={r for row in rows for r in row.reporters}
     names={m.discord_id:m.display_name for m in (await db.scalars(select(Member).where(Member.discord_id.in_(ids)))).all()} if ids else {}
-    return [{"id":r.id,"kind":r.kind,"text":game_alerts.summary(r.kind,r.details),"at":r.created_at,"posted":r.posted_at is not None,
+    return [{"id":r.id,"kind":r.kind,"text":game_alerts.summary(r.kind,r.details),"at":r.created_at,"posted":r.posted_at is not None,"from_log":r.error==game_alerts.HISTORY_NOTE,
              "reporters":[names.get(i,"Unknown member") for i in r.reporters]} for r in rows]
 
 

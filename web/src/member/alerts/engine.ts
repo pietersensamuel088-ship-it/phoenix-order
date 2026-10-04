@@ -16,7 +16,8 @@ export const SIT_MARKER = 'PO_SIT_TAKEN';
 export const SIT_BIND = `bind F9 "echo ${SIT_MARKER}"`;
 
 const SCANNER_RX = /Scanner (\d+) was tripped by (.+?) \((.+?)\)\.?/;
-const TERRITORY_RX = /Your gang territory (.+?) is being captured!/;
+// Our own territory under attack, or the server-wide turf war announcement.
+const TERRITORY_RX = /Your gang territory (.+?) is being captured!|TURF WAR\} started for \{green (.+?)\}/;
 const PRINTER_RX = /\[Printer\]\s*You withdrew \$(\d+(?:,\d{3})*(?:\.\d+)?)/;
 const BOT_RX = /\[DarkRP\]\s*\+(\d[\d,]*(?:\.\d+)?)\$/;
 const PAYMENT_RX = /\[DarkRP\]\s*You gave\s+(.+?)\s+\$(\d[\d,]*(?:\.\d+)?)/;
@@ -25,7 +26,7 @@ const TIP_RX = /\[DarkRP\]\s*You have donated \$(\d[\d,]*(?:\.\d+)?)\s+to\s+(.+)
 const KILL_RX = /^(?:\^\d)?(.+) killed (.+) using (\S+)$/;
 
 export const TERRITORIES = [
-  'Car Park', 'Beach', 'Park', 'Industrial', 'Outlands', 'Suburbs', 'Neighbourhood', 'Main Street', 'Ocean', 'Outback',
+  'Car Park', 'Beach', 'Park', 'Industrial', 'Outlands', 'Suburbs', 'Neighbourhood', 'Main Street', 'Ocean', 'Outback', 'Town Square',
 ];
 
 const money = (text: string) => Math.floor(parseFloat(text.replace(/,/g, '')));
@@ -35,7 +36,7 @@ export function parseLine(line: string): LineEvent | null {
   let m = line.match(SCANNER_RX);
   if (m) return { kind: 'scanner', num: m[1].trim(), who: m[2].trim() || '(unknown)', job: m[3].trim() };
   m = line.match(TERRITORY_RX);
-  if (m) return { kind: 'territory', name: m[1].trim() || '(unknown)' };
+  if (m) return { kind: 'territory', name: (m[1] ?? m[2]).trim() || '(unknown)' };
   m = line.match(PRINTER_RX);
   if (m) return money(m[1]) > 0 ? { kind: 'withdrawal', amount: money(m[1]), src: 'printer' } : null;
   m = line.match(BOT_RX);
@@ -103,4 +104,63 @@ export function reportBody(ev: LineEvent, tax = 0) {
     case 'payment': return { kind: 'payout', name: ev.name, amount: ev.amount, tax, tip: ev.tip };
     default: return null;
   }
+}
+
+// ─────────── History: lines written while the page was not connected ───────────
+
+/** Kills only count this long after a scanner trip or territory alert. */
+export const FIGHT_WINDOW_MS = 5 * 60 * 1000;
+// console.log has no timestamps. DarkRP prints a paycheck every pay interval, so paychecks are the clock:
+// counting them back from the file's last change gives each old line a rough time.
+// ponytail: fixed interval, and no pay while AFK makes old lines look newer; learn the interval from live lines if it matters.
+export const PAYCHECK_SEC = 160;
+const PAYCHECK_RX = /\[Paycheck\]/;
+
+/** Estimated time (ms) of each line. `end` is when the last line was written, `start` the earliest it can be. */
+export function estimateTimes(lines: string[], end: number, start?: number): number[] {
+  if (!lines.length) return [];
+  const pay = PAYCHECK_SEC * 1000;
+  const paychecks = lines.flatMap((line, i) => PAYCHECK_RX.test(line) ? [i] : []);
+  const anchors: [number, number][] = paychecks.map((i, j) => [i, end - (paychecks.length - j - 0.5) * pay]);
+  anchors.unshift([0, start ?? (anchors.length ? anchors[0][1] - pay : end)]);
+  anchors.push([lines.length - 1, end]);
+  const times: number[] = [];
+  let k = 0;
+  for (let i = 0; i < lines.length; i++) {
+    while (k < anchors.length - 2 && anchors[k + 1][0] < i) k++;
+    const [ia, ta] = anchors[k], [ib, tb] = anchors[k + 1];
+    const t = ib === ia ? tb : ta + (i - ia) / (ib - ia) * (tb - ta);
+    times.push(Math.min(end, Math.max(start ?? -Infinity, t)));
+  }
+  return times;
+}
+
+export type HistoryEvent = { kind: 'scanner' | 'territory' | 'kill' | 'sit'; at: string } & Record<string, string>;
+
+/** Events worth saving from old lines: sits, scanner trips, territory alerts, and kills in a fight that involve us or the intruder. */
+export function historyEvents(lines: string[], times: number[], gang: Set<string>): HistoryEvent[] {
+  const out: HistoryEvent[] = [];
+  const trippers = new Map<string, number>();
+  let fightAt = -Infinity;
+  lines.forEach((line, i) => {
+    const ev = parseLine(line);
+    if (!ev) return;
+    const t = times[i], at = new Date(t).toISOString();
+    let item: HistoryEvent | null = null;
+    if (ev.kind === 'sit') item = { kind: 'sit', at };
+    else if (ev.kind === 'scanner') {
+      fightAt = t;
+      trippers.set(ev.who.toLowerCase(), t);
+      item = { kind: 'scanner', at, num: ev.num, who: ev.who, job: ev.job };
+    } else if (ev.kind === 'territory') {
+      fightAt = t;
+      item = { kind: 'territory', at, name: ev.name };
+    } else if (ev.kind === 'kill' && t - fightAt <= FIGHT_WINDOW_MS
+      && [ev.killer, ev.victim].some(n => gang.has(n.toLowerCase()) || t - (trippers.get(n.toLowerCase()) ?? -Infinity) <= FIGHT_WINDOW_MS)) {
+      item = { kind: 'kill', at, who: ev.killer, victim: ev.victim, weapon: ev.weapon };
+    }
+    // The server rejects a whole batch over one bad field, so drop odd lines here.
+    if (item && Object.values(item).every(v => v.length <= 100) && (item.num ?? '').length <= 4) out.push(item);
+  });
+  return out;
 }

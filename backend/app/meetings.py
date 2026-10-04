@@ -23,7 +23,9 @@ def meeting_start(day: date) -> datetime:
 def next_meeting(now: datetime | None = None) -> datetime:
     """Start of the next meeting that has not finished yet, in the meeting timezone."""
     now = (now or datetime.now(timezone.utc)).astimezone(MEETING_TZ)
-    day = now.date() + timedelta(days=(MEETING_WEEKDAY - now.weekday()) % 7)
+    # Count from when a meeting still running could have started, so one that runs past midnight stays current.
+    earliest = now - MEETING_LENGTH
+    day = earliest.date() + timedelta(days=(MEETING_WEEKDAY - earliest.weekday()) % 7)
     start = meeting_start(day)
     if start + MEETING_LENGTH <= now:
         start = meeting_start(day + timedelta(days=7))

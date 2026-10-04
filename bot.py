@@ -989,6 +989,14 @@ async def process_platform_actions() -> None:
                 ranks = (await db.scalars(select(Rank).where(Rank.active.is_(True)))).all()
             rank_roles = {rank.discord_role_id for rank in ranks}
             old_roles = [candidate for candidate in target.roles if candidate.id in rank_roles]
+            # Discord only lets the bot manage roles below its own highest role (even with Administrator).
+            # Say which role is in the way instead of surfacing a bare "403 Missing Permissions".
+            blocked = [candidate for candidate in [*old_roles, role] if candidate >= guild.me.top_role]
+            if blocked:
+                raise RuntimeError(
+                    f"The bot's highest role ({guild.me.top_role.name}) must be above {', '.join(r.name for r in blocked)}. "
+                    "Move the bot's role higher in Server Settings → Roles."
+                )
             await target.remove_roles(*old_roles, reason=action["payload"]["reason"])
             await target.add_roles(role, reason=action["payload"]["reason"])
             await sync_member_to_platform(target)
@@ -1178,7 +1186,7 @@ CHANNEL_DEFAULTS = {field: getattr(config, field) for field in BotConfig.__datac
 def apply_channel_overrides(overrides: dict) -> None:
     for field, default in CHANNEL_DEFAULTS.items():
         value = overrides.get(field)
-        resolved = int(value) if value and str(value).isdigit() else default
+        resolved = int(value) if value and str(value).isascii() and str(value).isdigit() else default  # "²" passes isdigit() but not int()
         if getattr(config, field) != resolved:
             logger.info("Channel %s is now %s (%s)", field, resolved, "website setting" if resolved != default else "default")
         object.__setattr__(config, field, resolved)  # BotConfig is frozen; channels are the one part the website may change
@@ -1250,6 +1258,12 @@ async def before_send_meeting_reminders() -> None:
 
 @tasks.loop(hours=1)
 async def expire_loa_roles() -> None:
+    if bot_sync:
+        # Without this the website keeps showing the member on LOA and refuses new LOA requests.
+        try:
+            await bot_sync.end_expired_loas()
+        except Exception:
+            logger.exception("Could not close expired LOA records")
     state = load_loa_state()
     if not state or not config.loa_role_id:
         return
@@ -1333,14 +1347,23 @@ async def on_ready() -> None:
         logger.info("Synced %s global slash command(s)", len(synced))
 
 
+def is_main_guild(guild: discord.abc.Snowflake | None) -> bool:
+    """Member and role events from any other server the bot is in must not touch the platform's records."""
+    return not config.guild_id or (guild is not None and guild.id == config.guild_id)
+
+
 @bot.event
 async def on_member_join(member: discord.Member) -> None:
+    if not is_main_guild(member.guild):
+        return
     await send_welcome(member)
     await sync_member_to_platform(member)
 
 
 @bot.event
 async def on_member_update(before: discord.Member, after: discord.Member) -> None:
+    if not is_main_guild(after.guild):
+        return
     await sync_member_to_platform(after)
     if bot_sync and [role.id for role in before.roles] != [role.id for role in after.roles]:
         await bot_sync.log("role_change", None, after.id, "Discord role change", {"roles":[r.id for r in before.roles]}, {"roles":[r.id for r in after.roles]})
@@ -1355,7 +1378,7 @@ async def on_presence_update(before: discord.Member, after: discord.Member) -> N
 
 @bot.event
 async def on_member_remove(member: discord.Member) -> None:
-    if not bot_sync:
+    if not bot_sync or not is_main_guild(member.guild):
         return
     # A kick shows up in the guild audit log; anything else is a voluntary leave.
     kicked_by, reason = None, None
@@ -1409,19 +1432,19 @@ async def on_guild_channel_delete(channel: discord.abc.GuildChannel) -> None:
 
 @bot.event
 async def on_guild_role_create(role: discord.Role) -> None:
-    if bot_sync:
+    if bot_sync and is_main_guild(role.guild):
         await bot_sync.sync_roles(role.guild)
 
 
 @bot.event
 async def on_guild_role_update(before: discord.Role, after: discord.Role) -> None:
-    if bot_sync:
+    if bot_sync and is_main_guild(after.guild):
         await bot_sync.sync_roles(after.guild)
 
 
 @bot.event
 async def on_guild_role_delete(role: discord.Role) -> None:
-    if bot_sync:
+    if bot_sync and is_main_guild(role.guild):
         await bot_sync.sync_roles(role.guild)
 
 

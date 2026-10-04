@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     cookie_secure: bool = True
     steam_api_key: str = ""
     rate_limit_storage_uri: str = "memory://"
+    member_login_log_channel_id: int = 1556189585946579076
 
 
 @lru_cache

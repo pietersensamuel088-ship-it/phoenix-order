@@ -71,6 +71,7 @@ class BotConfig:
     loa_action_log_channel_id: int
     base_change_log_channel_id: int
     purge_log_channel_id: int
+    member_login_log_channel_id: int
     loa_role_id: int | None
     phoenix_logo_url: str
     command_prefix: str
@@ -93,6 +94,7 @@ config = BotConfig(
     loa_action_log_channel_id=optional_int_env("LOA_ACTION_LOG_CHANNEL_ID") or 1555974271367389255,
     base_change_log_channel_id=optional_int_env("BASE_CHANGE_LOG_CHANNEL_ID") or 1555974339675947170,
     purge_log_channel_id=optional_int_env("PURGE_LOG_CHANNEL_ID") or 1555974711446609990,
+    member_login_log_channel_id=optional_int_env("MEMBER_LOGIN_LOG_CHANNEL_ID") or 1556189585946579076,
     loa_role_id=optional_int_env("LOA_ROLE_ID"),
     phoenix_logo_url=os.getenv("PHOENIX_LOGO_URL", ""),
     command_prefix=os.getenv("COMMAND_PREFIX", "!"),
@@ -967,6 +969,8 @@ async def audit_member_label(guild: discord.Guild, member_id: int | None) -> str
 
 
 def audit_channel_for(action: str) -> int:
+    if action in {"staff_login", "member_login", "member_loa_request"}:
+        return config.member_login_log_channel_id
     if action.startswith("blacklist_remove") or action == "blacklist_removed":
         return config.blacklist_removal_log_channel_id
     if action.startswith("loa_"):

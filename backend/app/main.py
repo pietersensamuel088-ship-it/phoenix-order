@@ -12,7 +12,7 @@ from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 from slowapi.util import get_remote_address
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from .config import settings
 from .db import get_session
@@ -129,7 +129,16 @@ async def callback(request: Request, code: str, db: AsyncSession = Depends(get_s
     roles=[int(r) for r in member_response.json().get("roles",[])]
     member=await db.get(Member,int(identity["id"]))
     if not member: raise HTTPException(403,"Your membership has not synchronized yet; please retry shortly.")
-    response=Response(status_code=302,headers={"Location":cfg.public_app_url+"/command-center"})
+    # Determine staff vs regular member and redirect to the right panel
+    ranks=(await db.scalars(select(Rank).where(Rank.active.is_(True),Rank.discord_role_id.in_(roles)))).all()
+    highest=max(ranks,key=lambda r:r.position,default=None)
+    is_staff=bool(highest and highest.staff_access)
+    login_action="staff_login" if is_staff else "member_login"
+    redirect_path="/command-center" if is_staff else "/member"
+    # Audit the login — deliver_audit_logs routes staff_login/member_login to the login channel
+    db.add(AuditLog(action=login_action,actor_id=int(identity["id"]),target_id=None,old_value=None,new_value={"username":identity.get("username"),"display_name":member.display_name,"rank":highest.name if highest else None,"is_staff":is_staff},reason="Discord OAuth login"))
+    await db.commit()
+    response=Response(status_code=302,headers={"Location":cfg.public_app_url+redirect_path})
     response.set_cookie("phoenix_session",serializer.dumps({"id":int(identity["id"]),"roles":roles}),httponly=True,secure=cfg.cookie_secure,samesite="lax",max_age=28800,path="/")
     return response
 
@@ -137,8 +146,106 @@ async def callback(request: Request, code: str, db: AsyncSession = Depends(get_s
 async def logout():
     response=Response(status_code=204); response.delete_cookie("phoenix_session",path="/"); return response
 
+@app.get("/api/auth/session")
+async def auth_session(request: Request, db: AsyncSession = Depends(get_session)):
+    raw = request.cookies.get("phoenix_session")
+    try: user = serializer.loads(raw, max_age=28800) if raw else None
+    except BadSignature: user = None
+    if not user: return {"logged_in": False}
+    member = await db.get(Member, user["id"])
+    if not member or member.left_at is not None: return {"logged_in": False}
+    ranks = (await db.scalars(select(Rank).where(Rank.active.is_(True), Rank.discord_role_id.in_(member.discord_roles or [])))).all()
+    highest = max(ranks, key=lambda r: r.position, default=None)
+    return {"logged_in": True, "is_staff": bool(highest and highest.staff_access), "discord_id": str(member.discord_id)}
+
 @app.get("/api/me")
 async def me(user: dict=Depends(current_user)): return {"discord_id":str(user["id"]),"permissions":list(user["permissions"]),"rank_position":user["rank_position"]}
+
+# ---------------------------------------------------------------------------
+# member_user — any active guild member (no staff rank required)
+# ---------------------------------------------------------------------------
+async def member_user(request: Request, db: AsyncSession = Depends(get_session)) -> dict:
+    raw = request.cookies.get("phoenix_session")
+    try: user = serializer.loads(raw, max_age=28800) if raw else None
+    except BadSignature: user = None
+    if not user: raise HTTPException(401, "Login required")
+    member = await db.get(Member, user["id"])
+    if not member or member.left_at is not None: raise HTTPException(403, "You must be an active Phoenix Order member")
+    ranks = (await db.scalars(select(Rank).where(Rank.active.is_(True), Rank.discord_role_id.in_(member.discord_roles or [])))).all()
+    highest = max(ranks, key=lambda r: r.position, default=None)
+    is_staff = bool(highest and highest.staff_access)
+    return {**user, "is_staff": is_staff, "rank_name": highest.name if highest else None, "rank_position": highest.position if highest else 0, "permissions": set(highest.permissions or []) if highest else set()}
+
+# ---------------------------------------------------------------------------
+# Member panel routes — /api/member/*
+# ---------------------------------------------------------------------------
+
+@app.get("/api/member/me")
+async def member_me(user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    m=await db.get(Member,user["id"])
+    if not m: raise HTTPException(404,"Member not found")
+    ranks=(await db.scalars(select(Rank).where(Rank.active.is_(True)))).all()
+    current=max((r for r in ranks if r.discord_role_id in (m.discord_roles or [])),key=lambda r:r.position,default=None)
+    loa=await db.scalar(select(Loa).where(Loa.member_id==user["id"],Loa.active.is_(True)))
+    return {"discord_id":str(m.discord_id),"username":m.username,"display_name":m.display_name,"avatar_url":m.avatar_url,"joined_at":m.joined_at,"steam_id64":m.steam_id64,"status":m.status,"rank":{"name":current.name,"role_id":str(current.discord_role_id),"position":current.position} if current else None,"is_staff":user["is_staff"],"active_loa":{"id":loa.id,"reason":loa.reason,"starts_at":loa.starts_at,"ends_at":loa.ends_at} if loa else None}
+
+@app.get("/api/member/roster")
+async def member_roster(q: str="", user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    query=select(Member).where(Member.left_at.is_(None))
+    if q: query=query.where((Member.display_name.ilike(f"%{q[:100]}%"))|(Member.username.ilike(f"%{q[:100]}%")))
+    rows=(await db.scalars(query.order_by(Member.display_name).limit(250))).all()
+    ranks=(await db.scalars(select(Rank).where(Rank.active.is_(True)))).all()
+    loa_ids=set((await db.scalars(select(Loa.member_id).where(Loa.active.is_(True)))).all())
+    result=[]
+    for m in rows:
+        current=max((r for r in ranks if r.discord_role_id in (m.discord_roles or [])),key=lambda r:r.position,default=None)
+        result.append({"discord_id":str(m.discord_id),"display_name":m.display_name,"username":m.username,"avatar_url":m.avatar_url,"status":m.status,"rank":{"name":current.name,"position":current.position,"role_id":str(current.discord_role_id)} if current else None,"on_loa":m.discord_id in loa_ids})
+    return result
+
+@app.get("/api/member/loa")
+async def member_loa_history(user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    rows=(await db.scalars(select(Loa).where(Loa.member_id==user["id"]).order_by(Loa.created_at.desc()))).all()
+    return [{"id":r.id,"reference":f"PO-LOA-{r.id:06d}","reason":r.reason,"starts_at":r.starts_at,"ends_at":r.ends_at,"active":r.active,"created_at":r.created_at} for r in rows]
+
+class MemberLoaRequest(BaseModel):
+    reason: str = Field(min_length=3, max_length=1000)
+    starts_at: datetime
+    ends_at: datetime
+
+@app.post("/api/member/loa", status_code=202)
+@limiter.limit("5/minute")
+async def member_submit_loa(request: Request, data: MemberLoaRequest, user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    if data.starts_at.tzinfo is None or data.ends_at.tzinfo is None or data.ends_at<=data.starts_at: raise HTTPException(422,"LOA dates must include a timezone and end after the start")
+    member=await db.get(Member,user["id"])
+    if not member or member.left_at is not None: raise HTTPException(404,"Active Discord member not found")
+    existing=await db.scalar(select(Loa.id).where(Loa.member_id==user["id"],Loa.active.is_(True)))
+    if existing: raise HTTPException(409,"You already have an active LOA")
+    action=ManagedAction(action="loa_create",actor_id=user["id"],target_id=user["id"],payload={"reason":data.reason,"starts_at":data.starts_at.isoformat(),"ends_at":data.ends_at.isoformat()})
+    db.add(action); await db.flush(); action_id=action.id
+    db.add(AuditLog(action="member_loa_request",actor_id=user["id"],target_id=user["id"],old_value=None,new_value={"reason":data.reason,"starts_at":data.starts_at.isoformat(),"ends_at":data.ends_at.isoformat()},reason=f"Member self-submitted LOA: {data.reason[:200]}"))
+    await db.commit()
+    return {"accepted":True,"action_id":action_id}
+
+@app.get("/api/member/announcements")
+async def member_announcements_list(user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    rows=(await db.scalars(select(Announcement).where(Announcement.published.is_(True),Announcement.kind!="meeting").order_by(Announcement.published_at.desc()).limit(50))).all()
+    return [{"id":r.id,"title":r.title,"body":r.body,"kind":r.kind,"published_at":r.published_at} for r in rows]
+
+@app.get("/api/member/meetings")
+async def member_meetings_list(user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    rows=(await db.scalars(select(Announcement).where(Announcement.published.is_(True),Announcement.kind=="meeting").order_by(Announcement.published_at.desc()).limit(20))).all()
+    return [{"id":r.id,"title":r.title,"body":r.body,"details":r.details,"published_at":r.published_at} for r in rows]
+
+@app.get("/api/member/ranks")
+async def member_ranks(user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    rows=(await db.scalars(select(Rank).where(Rank.active.is_(True)).order_by(Rank.position.desc()))).all()
+    return [{"role_id":str(r.discord_role_id),"name":r.name,"position":r.position,"staff_access":r.staff_access} for r in rows]
+
+@app.get("/api/member/audits")
+async def member_audits(user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    rows=(await db.scalars(select(AuditLog).where(or_(AuditLog.actor_id==user["id"],AuditLog.target_id==user["id"])).order_by(AuditLog.created_at.desc()).limit(100))).all()
+    return [{"id":r.reference,"action":r.action,"reason":r.reason,"at":r.created_at,"old":r.old_value,"new":r.new_value} for r in rows]
+
 
 @app.get("/api/public/members")
 async def public_members(q: str="", rank: int|None=None, db: AsyncSession=Depends(get_session)):

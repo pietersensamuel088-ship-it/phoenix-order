@@ -8,6 +8,7 @@ import { linkHandler, navigate, usePath } from './router';
 import { MultiSelect, Select } from './select';
 import { api, Row } from './api';
 import { MeetingEditor, emptyMeeting, meetingText } from './meeting';
+import { MemberPanel } from './member';
 
 const navSections = [
   { label: 'Overview', items: ['Dashboard', 'Members'] },
@@ -24,21 +25,36 @@ const statusLabels:Record<string,string>={online:'Online',idle:'Idle',dnd:'Do no
 const statusLabel = (m: Row) => statusLabels[m.status] || (m.online ? 'Online' : 'Offline');
 const date = (s: any) => s ? new Date(s).toLocaleString() : '—';
 
-function LoginButton() {
-  return <button onClick={async () => { try { location.href = (await api('/auth/login')).url; } catch (e: any) { notify.error(e.message); } }}>Discord login</button>;
+async function startDiscordLogin() {
+  try { location.href = (await api('/auth/login')).url; } catch (e: any) { notify.error(e.message); }
+}
+
+function LoginButtons() {
+  return <div className="login-pair">
+    <button type="button" className="nav-button" onClick={startDiscordLogin}>Staff Login</button>
+    <button type="button" className="button secondary" onClick={startDiscordLogin}>Member Login</button>
+  </div>;
+}
+
+function PortalLinks({ session }: { session: Row }) {
+  return <div className="login-pair">
+    {session.is_staff && <a className="nav-button" href="/command-center">Staff Command Center</a>}
+    <a className="button" href="/member">{session.is_staff ? 'Member Panel' : 'Enter Member Panel →'}</a>
+  </div>;
 }
 
 function PublicPage() {
-  const [members, setMembers] = useState<Row[]>([]); const [me, setMe] = useState<Row>();
+  const [members, setMembers] = useState<Row[]>([]); const [session, setSession] = useState<Row>();
   useEffect(() => {
-    api('/public/members').then(setMembers).catch(() => {}); api('/me').then(setMe).catch(() => {});
+    api('/public/members').then(setMembers).catch(() => {}); api('/auth/session').then(setSession).catch(() => {});
     const observer = new IntersectionObserver(entries => entries.forEach(entry => { if (entry.isIntersecting) { entry.target.classList.add('is-visible'); observer.unobserve(entry.target); } }), { threshold: .12 });
     document.querySelectorAll('.reveal').forEach(el => observer.observe(el));
     return () => observer.disconnect();
   }, []);
+  const portal = session?.logged_in ? <PortalLinks session={session} /> : <LoginButtons />;
   return <main className="public">
-    <nav><a className="brand" href="/">PHOENIX <i>ORDER</i></a><div className="links"><a href="#about">About</a><a href="#rules">Rules</a><a href="#members">Members</a>{me ? <a className="nav-button" href="/command-center">Enter Command Center</a> : <LoginButton />}</div></nav>
-    <section className="hero"><div className="hero-aura"/><svg className="phoenix-mark" viewBox="0 0 160 160" aria-hidden="true"><path d="M80 145c-9-24-8-42 0-60 8 18 9 36 0 60Zm0-60C54 71 38 53 30 25c24 9 41 22 50 43C89 47 106 34 130 25c-8 28-24 46-50 60Zm-4-7C53 54 41 43 22 42c9 24 25 39 54 45m8-9c23-17 35-28 54-29-9 24-25 39-54 45M68 105c-14-5-25-4-39 4 14 4 25 12 37 24m26-28c14-5 25-4 39 4-14 4-25 12-37 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/></svg><p className="eyebrow">THE PHOENIX ORDER</p><h1>Rise. Rebuild.<br/><em>Rule the streets.</em></h1><p>A disciplined force forged through loyalty, respect, and decisive action.</p>{me ? <a className="button" href="/command-center">Enter Command Center →</a> : <LoginButton />}</section>
+    <nav><a className="brand" href="/">PHOENIX <i>ORDER</i></a><div className="links"><a href="#about">About</a><a href="#rules">Rules</a><a href="#members">Members</a>{portal}</div></nav>
+    <section className="hero"><div className="hero-aura"/><svg className="phoenix-mark" viewBox="0 0 160 160" aria-hidden="true"><path d="M80 145c-9-24-8-42 0-60 8 18 9 36 0 60Zm0-60C54 71 38 53 30 25c24 9 41 22 50 43C89 47 106 34 130 25c-8 28-24 46-50 60Zm-4-7C53 54 41 43 22 42c9 24 25 39 54 45m8-9c23-17 35-28 54-29-9 24-25 39-54 45M68 105c-14-5-25-4-39 4 14 4 25 12 37 24m26-28c14-5 25-4 39 4-14 4-25 12-37 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/></svg><p className="eyebrow">THE PHOENIX ORDER</p><h1>Rise. Rebuild.<br/><em>Rule the streets.</em></h1><p>A disciplined force forged through loyalty, respect, and decisive action.</p>{portal}</section>
     <section id="about" className="split reveal"><div><p className="eyebrow">OUR STANDARD</p><h2>Built to endure.</h2></div><p>We are a focused community with a clear chain of command. Every member earns their place; every action is accountable.</p></section>
     <section id="rules" className="rules reveal"><h2>Code of conduct</h2><ol><li>Respect the Order and its chain of command.</li><li>Protect operational information and fellow members.</li><li>Represent Phoenix Order with discipline.</li></ol></section>
     <section id="members" className="reveal"><p className="eyebrow">ROSTER</p><h2>Active members</h2><div className="public-grid">{members.map(m => <article className="member" key={m.discord_id}>{m.avatar_url && <img src={m.avatar_url}/>}<span>{m.display_name}</span><small>Discord ID · {m.discord_id}</small></article>)}</div></section>
@@ -245,5 +261,5 @@ function CommandCenter({ path }: { path: string }) {
 
 function NotFound() { return <main className="not-found"><a className="brand" href="/">PHOENIX <i>ORDER</i></a><div className="not-found-art"><span>404</span><svg viewBox="0 0 160 160" aria-hidden="true"><path d="M80 145c-9-24-8-42 0-60 8 18 9 36 0 60Zm0-60C54 71 38 53 30 25c24 9 41 22 50 43C89 47 106 34 130 25c-8 28-24 46-50 60" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/></svg></div><p className="eyebrow">OFF COURSE, NOT LOST</p><h1>This page has<br/><em>burned away.</em></h1><p>The address may have changed or the page may no longer exist.</p><a className="button" href="/">Return to Phoenix Order</a></main>; }
 
-function App() { const path=usePath(); if(path==='/')return <PublicPage/>; if(path===CC||path.startsWith(`${CC}/`))return <CommandCenter path={path}/>; const wheel=path.match(/^\/wheel(?:\/([\w-]+))?$/); if(wheel)return <WheelPage id={wheel[1]}/>; return <NotFound/>; }
+function App() { const path=usePath(); if(path==='/')return <PublicPage/>; if(path===CC||path.startsWith(`${CC}/`))return <CommandCenter path={path}/>; if(path==='/member'||path.startsWith('/member/'))return <MemberPanel path={path}/>; const wheel=path.match(/^\/wheel(?:\/([\w-]+))?$/); if(wheel)return <WheelPage id={wheel[1]}/>; return <NotFound/>; }
 createRoot(document.getElementById('root')!).render(<><App/><UIHost/></>);

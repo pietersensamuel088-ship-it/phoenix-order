@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { api, Row } from './api';
 import { notify } from './ui';
 import { navigate, linkHandler } from './router';
+import { LuCalendarClock, LuCalendarPlus, LuClipboardPen, LuCrown, LuGamepad2, LuHistory, LuInbox, LuMegaphone, LuNotebookText, LuUserRound, LuUsers } from 'react-icons/lu';
 import { Select } from './select';
 
 const date = (s: any) => s ? new Date(s).toLocaleString() : '—';
@@ -13,17 +14,17 @@ const statusLabel: Record<string, string> = { online: 'Online', idle: 'Idle', dn
 const MP = '/member';
 
 const navItems = [
-  { slug: 'profile',       label: 'My Profile',       icon: '◎' },
-  { slug: 'steam',         label: 'Steam Account',     icon: '⛓' },
-  { slug: 'meeting-form',  label: 'Weekly Meeting',    icon: '✎' },
-  { slug: 'forms',         label: 'Forms & Tickets',  icon: '✉' },
-  { slug: 'my-loa',        label: 'My LOA',            icon: '◷' },
-  { slug: 'history',       label: 'My Activity',       icon: '≡' },
-  { slug: 'roster',        label: 'Roster',            icon: '◈' },
-  { slug: 'ranks',         label: 'Rank Hierarchy',    icon: '◆' },
-  { slug: 'announcements', label: 'Announcements',     icon: '◉' },
-  { slug: 'meetings',      label: 'Meeting Notes',     icon: '☰' },
-  { slug: 'submit-loa',    label: 'Request LOA',       icon: '＋' },
+  { slug: 'profile',       label: 'My Profile',       icon: <LuUserRound /> },
+  { slug: 'steam',         label: 'Steam Account',     icon: <LuGamepad2 /> },
+  { slug: 'meeting-form',  label: 'Weekly Meeting',    icon: <LuClipboardPen /> },
+  { slug: 'forms',         label: 'Forms & Tickets',  icon: <LuInbox /> },
+  { slug: 'my-loa',        label: 'My LOA',            icon: <LuCalendarClock /> },
+  { slug: 'history',       label: 'My Activity',       icon: <LuHistory /> },
+  { slug: 'roster',        label: 'Roster',            icon: <LuUsers /> },
+  { slug: 'ranks',         label: 'Rank Hierarchy',    icon: <LuCrown /> },
+  { slug: 'announcements', label: 'Announcements',     icon: <LuMegaphone /> },
+  { slug: 'meetings',      label: 'Meeting Notes',     icon: <LuNotebookText /> },
+  { slug: 'submit-loa',    label: 'Request LOA',       icon: <LuCalendarPlus /> },
 ];
 const navGroups = [
   { label: 'My Account', slugs: ['profile', 'steam', 'forms', 'my-loa', 'history'] },

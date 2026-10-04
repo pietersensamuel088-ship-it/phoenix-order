@@ -5,6 +5,7 @@ import './style.css';
 import { WheelOfNames } from './wheel';
 import { UIHost, confirmAction, notify } from './ui';
 import { linkHandler, navigate, usePath } from './router';
+import { LuCalendarClock, LuChevronDown, LuClipboardList, LuCrown, LuShieldCheck, LuSlidersHorizontal, LuGift, LuHouse, LuLayoutDashboard, LuMegaphone, LuScrollText, LuSettings, LuShieldBan, LuTags, LuTicket, LuUsers } from 'react-icons/lu';
 import { MultiSelect, Select } from './select';
 import { api, Row } from './api';
 import { MeetingEditor, emptyMeeting, meetingText } from './meeting';
@@ -13,14 +14,18 @@ import { MemberPanel } from './member';
 
 const navSections = [
   { label: 'Overview', items: ['Dashboard', 'Members'] },
-  { label: 'Operations', items: ['Tickets', 'Blacklist', 'LOA', 'Meetings', 'Base Info', 'Giveaway'] },
-  { label: 'Administration', items: ['Ranks', 'Discord Roles', 'Announcements', 'Audit Logs', 'Settings'] },
+  { label: 'Operations', items: ['Blacklist', 'LOA', 'Base Info', 'Giveaway'] },
+  { label: 'Administration', items: ['Tickets', 'Meetings', 'Announcements'] },
+  { label: 'System', items: ['Ranks', 'Discord Roles', 'Audit Logs', 'Settings'] },
 ];
+// Collapsed sidebar groups are remembered per browser.
+const readCollapsed = (): string[] => { try { return JSON.parse(localStorage.getItem('po_nav_collapsed') || '[]'); } catch { return []; } };
+const saveCollapsed = (labels: string[]) => { try { localStorage.setItem('po_nav_collapsed', JSON.stringify(labels)); } catch {} };
 const pageSlug = (page: string) => page.toLowerCase().replaceAll(' ', '-');
 const allPages = navSections.flatMap(section => section.items);
 const CC = '/command-center';
 const navPermission:Record<string,string>={Meetings:'meetings.manage',Members:'members.read',Tickets:'members.read',Blacklist:'blacklist.manage',LOA:'loa.read','Discord Roles':'admin',Announcements:'admin','Audit Logs':'audit.read'};
-const navIcons:Record<string,string>={Meetings:'✎',Dashboard:'◈',Members:'◎',Tickets:'✉',Blacklist:'⊘',LOA:'◷',Ranks:'◆','Discord Roles':'◇','Base Info':'⌂',Giveaway:'✺',Announcements:'◉','Audit Logs':'≡',Settings:'⚙'};
+const navIcons:Record<string,React.ReactNode>={Dashboard:<LuLayoutDashboard/>,Members:<LuUsers/>,Tickets:<LuTicket/>,Blacklist:<LuShieldBan/>,LOA:<LuCalendarClock/>,Meetings:<LuClipboardList/>,'Base Info':<LuHouse/>,Giveaway:<LuGift/>,Ranks:<LuCrown/>,'Discord Roles':<LuTags/>,Announcements:<LuMegaphone/>,'Audit Logs':<LuScrollText/>,Settings:<LuSettings/>};
 const pretty = (s: string) => s.replaceAll('_', ' ').replace(/\b\w/g, c => c.toUpperCase());
 const statusLabels:Record<string,string>={online:'Online',idle:'Idle',dnd:'Do not disturb',offline:'Offline'};
 const statusLabel = (m: Row) => statusLabels[m.status] || (m.online ? 'Online' : 'Offline');
@@ -492,6 +497,8 @@ function SettingsPage({ me, stats, reload }: { me?: Row; stats?: Row; reload: ()
 
   const myPermissions = new Set(me?.permissions || []);
   const isAdmin = myPermissions.has('admin');
+  const [modal, setModal] = useState<'permissions' | 'preferences'>();
+  const grantedCount = Object.keys(PERMISSION_DESCRIPTIONS).filter(perm => isAdmin || myPermissions.has(perm) || (perm === 'loa.read' && myPermissions.has('loa.manage'))).length;
 
   return (
     <>
@@ -500,7 +507,10 @@ function SettingsPage({ me, stats, reload }: { me?: Row; stats?: Row; reload: ()
         <section className="base-card settings-card">
           <div className="base-card-head">
             <span className="eyebrow">STAFF PROFILE</span>
-            <span className="status-pill">{me?.rank?.name || 'Staff Member'}</span>
+            <span className="settings-head-tools">
+              <span className="status-pill">{me?.rank?.name || 'Staff Member'}</span>
+              <button type="button" className="icon-button" onClick={() => setModal('preferences')} aria-label="Interface preferences" title="Interface preferences"><LuSettings /></button>
+            </span>
           </div>
           <div className="settings-profile">
             {me?.avatar_url ? <img src={me.avatar_url} alt="" /> : <div className="avatar-placeholder">PO</div>}
@@ -513,64 +523,13 @@ function SettingsPage({ me, stats, reload }: { me?: Row; stats?: Row; reload: ()
           <div className="base-values">
             <article><small>Assigned Rank</small><b>{me?.rank?.name || 'Staff'}</b></article>
             <article><small>Hierarchy Position</small><b>Level {me?.rank_position ?? me?.rank?.position ?? '—'}</b></article>
-            <article><small>Staff Clearance</small><b>{isAdmin ? 'Administrator (Full)' : `${myPermissions.size} Permissions`}</b></article>
+            <article><small>Staff Clearance</small><b>{isAdmin ? 'Administrator (Full)' : `${grantedCount} of ${Object.keys(PERMISSION_DESCRIPTIONS).length} permissions`}</b></article>
             <article><small>Joined Order</small><b>{date(me?.joined_at)}</b></article>
           </div>
           <div className="actions">
+            <button type="button" className="secondary" onClick={() => setModal('permissions')}><LuShieldCheck /> Clearance & permissions</button>
             <a className="button secondary" href="/member">Open Member Panel →</a>
             <button className="danger" onClick={logout} disabled={loggingOut}>{loggingOut ? 'Signing out…' : 'Sign out'}</button>
-          </div>
-        </section>
-
-        <section className="base-card settings-card">
-          <div className="base-card-head">
-            <span className="eyebrow">CLEARANCE & PERMISSIONS</span>
-            <span className="status-pill">{isAdmin ? 'FULL ADMIN' : `${myPermissions.size} ACTIVE`}</span>
-          </div>
-          <div className="settings-perms">
-            {Object.entries(PERMISSION_DESCRIPTIONS).map(([perm, description]) => {
-              const has = isAdmin || myPermissions.has(perm) || (perm === 'loa.read' && myPermissions.has('loa.manage'));
-              return (
-                <article key={perm} className={`settings-perm-item ${has ? 'granted' : 'locked'}`}>
-                  <div className="perm-item-head">
-                    <span className="status-dot" />
-                    <code>{perm}</code>
-                    <span className="status-pill">{has ? 'Granted' : 'Locked'}</span>
-                  </div>
-                  <p>{description}</p>
-                </article>
-              );
-            })}
-          </div>
-        </section>
-
-        <section className="base-card settings-card">
-          <div className="base-card-head">
-            <span className="eyebrow">INTERFACE PREFERENCES</span>
-            <span className="status-pill">CLIENT LOCAL</span>
-          </div>
-          <div className="settings-toggles">
-            <label className="check">
-              <input type="checkbox" checked={autoSync} onChange={e => toggleAutoSync(e.target.checked)} />
-              <div>
-                <b>Live 15-second background auto-sync</b>
-                <small>Automatically synchronizes operational records while this tab is active.</small>
-              </div>
-            </label>
-            <label className="check">
-              <input type="checkbox" checked={glowEffect} onChange={e => toggleGlow(e.target.checked)} />
-              <div>
-                <b>Phoenix ambient ember glow</b>
-                <small>Renders animated background glow and ember breathing effects.</small>
-              </div>
-            </label>
-            <label className="check">
-              <input type="checkbox" checked={compactMode} onChange={e => toggleCompact(e.target.checked)} />
-              <div>
-                <b>High-density compact layout</b>
-                <small>Condenses spacing on tables and roster views for larger screens.</small>
-              </div>
-            </label>
           </div>
         </section>
 
@@ -594,6 +553,50 @@ function SettingsPage({ me, stats, reload }: { me?: Row; stats?: Row; reload: ()
 
         {isAdmin && <WebhooksCard />}
       </div>
+      {modal === 'permissions' && <FormModal title="Clearance & permissions" close={() => setModal(undefined)}>
+        <p className="hint">{isAdmin ? 'Your rank has full administrator access.' : `Your rank grants ${grantedCount} of ${Object.keys(PERMISSION_DESCRIPTIONS).length} permissions.`} Permissions come from your Discord rank and are managed on the Ranks page.</p>
+          <div className="settings-perms">
+            {Object.entries(PERMISSION_DESCRIPTIONS).map(([perm, description]) => {
+              const has = isAdmin || myPermissions.has(perm) || (perm === 'loa.read' && myPermissions.has('loa.manage'));
+              return (
+                <article key={perm} className={`settings-perm-item ${has ? 'granted' : 'locked'}`}>
+                  <div className="perm-item-head">
+                    <span className="status-dot" />
+                    <code>{perm}</code>
+                    <span className="status-pill">{has ? 'Granted' : 'Locked'}</span>
+                  </div>
+                  <p>{description}</p>
+                </article>
+              );
+            })}
+          </div>
+      </FormModal>}
+      {modal === 'preferences' && <FormModal title="Interface preferences" close={() => setModal(undefined)}>
+        <p className="hint">Saved in this browser only.</p>
+          <div className="settings-toggles">
+            <label className="check">
+              <input type="checkbox" checked={autoSync} onChange={e => toggleAutoSync(e.target.checked)} />
+              <div>
+                <b>Live 15-second background auto-sync</b>
+                <small>Automatically synchronizes operational records while this tab is active.</small>
+              </div>
+            </label>
+            <label className="check">
+              <input type="checkbox" checked={glowEffect} onChange={e => toggleGlow(e.target.checked)} />
+              <div>
+                <b>Phoenix ambient ember glow</b>
+                <small>Renders animated background glow and ember breathing effects.</small>
+              </div>
+            </label>
+            <label className="check">
+              <input type="checkbox" checked={compactMode} onChange={e => toggleCompact(e.target.checked)} />
+              <div>
+                <b>High-density compact layout</b>
+                <small>Condenses spacing on tables and roster views for larger screens.</small>
+              </div>
+            </label>
+          </div>
+      </FormModal>}
     </>
   );
 }
@@ -867,6 +870,8 @@ function TicketsPage({ rows, canAdmin, reload }: { rows: Row[]; canAdmin: boolea
 function Dashboard({ stats }: { stats:Row }) { return <><Header title="Command overview" subtitle="Live Discord-synchronized operational status."/><div className="stats">{['members','online_members','active_loas','active_blacklists','recent_promotions','recent_demotions'].map(key=><article key={key}><strong>{stats[key]??'—'}</strong><span>{pretty(key)}</span></article>)}</div><Activity items={stats.activity||[]}/></>; }
 
 function CommandCenter({ path }: { path: string }) {
+  const [collapsed,setCollapsed]=useState<string[]>(readCollapsed);
+  const toggleGroup=(label:string)=>setCollapsed(old=>{const next=old.includes(label)?old.filter(l=>l!==label):[...old,label];saveCollapsed(next);return next});
   const [, slug = '', param] = path.slice(CC.length).split('/');
   const page = allPages.find(item => pageSlug(item) === slug);
   useEffect(()=>{if(!slug)navigate(`${CC}/dashboard`,{replace:true})},[slug]);
@@ -896,7 +901,7 @@ function CommandCenter({ path }: { path: string }) {
   else if(page==='Announcements') content=<AnnouncementsPage members={data.members||[]} ranks={data.ranks||[]}/>;
   else if(page==='Audit Logs') content=<AuditLogsPage rows={data.audit||[]}/>;
   else content=<SettingsPage me={me} stats={data.stats||{}} reload={reload}/>;
-  return <div className="cc">{open&&<button className="sidebar-scrim" aria-label="Close navigation" onClick={()=>setOpen(false)}/>}<aside className={open?'sidebar open':'sidebar'}><a className="brand sidebar-brand" href="/"><span className="brand-crest">✦</span><span>PHOENIX <i>ORDER</i><small>STAFF COMMAND</small></span></a><div className="sidebar-intro"><span>PO</span><div><b>Command Center</b><small>Operational control</small></div></div><div className="sidebar-nav">{navSections.map(section=>({...section,items:section.items.filter(item=>!navPermission[item]||!me||can(navPermission[item]))})).filter(section=>section.items.length).map(section=><section className="sidebar-group" key={section.label}><p>{section.label}</p>{section.items.map(item=><button className={page===item?'active':''} onClick={linkHandler(`${CC}/${pageSlug(item)}`,()=>setOpen(false))} onAuxClick={linkHandler(`${CC}/${pageSlug(item)}`)} aria-current={page===item?'page':undefined} key={item}><span className="nav-icon">{navIcons[item]}</span><span>{item}</span><i>›</i></button>)}</section>)}</div><div className="sidebar-footer"><div className="sidebar-status"><span/><div><b>Staff session</b><small>{me?.discord_id?`ID ${me.discord_id}`:'Connecting…'}</small></div></div><a className="return" href="/">← Return to public site</a></div></aside><div className="cc-main"><header className="cc-head"><button className="menu" onClick={()=>setOpen(!open)}>☰</button><div><p className="eyebrow">STAFF SYSTEM</p><h1>{page||'Not found'}</h1></div><div className="sync-tools"><button onClick={reload} disabled={refreshing} title="Refresh live data">{refreshing?'↻':'⟳'}<span>{refreshing?'Syncing':'Refresh'}</span></button><small>{lastSync?`Updated ${lastSync.toLocaleTimeString()}`:'Connecting…'}</small><span className="identity">ID {me?.discord_id||'…'}</span></div></header><div className="cc-content" key={page||path}>{content}</div></div>{profile&&profileId&&<ProfileModal data={profile} close={()=>navigate(`${CC}/members`)} can={can} ranks={data.ranks||[]} onDone={()=>{reloadAfterQueue();const id=profile.member.discord_id;window.setTimeout(()=>api(`/members/${id}`).then(setProfile).catch(()=>{}),7000)}}/>}</div>;
+  return <div className="cc">{open&&<button className="sidebar-scrim" aria-label="Close navigation" onClick={()=>setOpen(false)}/>}<aside className={open?'sidebar open':'sidebar'}><a className="brand sidebar-brand" href="/"><span className="brand-crest">✦</span><span>PHOENIX <i>ORDER</i><small>STAFF COMMAND</small></span></a><div className="sidebar-intro"><span>PO</span><div><b>Command Center</b><small>Operational control</small></div></div><div className="sidebar-nav">{navSections.map(section=>({...section,items:section.items.filter(item=>!navPermission[item]||!me||can(navPermission[item]))})).filter(section=>section.items.length).map(section=>(()=>{const holdsPage=section.items.includes(page as string),shut=collapsed.includes(section.label)&&!holdsPage,id=`nav-${pageSlug(section.label)}`;return <section className={`sidebar-group${shut?' collapsed':''}`} key={section.label}><button type="button" className="sidebar-group-toggle" aria-expanded={!shut} aria-controls={id} onClick={()=>toggleGroup(section.label)} disabled={holdsPage} title={holdsPage?'Holds the page you are on':shut?`Show ${section.label}`:`Hide ${section.label}`}><span className="sgt-label">{section.label}</span><span className="sgt-count">{section.items.length}</span><span className="sgt-chevron" aria-hidden="true"><LuChevronDown/></span></button><div className="sidebar-group-items" id={id} hidden={shut}>{section.items.map(item=><button className={page===item?'active':''} onClick={linkHandler(`${CC}/${pageSlug(item)}`,()=>setOpen(false))} onAuxClick={linkHandler(`${CC}/${pageSlug(item)}`)} aria-current={page===item?'page':undefined} key={item}><span className="nav-icon">{navIcons[item]}</span><span>{item}</span><i>›</i></button>)}</div></section>})())}</div><div className="sidebar-footer"><div className="sidebar-status"><span/><div><b>Staff session</b><small>{me?.discord_id?`ID ${me.discord_id}`:'Connecting…'}</small></div></div><a className="return" href="/">← Return to public site</a></div></aside><div className="cc-main"><header className="cc-head"><button className="menu" onClick={()=>setOpen(!open)}>☰</button><div><p className="eyebrow">STAFF SYSTEM</p><h1>{page||'Not found'}</h1></div><div className="sync-tools"><button onClick={reload} disabled={refreshing} title="Refresh live data">{refreshing?'↻':'⟳'}<span>{refreshing?'Syncing':'Refresh'}</span></button><small>{lastSync?`Updated ${lastSync.toLocaleTimeString()}`:'Connecting…'}</small><span className="identity">ID {me?.discord_id||'…'}</span></div></header><div className="cc-content" key={page||path}>{content}</div></div>{profile&&profileId&&<ProfileModal data={profile} close={()=>navigate(`${CC}/members`)} can={can} ranks={data.ranks||[]} onDone={()=>{reloadAfterQueue();const id=profile.member.discord_id;window.setTimeout(()=>api(`/members/${id}`).then(setProfile).catch(()=>{}),7000)}}/>}</div>;
 }
 
 function NotFound() { return <main className="not-found"><a className="brand" href="/">PHOENIX <i>ORDER</i></a><div className="not-found-art"><span>404</span><svg viewBox="0 0 160 160" aria-hidden="true"><path d="M80 145c-9-24-8-42 0-60 8 18 9 36 0 60Zm0-60C54 71 38 53 30 25c24 9 41 22 50 43C89 47 106 34 130 25c-8 28-24 46-50 60" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/></svg></div><p className="eyebrow">OFF COURSE, NOT LOST</p><h1>This page has<br/><em>burned away.</em></h1><p>The address may have changed or the page may no longer exist.</p><a className="button" href="/">Return to Phoenix Order</a></main>; }

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { api, Row } from './api';
 import { notify } from './ui';
 import { navigate, linkHandler } from './router';
+import { Select } from './select';
 
 const date = (s: any) => s ? new Date(s).toLocaleString() : '—';
 const dateShort = (s: any) => s ? new Date(s).toLocaleDateString() : '—';
@@ -13,6 +14,8 @@ const MP = '/member';
 
 const navItems = [
   { slug: 'profile',       label: 'My Profile',       icon: '◎' },
+  { slug: 'steam',         label: 'Steam Account',     icon: '⛓' },
+  { slug: 'meeting-form',  label: 'Weekly Meeting',    icon: '✎' },
   { slug: 'forms',         label: 'Forms & Tickets',  icon: '✉' },
   { slug: 'my-loa',        label: 'My LOA',            icon: '◷' },
   { slug: 'history',       label: 'My Activity',       icon: '≡' },
@@ -23,10 +26,10 @@ const navItems = [
   { slug: 'submit-loa',    label: 'Request LOA',       icon: '＋' },
 ];
 const navGroups = [
-  { label: 'My Account', slugs: ['profile', 'forms', 'my-loa', 'history'] },
+  { label: 'My Account', slugs: ['profile', 'steam', 'forms', 'my-loa', 'history'] },
   { label: 'The Order', slugs: ['roster', 'ranks'] },
   { label: 'Updates', slugs: ['announcements', 'meetings'] },
-  { label: 'Actions', slugs: ['forms', 'submit-loa'] },
+  { label: 'Actions', slugs: ['meeting-form', 'forms', 'submit-loa'] },
 ];
 
 // ─────────── Profile ───────────
@@ -52,7 +55,7 @@ function ProfilePage({ me }: { me: Row }) {
     <div className="mp-details-grid">
       <article><small>Joined</small><b>{dateShort(me.joined_at)}</b></article>
       <article><small>Status</small><b style={{ color: statusDot[st] }}>{statusLabel[st] || 'Offline'}</b></article>
-      <article><small>Steam ID</small><b>{me.steam_id64 || 'Not linked'}</b></article>
+      <article><small>Steam ID</small><b>{me.steam_id64 || <button className="link-button" onClick={() => navigate(`${MP}/steam`)}>Link your Steam account →</button>}</b></article>
       <article><small>Rank</small><b>{me.rank?.name || 'Unranked'}</b></article>
     </div>
     {me.active_loa && (
@@ -65,6 +68,115 @@ function ProfilePage({ me }: { me: Row }) {
     {me.is_staff && (
       <a className="mp-staff-link button" href="/command-center">⚡ Enter Staff Command Center →</a>
     )}
+  </>;
+}
+
+// ─────────── Steam account ───────────
+function SteamPage({ me, onChanged }: { me: Row; onChanged: () => void }) {
+  const [value, setValue] = useState(''), [preview, setPreview] = useState<Row>(), [busy, setBusy] = useState('');
+  const lookup = async (e: React.FormEvent) => {
+    e.preventDefault(); setBusy('lookup'); setPreview(undefined);
+    try { setPreview(await api('/member/steam/lookup', { method: 'POST', body: JSON.stringify({ steam: value }) })); }
+    catch (err: any) { notify.error(err.message); } finally { setBusy(''); }
+  };
+  const link = async () => {
+    if (!preview) return; setBusy('link');
+    try { await api('/member/steam', { method: 'PUT', body: JSON.stringify({ steam: preview.steam_id64 }) }); notify.success('Steam account linked.'); setValue(''); setPreview(undefined); onChanged(); }
+    catch (err: any) { notify.error(err.message); } finally { setBusy(''); }
+  };
+  const unlink = async () => {
+    setBusy('unlink');
+    try { await api('/member/steam', { method: 'DELETE' }); notify.success('Steam account unlinked.'); onChanged(); }
+    catch (err: any) { notify.error(err.message); } finally { setBusy(''); }
+  };
+  return <>
+    <section className="page-head"><h2>Steam Account</h2><p>Link your Steam account so staff can match your in-game identity to your Discord profile, for LOAs, blacklist checks and base access.</p></section>
+    <div className="mp-steam">
+      <article className="mp-steam-current">
+        <small>Linked account</small>
+        {me.steam_id64
+          ? <><b><a href={`https://steamcommunity.com/profiles/${me.steam_id64}`} target="_blank" rel="noreferrer">{me.steam_id64}</a></b><button className="secondary" disabled={busy === 'unlink'} onClick={unlink}>{busy === 'unlink' ? 'Unlinking…' : 'Unlink'}</button></>
+          : <b className="mp-muted">Not linked yet</b>}
+      </article>
+      <form className="form mp-steam-form" onSubmit={lookup}>
+        <label>{me.steam_id64 ? 'Link a different account' : 'Your SteamID64 or Steam profile link'}
+          <input required value={value} onChange={e => { setValue(e.target.value); setPreview(undefined); }} placeholder="76561198… or https://steamcommunity.com/id/yourname" />
+        </label>
+        <small className="mp-hint">Open your Steam profile, copy the address from the browser or Steam client (<b>Copy Page URL</b>) and paste it here.</small>
+        <div className="actions"><button className="secondary" disabled={busy === 'lookup'}>{busy === 'lookup' ? 'Checking…' : 'Find account'}</button></div>
+      </form>
+      {preview && <article className="mp-steam-preview">
+        {preview.avatar_url ? <img src={preview.avatar_url} alt="" /> : <span className="mp-avatar-placeholder">S</span>}
+        <div><b>{preview.persona_name || 'Steam account'}</b><small>{preview.steam_id64} · <a href={preview.profile_url} target="_blank" rel="noreferrer">open profile</a></small></div>
+        <button disabled={busy === 'link'} onClick={link}>{busy === 'link' ? 'Linking…' : 'This is me, link it'}</button>
+      </article>}
+    </div>
+  </>;
+}
+
+// ─────────── Weekly meeting form ───────────
+const ATTENDANCE = [
+  { value: 'yes', label: "Yes, I'll be there" },
+  { value: 'maybe', label: 'Maybe' },
+  { value: 'no', label: "No, I can't make it" },
+];
+const formStatusLabel: Record<string, string> = { pending: 'Waiting for staff review', approved: 'Approved by staff', rejected: 'Declined by staff' };
+
+function countdown(to: string) {
+  const ms = new Date(to).getTime() - Date.now();
+  if (ms <= 0) return 'now';
+  const h = Math.floor(ms / 3600000), d = Math.floor(h / 24);
+  return d ? `in ${d}d ${h % 24}h` : h ? `in ${h}h ${Math.floor(ms / 60000) % 60}m` : `in ${Math.floor(ms / 60000)}m`;
+}
+
+function MeetingFormPage() {
+  const [data, setData] = useState<Row>(), [busy, setBusy] = useState(false), [editing, setEditing] = useState(false);
+  const empty = { attendance: 'yes', absence_reason: '', topics: '', suggestions: '', concerns: '', shoutouts: '' };
+  const [form, setForm] = useState<Row>(empty);
+  const load = () => api('/member/meeting-form').then((value: Row) => { setData(value); setForm(value.form ? { ...empty, ...Object.fromEntries(Object.entries(value.form).map(([k, v]) => [k, v ?? ''])) } : empty); setEditing(!value.form); }).catch((e: any) => notify.error(e.message));
+  useEffect(() => { load(); }, []);
+  if (!data) return <p>Loading the meeting form…</p>;
+  const { schedule, form: submitted, history } = data;
+  const start = new Date(schedule.next_meeting);
+  const set = (key: string) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setForm({ ...form, [key]: e.target.value });
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault(); setBusy(true);
+    try { await api('/member/meeting-form', { method: 'PUT', body: JSON.stringify(form) }); notify.success(submitted ? 'Meeting form updated.' : 'Meeting form sent to staff.'); await load(); }
+    catch (err: any) { notify.error(err.message); } finally { setBusy(false); }
+  };
+  return <>
+    <section className="page-head"><h2>Weekly Meeting</h2><p>Every {schedule.label}. Fill this in before the meeting so staff can plan the agenda.</p></section>
+    <div className="mp-meeting-banner">
+      <div><small>Next meeting</small><b>{start.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })} · {start.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</b><span>your local time · {countdown(schedule.next_meeting)}</span></div>
+      {submitted && <span className={`status-pill ${submitted.status}`}>{formStatusLabel[submitted.status] || submitted.status}</span>}
+    </div>
+    {submitted && !editing && <article className="mp-meeting-summary">
+      <dl>
+        <dt>Attending</dt><dd>{ATTENDANCE.find(a => a.value === submitted.attendance)?.label}</dd>
+        {submitted.absence_reason && <><dt>Reason</dt><dd>{submitted.absence_reason}</dd></>}
+        {submitted.topics && <><dt>To bring up</dt><dd>{submitted.topics}</dd></>}
+        {submitted.suggestions && <><dt>Suggestions</dt><dd>{submitted.suggestions}</dd></>}
+        {submitted.concerns && <><dt>Concerns</dt><dd>{submitted.concerns}</dd></>}
+        {submitted.shoutouts && <><dt>Shout-outs</dt><dd>{submitted.shoutouts}</dd></>}
+        {submitted.staff_note && <><dt>Staff note</dt><dd>{submitted.staff_note}</dd></>}
+      </dl>
+      {schedule.forms_open && submitted.status === 'pending' && <div className="actions"><button className="secondary" onClick={() => setEditing(true)}>Edit my answers</button></div>}
+      {submitted.status !== 'pending' && <p className="mp-hint">Staff have {submitted.status === 'rejected' ? 'declined' : submitted.status} this form, so it can no longer be changed. Ask staff if something needs updating.</p>}
+    </article>}
+    {editing && schedule.forms_open && (!submitted || submitted.status === 'pending') && <form className="form mp-meeting-form" onSubmit={submit}>
+      <fieldset><legend>Will you attend?</legend>
+        <div className="mp-choice">{ATTENDANCE.map(a => <label key={a.value} className={form.attendance === a.value ? 'on' : ''}><input type="radio" name="attendance" value={a.value} checked={form.attendance === a.value} onChange={set('attendance')} />{a.label}</label>)}</div>
+      </fieldset>
+      {form.attendance === 'no' && <label>Why can't you make it?<textarea required maxLength={1000} value={form.absence_reason} onChange={set('absence_reason')} placeholder="Work, travel, school…" /></label>}
+      {form.attendance === 'maybe' && <label>Anything staff should know?<textarea maxLength={1000} value={form.absence_reason} onChange={set('absence_reason')} placeholder="Optional: e.g. I might join late" /></label>}
+      <label>Anything you want to bring up?<textarea maxLength={3000} value={form.topics} onChange={set('topics')} placeholder="Topics for the agenda, questions for leadership…" /></label>
+      <label>Suggestions<textarea maxLength={3000} value={form.suggestions} onChange={set('suggestions')} placeholder="Ideas for events, raids, base, rules or the Discord" /></label>
+      <label>Concerns or problems <small>(only staff can see this)</small><textarea maxLength={3000} value={form.concerns} onChange={set('concerns')} placeholder="Issues with members, rules or decisions" /></label>
+      <label>Shout-outs<textarea maxLength={1500} value={form.shoutouts} onChange={set('shoutouts')} placeholder="Who did great this week and deserves recognition?" /></label>
+      <div className="actions"><button disabled={busy}>{busy ? 'Sending…' : submitted ? 'Save changes' : 'Send to staff'}</button>{submitted && <button type="button" className="secondary" onClick={() => setEditing(false)}>Cancel</button>}</div>
+    </form>}
+    {!schedule.forms_open && !submitted && <div className="empty-state"><h3>The meeting has started</h3><p>Forms for this meeting are closed. The form for next week opens when this meeting ends.</p></div>}
+    {history?.length > 0 && <section className="mp-meeting-history"><h3>Your previous forms</h3>{history.map((h: Row) => <article key={h.id}><b>{new Date(`${h.meeting_date}T12:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })}</b><span>{ATTENDANCE.find(a => a.value === h.attendance)?.label}</span><span className={`status-pill ${h.status}`}>{h.status}</span></article>)}</section>}
   </>;
 }
 
@@ -249,6 +361,16 @@ function FormsPage() {
   const [description, setDescription] = useState('');
   const [targetName, setTargetName] = useState('');
   const [targetId, setTargetId] = useState('');
+  const [roster, setRoster] = useState<Row[]>([]);
+  useEffect(() => { api('/member/roster').then((rows: Row[]) => Array.isArray(rows) && setRoster(rows)).catch(() => {}); }, []);
+  const rosterOptions = roster.map(m => ({ value: m.discord_id, label: m.display_name, hint: `@${m.username}${m.rank ? ` · ${m.rank.name}` : ''}` }));
+  const pickedMember = roster.find(m => m.discord_id === targetId && m.display_name === targetName);
+  // A roster pick fills the name and Discord ID; anything typed that matches no member is kept as plain text.
+  const pickTarget = (value: string) => {
+    const m = roster.find(x => x.discord_id === value);
+    if (m) { setTargetName(m.display_name); setTargetId(m.discord_id); }
+    else { setTargetName(value); if (pickedMember) setTargetId(''); }
+  };
   const [isAnonymous, setIsAnonymous] = useState(false);
   const [busy, setBusy] = useState(false);
   const [tickets, setTickets] = useState<Row[]>([]);
@@ -380,17 +502,20 @@ function FormsPage() {
             <div className="form compact">
               <label>
                 Reported Member / Officer Name
-                <input
+                <Select
                   required
-                  placeholder="In-game display name or Discord name"
-                  value={targetName}
-                  onChange={e => setTargetName(e.target.value)}
+                  allowCustom
+                  value={pickedMember ? pickedMember.discord_id : targetName}
+                  onChange={pickTarget}
+                  placeholder="Search the roster or type a name"
+                  searchPlaceholder="Search members, or type a name that isn't listed…"
+                  options={rosterOptions}
                 />
               </label>
               <label>
                 SteamID64 / Discord ID (if known)
                 <input
-                  placeholder="17-digit Steam ID or Discord ID"
+                  placeholder={pickedMember ? 'Filled from the roster' : '17-digit Steam ID or Discord ID'}
                   value={targetId}
                   onChange={e => setTargetId(e.target.value)}
                 />
@@ -533,6 +658,8 @@ export function MemberPanel({ path }: { path: string }) {
   let content: React.ReactNode = null;
   if (!me) content = <p>Loading your profile…</p>;
   else if (slug === 'profile')       content = <ProfilePage me={me} />;
+  else if (slug === 'steam')         content = <SteamPage me={me} onChanged={loadMe} />;
+  else if (slug === 'meeting-form')  content = <MeetingFormPage />;
   else if (slug === 'forms')         content = <FormsPage />;
   else if (slug === 'my-loa')        content = <MyLoaPage />;
   else if (slug === 'history')       content = <HistoryPage />;

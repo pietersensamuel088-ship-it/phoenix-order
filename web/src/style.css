@@ -248,3 +248,15 @@ body.compact-view .member-row{padding:7px 10px}
 .icon-button:hover{color:#ffb37a!important;border-color:#ff8b4966!important}.icon-button svg{width:16px;height:16px}
 .settings-card .actions>button svg{width:15px;height:15px;vertical-align:-2px;margin-right:4px}
 .form-modal .settings-perms{max-height:60vh;overflow-y:auto;padding-right:4px;margin-top:12px}.form-modal .settings-toggles{margin-top:12px}
+
+/* Staff: unlink Steam from the member card */
+.steam-cell{display:inline-flex;flex-wrap:wrap;align-items:center;gap:10px}.steam-cell button{padding:5px 10px;font-size:12px}
+.unlink-form{display:grid;gap:8px;margin-top:10px}.unlink-form textarea{min-height:70px;resize:vertical;background:#0e0f12;border:1px solid #373a41;color:#f4f4f5;padding:10px;border-radius:7px;font:14px Inter,sans-serif}
+/* Settings: Discord channels */
+.channels-card{grid-column:1/-1}.channel-group{display:grid;gap:8px}.channel-group h4{margin:8px 0 0;color:#ffae63;font-size:11px;letter-spacing:1.5px;text-transform:uppercase}
+.channel-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,380px);gap:14px;align-items:center;padding:10px 12px;border-radius:9px;background:#0e0f1299;border:1px solid #ffffff10}
+.channel-info{display:grid;gap:2px;min-width:0}.channel-info small{color:#8f9299;font-size:12px}.channel-info .channel-default{color:#6f7279;font-size:11px}
+.channel-pick{display:flex;gap:8px;align-items:center;min-width:0}.channel-pick .select{flex:1;display:flex;min-width:0}.channel-pick button{padding:9px 12px;white-space:nowrap;font-size:12px}
+@media(max-width:760px){.channel-row{grid-template-columns:1fr}}
+
+.webhook-list .status-pill.imported{margin-left:8px;font-size:10px;vertical-align:2px}

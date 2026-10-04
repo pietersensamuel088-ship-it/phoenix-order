@@ -1,0 +1,49 @@
+"""Discord channels the bot posts to, editable from Command Center → Settings.
+
+Each key matches a `*_channel_id` field on the bot's config. The bot publishes its own
+defaults (from the code / .env) and applies the overrides saved on the website.
+"""
+CHANNEL_SETTINGS: list[dict] = [
+    {"key": "announcement_channel_id", "group": "Announcements", "label": "Announcements", "description": "Offered under “Post to” when publishing announcements and meeting notes."},
+    {"key": "officer_announcement_channel_id", "group": "Announcements", "label": "Officer announcements", "description": "Offered under “Post to” for staff-only announcements."},
+    {"key": "welcome_channel_id", "group": "Community", "label": "Welcome", "description": "Welcome message for new members."},
+    {"key": "rules_channel_id", "group": "Community", "label": "Rules", "description": "Linked from the welcome message."},
+    {"key": "application_channel_id", "group": "Community", "label": "Applications", "description": "Linked from the welcome message."},
+    {"key": "base_information_channel_id", "group": "Operations", "label": "Base information", "description": "Where the base info embed is posted and updated."},
+    {"key": "blacklist_channel_id", "group": "Operations", "label": "Blacklist", "description": "Blacklist embeds; also read by Sync from Discord."},
+    {"key": "loa_application_channel_id", "group": "Operations", "label": "LOA requests", "description": "Where members post the LOA request form."},
+    {"key": "loa_log_channel_id", "group": "Operations", "label": "LOA records", "description": "Active LOA embeds."},
+    {"key": "audit_log_channel_id", "group": "Logs", "label": "General audit log", "description": "Every audit event that has no dedicated channel below."},
+    {"key": "blacklist_removal_log_channel_id", "group": "Logs", "label": "Blacklist removals", "description": "Removed blacklist entries."},
+    {"key": "loa_action_log_channel_id", "group": "Logs", "label": "LOA actions", "description": "LOAs created, edited or ended."},
+    {"key": "base_change_log_channel_id", "group": "Logs", "label": "Base changes", "description": "Base information updates."},
+    {"key": "purge_log_channel_id", "group": "Logs", "label": "Purges", "description": "Channel purges with /purge."},
+    {"key": "member_login_log_channel_id", "group": "Logs", "label": "Logins and LOA requests", "description": "Website logins and member LOA requests."},
+    {"key": "ticket_log_channel_id", "group": "Logs", "label": "Tickets", "description": "New tickets, replies and status changes."},
+    {"key": "steam_link_log_channel_id", "group": "Logs", "label": "Steam links", "description": "Members linking their Steam account."},
+    {"key": "steam_unlink_log_channel_id", "group": "Logs", "label": "Steam unlinks", "description": "Steam accounts unlinked by the member or by staff."},
+]
+CHANNEL_KEYS = {item["key"] for item in CHANNEL_SETTINGS}
+ANNOUNCEMENT_KEYS = [item["key"] for item in CHANNEL_SETTINGS if item["group"] == "Announcements"]
+MESSAGE_LIMIT = 2000
+
+
+def split_message(text: str, limit: int = MESSAGE_LIMIT) -> list[str]:
+    """Split on line breaks so each Discord message stays under the 2000-character limit."""
+    chunks, current = [], ""
+    for line in text.splitlines():
+        while len(line) > limit:  # a single very long line is cut hard
+            if current:
+                chunks.append(current)
+                current = ""
+            chunks.append(line[:limit])
+            line = line[limit:]
+        candidate = f"{current}\n{line}" if current else line
+        if len(candidate) > limit:
+            chunks.append(current)
+            current = line
+        else:
+            current = candidate
+    if current.strip():
+        chunks.append(current)
+    return chunks or [text[:limit]]

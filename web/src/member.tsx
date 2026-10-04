@@ -27,7 +27,7 @@ const navItems = [
   { slug: 'submit-loa',    label: 'Request LOA',       icon: <LuCalendarPlus /> },
 ];
 const navGroups = [
-  { label: 'My Account', slugs: ['profile', 'steam', 'forms', 'my-loa', 'history'] },
+  { label: 'My Account', slugs: ['profile', 'steam', 'my-loa', 'history'] },
   { label: 'The Order', slugs: ['roster', 'ranks'] },
   { label: 'Updates', slugs: ['announcements', 'meetings'] },
   { label: 'Actions', slugs: ['meeting-form', 'forms', 'submit-loa'] },

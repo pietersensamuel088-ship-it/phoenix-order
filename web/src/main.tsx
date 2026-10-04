@@ -9,7 +9,8 @@ import { LuCalendarClock, LuChevronDown, LuClipboardList, LuCrown, LuShieldCheck
 import { MultiSelect, Select } from './select';
 import { api, Row } from './api';
 import { MeetingEditor, emptyMeeting, meetingText } from './meeting';
-import { DiscordTarget, WebhooksCard, reportDiscord, useDiscordTarget } from './discord';
+import { DiscordTarget, reportDiscord, useDiscordTarget } from './discord';
+import { ChannelsCard } from './channels';
 import { MemberPanel } from './member';
 
 const navSections = [
@@ -165,7 +166,9 @@ function MemberActions({ data, ranks, can, onDone }: { data: Row; ranks: Row[]; 
 }
 
 function ProfileModal({ data, close, can, ranks, onDone }: { data: Row; close: () => void; can: (permission: string) => boolean; ranks: Row[]; onDone: () => void }) {
-  const m=data.member; return <div className="modal-backdrop" onClick={close}><div className="modal" onClick={e=>e.stopPropagation()}><button className="close" onClick={close}>×</button><div className="profile">{m.avatar_url&&<img src={m.avatar_url}/>}<h2>{m.display_name}</h2><p>@{m.username} · {m.discord_id}</p><dl><dt>Rank</dt><dd>{m.rank?.name||'Unranked'}</dd><dt>Joined</dt><dd>{date(m.joined_at)}</dd><dt>SteamID64</dt><dd>{m.steam_id64||'Not linked'}</dd><dt>Discord roles</dt><dd className="role-chips">{m.roles.length?m.roles.map((r:Row)=><span key={r.id} style={{'--role':r.color?`#${r.color.toString(16).padStart(6,'0')}`:'#80848e'} as React.CSSProperties}>{r.name}</span>):'None'}</dd></dl>{['members.rank','blacklist.manage','loa.manage'].some(can)&&<MemberActions key={m.discord_id} data={data} ranks={ranks} can={can} onDone={onDone}/>}<h3>LOA history</h3>{data.loas.map((x:Row,i:number)=><p key={i}>{x.reason} · until {date(x.ends_at)}</p>)}<h3>Blacklist and audit history</h3>{[...data.blacklists,...data.history].map((x:Row,i:number)=><p key={i}>{x.action||x.id} · {x.reason||'—'} · {date(x.at)}</p>)}</div></div></div>;
+  const [unlinking,setUnlinking]=useState(false),[unlinkReason,setUnlinkReason]=useState(''),[unlinkBusy,setUnlinkBusy]=useState(false);
+  const unlinkSteam=async(e:React.FormEvent)=>{e.preventDefault();setUnlinkBusy(true);try{await api(`/members/${data.member.discord_id}/steam/unlink`,{method:'POST',body:JSON.stringify({reason:unlinkReason})});notify.success('Steam account unlinked. It is logged in the Steam unlink channel.');setUnlinking(false);setUnlinkReason('');onDone()}catch(err:any){notify.error(err.message)}finally{setUnlinkBusy(false)}};
+  const m=data.member; return <div className="modal-backdrop" onClick={close}><div className="modal" onClick={e=>e.stopPropagation()}><button className="close" onClick={close}>×</button><div className="profile">{m.avatar_url&&<img src={m.avatar_url}/>}<h2>{m.display_name}</h2><p>@{m.username} · {m.discord_id}</p><dl><dt>Rank</dt><dd>{m.rank?.name||'Unranked'}</dd><dt>Joined</dt><dd>{date(m.joined_at)}</dd><dt>SteamID64</dt><dd>{m.steam_id64?<span className="steam-cell"><a className="steam-link" href={`https://steamcommunity.com/profiles/${m.steam_id64}`} target="_blank" rel="noreferrer">{m.steam_id64}</a>{can('members.rank')&&!unlinking&&<button type="button" className="secondary" onClick={()=>setUnlinking(true)}>Unlink</button>}</span>:'Not linked'}{unlinking&&<form className="unlink-form" onSubmit={unlinkSteam}><textarea required autoFocus minLength={3} maxLength={1000} value={unlinkReason} onChange={e=>setUnlinkReason(e.target.value)} placeholder="Why is this Steam account being unlinked? (logged)"/><div className="row-actions"><button className="danger" disabled={unlinkBusy}>{unlinkBusy?'Unlinking…':'Unlink Steam account'}</button><button type="button" className="secondary" onClick={()=>{setUnlinking(false);setUnlinkReason('')}}>Cancel</button></div></form>}</dd><dt>Discord roles</dt><dd className="role-chips">{m.roles.length?m.roles.map((r:Row)=><span key={r.id} style={{'--role':r.color?`#${r.color.toString(16).padStart(6,'0')}`:'#80848e'} as React.CSSProperties}>{r.name}</span>):'None'}</dd></dl>{['members.rank','blacklist.manage','loa.manage'].some(can)&&<MemberActions key={m.discord_id} data={data} ranks={ranks} can={can} onDone={onDone}/>}<h3>LOA history</h3>{data.loas.map((x:Row,i:number)=><p key={i}>{x.reason} · until {date(x.ends_at)}</p>)}<h3>Blacklist and audit history</h3>{[...data.blacklists,...data.history].map((x:Row,i:number)=><p key={i}>{x.action||x.id} · {x.reason||'—'} · {date(x.at)}</p>)}</div></div></div>;
 }
 
 function FormModal({ title, close, children }: { title: string; close: () => void; children: React.ReactNode }) {
@@ -551,7 +554,7 @@ function SettingsPage({ me, stats, reload }: { me?: Row; stats?: Row; reload: ()
           </div>
         </section>
 
-        {isAdmin && <WebhooksCard />}
+        {isAdmin && <ChannelsCard />}
       </div>
       {modal === 'permissions' && <FormModal title="Clearance & permissions" close={() => setModal(undefined)}>
         <p className="hint">{isAdmin ? 'Your rank has full administrator access.' : `Your rank grants ${grantedCount} of ${Object.keys(PERMISSION_DESCRIPTIONS).length} permissions.`} Permissions come from your Discord rank and are managed on the Ranks page.</p>

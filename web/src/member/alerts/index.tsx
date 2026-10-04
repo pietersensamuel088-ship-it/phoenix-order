@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Alert, Badge, Box, Button, Code, Group, List, NumberInput, Paper, ScrollArea, SegmentedControl, SimpleGrid, Slider,
+  ActionIcon, Alert, Badge, Box, Button, Code, Group, List, NumberInput, Paper, ScrollArea, SegmentedControl, SimpleGrid, Slider,
   Stack, Stepper, Switch, Tabs, Text, TextInput, Title,
 } from '@mantine/core';
 import {
-  LuBookOpen, LuCircleDollarSign, LuCopy, LuFileText, LuMapPin, LuPlay, LuRadar, LuRotateCcw, LuSquare,
+  LuBookOpen, LuCircleDollarSign, LuCopy, LuFileText, LuMapPin, LuMinus, LuPlay, LuPlus, LuRadar, LuRotateCcw, LuSquare,
   LuSave, LuTriangleAlert, LuUserRound, LuUsers, LuVolume2,
 } from 'react-icons/lu';
 import { PageHeader } from '../../components';
@@ -12,11 +12,13 @@ import { api, Row } from '../../api';
 import { notify, confirmAction } from '../../ui';
 import { AlertModule, SIT_BIND, TERRITORIES, clampTax, discordReport, roundNet, roundTotal, taxCut } from './engine';
 import {
-  FeedItem, canWatchFiles, copyGive, loadGangNames, loadMySits, pickConsoleLog, resetMySits, playAlert, primeAudio, resetRound, stopWatching, updateSettings,
+  FeedItem, adjustSits, canWatchFiles, copyGive, loadGangNames, loadMySits, pickConsoleLog, resetMySits, playAlert, primeAudio, resetRound, stopWatching, updateSettings,
   useAlerts,
 } from './store';
 
 const GMOD_LOG = 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\GarrysMod\\garrysmod\\console.log';
+// Chrome blocks Program Files in the file picker; a hard link elsewhere is the same file and isn't blocked.
+const LINK_CMD = `mklink /H "%USERPROFILE%\\Documents\\gmod-console.log" "${GMOD_LOG}"`;
 
 const moduleInfo: Record<AlertModule, { label: string; color: string; icon: React.ReactNode }> = {
   scanner: { label: 'Base Scanner', color: 'cyan', icon: <LuRadar /> },
@@ -80,6 +82,9 @@ function SitCounter() {
     if (!await confirmAction({ title: 'Reset your sit counter?', message: 'Your count goes back to 0. It also resets by itself every Monday.', confirmLabel: 'Reset', danger: true })) return;
     try { await resetMySits(); notify.success('Sit counter reset'); } catch (e) { notify.error((e as Error).message); }
   };
+  const adjust = async (delta: 1 | -1) => {
+    try { await adjustSits(delta); } catch (e) { notify.error((e as Error).message); }
+  };
   return <Paper p="md" radius="md" mb="md">
     <Group justify="space-between" wrap="wrap" gap="sm">
       <Box maw={640}>
@@ -91,10 +96,15 @@ function SitCounter() {
           <Button size="xs" variant="light" leftSection={<LuCopy />} onClick={() => copy(SIT_BIND, 'Bind copied — paste it in the game console')}>Copy</Button>
         </Group>
         <Text size="xs" c="dimmed" mt={4}>Want another key? Change F9 in the command. Pressing twice within 20 seconds counts once.
-          Only you can see your count; it restarts every Monday.</Text>
+          Only you can see your count; it restarts every Monday. Sits you press while this page is closed are counted the next time
+          you connect console.log (as long as you haven't restarted the game since). Count off? Fix it with − and +.</Text>
       </Box>
       <Stack align="center" gap={6}>
-        <Title order={2} ff="heading" fz={44} lh={1}>{sits}</Title>
+        <Group gap="xs" wrap="nowrap">
+          <ActionIcon variant="default" aria-label="One sit less" onClick={() => adjust(-1)} disabled={!sits}><LuMinus /></ActionIcon>
+          <Title order={2} ff="heading" fz={44} lh={1}>{sits}</Title>
+          <ActionIcon variant="default" aria-label="One sit more" onClick={() => adjust(1)}><LuPlus /></ActionIcon>
+        </Group>
         <Text size="xs" c="dimmed" tt="uppercase">sits this week</Text>
         <Button size="xs" variant="subtle" color="gray" leftSection={<LuRotateCcw />} onClick={reset} disabled={!sits}>Reset</Button>
       </Stack>
@@ -345,7 +355,7 @@ function TeamTab() {
         <Text size="xs" c="dimmed" ff="monospace">{time(new Date(r.at).getTime())}</Text>
       </Group>
       <Text size="xs" c="dimmed" mt={4}>
-        Seen by {r.reporters.join(', ')} · {r.posted ? 'posted to Discord' : 'waiting for the bot'}
+        Seen by {r.reporters.join(', ')} · {r.posted ? 'posted to Discord' : r.from_log ? 'read later from a console log, not posted' : 'waiting for the bot'}
       </Text>
     </Paper>)}
   </Stack>;
@@ -384,6 +394,14 @@ function Guide({ me, onDone }: { me: Row; onDone: () => void }) {
         </Group>
         <Text size="sm" c="dimmed" mt="xs">Installed somewhere else? In Steam right-click <b>Garry's Mod → Manage → Browse local files</b>, then open the <Code>garrysmod</Code> folder.
           Tip: in the file picker you can paste the path into the address bar.</Text>
+        <Text size="sm" mt="xs"><b>Browser says "can't open files in this folder because it contains system files"?</b> Chrome blocks
+          everything under <Code>Program Files</Code>. Start the game once with <Code>-condebug</Code> so the file exists, then open
+          <b> Command Prompt</b> (not PowerShell), run this and pick <Code>gmod-console.log</Code> from your Documents instead.
+          It's the same file under a second name, so it updates live.</Text>
+        <Group gap="xs" mt="xs" wrap="nowrap">
+          <Code block style={{ flex: 1, overflowX: 'auto' }}>{LINK_CMD}</Code>
+          <Button size="xs" variant="light" leftSection={<LuCopy />} onClick={() => copy(LINK_CMD, 'Command copied')}>Copy</Button>
+        </Group>
       </>,
     },
     {
@@ -405,7 +423,7 @@ function Guide({ me, onDone }: { me: Row; onDone: () => void }) {
           </Button>
         </Group>
         <Text size="sm" c="dimmed" mt="xs">Keep this tab open while you play. You can switch to other member pages, but closing or reloading the tab stops the alerts
-          — just open the file again.</Text>
+          — just open the file again. What happened in the meantime (sits, scanner trips, turf, kills) is then saved for the stats, without pinging anyone.</Text>
       </>,
     },
     {

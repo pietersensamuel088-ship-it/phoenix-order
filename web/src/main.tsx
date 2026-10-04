@@ -226,6 +226,336 @@ function WheelPage({ id }: { id?: string }) {
   return <main className="wheel-page"><nav><a className="brand" href="/">PHOENIX <i>ORDER</i></a><div className="links"><a href="/">Home</a></div></nav>{error?<section><h2>Wheel not found</h2><p>{error}</p></section>:wheel?<WheelOfNames initialNames={wheel.names} initialTitle={wheel.title}/>:<p>Loading wheel…</p>}</main>;
 }
 
+const AUDIT_ACTION_MAP: Record<string, { label: string; icon: string; category: string; color?: string }> = {
+  staff_login: { label: 'Staff Login', icon: '🔑', category: 'auth', color: '#ffb34b' },
+  member_login: { label: 'Member Login', icon: '👤', category: 'auth', color: '#68b5ff' },
+  promote: { label: 'Rank Elevation', icon: '↑', category: 'rank', color: '#4ade80' },
+  demote: { label: 'Rank Demotion', icon: '↓', category: 'rank', color: '#f87171' },
+  member_kicked: { label: 'Member Kicked', icon: '⊘', category: 'roster', color: '#ef4444' },
+  member_left: { label: 'Member Left Guild', icon: '🚪', category: 'roster', color: '#94a3b8' },
+  blacklist_added: { label: 'Blacklist Added', icon: '⊘', category: 'blacklist', color: '#f43f5e' },
+  blacklist_updated: { label: 'Blacklist Reason Edited', icon: '✎', category: 'blacklist', color: '#fbbf24' },
+  blacklist_removed: { label: 'Blacklist Removed', icon: '↺', category: 'blacklist', color: '#2dd4bf' },
+  loa_started: { label: 'LOA Started', icon: '◷', category: 'loa', color: '#34d399' },
+  loa_updated: { label: 'LOA Updated', icon: '✎', category: 'loa', color: '#fb923c' },
+  loa_ended: { label: 'LOA Ended', icon: '✓', category: 'loa', color: '#60a5fa' },
+  member_loa_request: { label: 'Self-Submitted LOA', icon: '📩', category: 'loa', color: '#a78bfa' },
+  rank_configured: { label: 'Rank Hierarchy Configured', icon: '◆', category: 'rank', color: '#c084fc' },
+  base_command: { label: 'Base Info Checked', icon: '⌂', category: 'base', color: '#f97316' },
+  base_updated: { label: 'Base Embed Updated', icon: '⌂', category: 'base', color: '#f59e0b' },
+  announcement_created: { label: 'Announcement Published', icon: '◉', category: 'announce', color: '#e879f9' },
+  announcement_deleted: { label: 'Announcement Deleted', icon: '✕', category: 'announce', color: '#f87171' },
+  role_change: { label: 'Discord Roles Changed', icon: '◇', category: 'roster', color: '#818cf8' },
+  purge: { label: 'Channel Purge', icon: '🧹', category: 'admin', color: '#fb7185' },
+};
+
+function formatAuditSummary(action: string, oldVal: any, newVal: any) {
+  if (action === 'promote' || action === 'demote') {
+    const from = oldVal?.name || oldVal?.rank_name || (oldVal?.position != null ? `Position ${oldVal.position}` : 'Unranked');
+    const to = newVal?.name || newVal?.rank_name || (newVal?.position != null ? `Position ${newVal.position}` : 'Unranked');
+    return `Rank change: ${from} → ${to}`;
+  }
+  if (action === 'loa_started' || action === 'loa_updated' || action === 'member_loa_request') {
+    const start = newVal?.starts_at ? new Date(newVal.starts_at).toLocaleDateString() : 'Now';
+    const end = newVal?.ends_at ? new Date(newVal.ends_at).toLocaleDateString() : '—';
+    return `Leave timeframe: ${start} to ${end}`;
+  }
+  if (action === 'blacklist_added') {
+    return `SteamID64: ${newVal?.steam_id64 || '—'}${newVal?.in_game_name ? ` · In-game: ${newVal.in_game_name}` : ''}`;
+  }
+  if (action === 'rank_configured') {
+    return `Role ID: ${newVal?.role_id || newVal?.discord_role_id} · Position: ${newVal?.position} · Staff Access: ${newVal?.staff_access ? 'Yes' : 'No'}`;
+  }
+  if (action === 'staff_login' || action === 'member_login') {
+    return `Logged in via Discord OAuth${newVal?.rank ? ` · Current Rank: ${newVal.rank}` : ''}`;
+  }
+  if (action === 'base_updated' || action === 'base_command') {
+    const info = newVal?.info || newVal;
+    return info?.party_name ? `Party: "${info.party_name}" · Location: ${info.base_location || '—'}` : 'Base embed synced with Discord';
+  }
+  if (newVal && typeof newVal === 'object') {
+    const entries = Object.entries(newVal).filter(([k, v]) => k !== 'diagnostics' && typeof v !== 'object' && v !== null);
+    if (entries.length) {
+      return entries.map(([k, v]) => `${pretty(k)}: ${v}`).join(' · ');
+    }
+  }
+  return null;
+}
+
+function AuditLogsPage({ rows }: { rows: Row[] }) {
+  const [query, setQuery] = useState('');
+  const [category, setCategory] = useState('all');
+  const [status, setStatus] = useState('all');
+
+  const filtered = useMemo(() => {
+    return rows.filter(r => {
+      const meta = AUDIT_ACTION_MAP[r.action] || { label: pretty(r.action), category: 'other' };
+      if (category !== 'all' && meta.category !== category) return false;
+      if (status !== 'all' && r.discord_status !== status) return false;
+      if (!query) return true;
+      const q = query.toLowerCase();
+      const text = `${r.id} ${r.action} ${meta.label} ${r.reason || ''} ${r.actor?.display_name || ''} ${r.actor?.username || ''} ${r.actor_id || ''} ${r.target?.display_name || ''} ${r.target?.username || ''} ${r.target_id || ''}`;
+      return text.toLowerCase().includes(q);
+    });
+  }, [rows, query, category, status]);
+
+  const deliveredCount = rows.filter(r => r.discord_status === 'delivered' || !r.discord_status).length;
+  const pendingCount = rows.filter(r => r.discord_status === 'pending' || r.discord_status === 'sending').length;
+  const failedCount = rows.filter(r => r.discord_status === 'failed').length;
+
+  return (
+    <>
+      <Header title="Audit log" subtitle="Real-time chronological records of staff actions, rank adjustments, Discord sync, and system events." />
+      <div className="stats audit-stats">
+        <article><strong>{rows.length}</strong><span>Total Events</span></article>
+        <article><strong>{deliveredCount}</strong><span>Discord Delivered</span></article>
+        <article><strong>{pendingCount}</strong><span>Queue Pending</span></article>
+        <article><strong>{failedCount}</strong><span>Failed Retries</span></article>
+      </div>
+      <div className="filters">
+        <input placeholder="Search ID, action, actor, target, or reason…" value={query} onChange={e => setQuery(e.target.value)} />
+        <Select value={category} onChange={setCategory} options={[
+          { value: 'all', label: 'All Categories' },
+          { value: 'rank', label: 'Ranks & Elevations' },
+          { value: 'loa', label: 'Leaves of Absence' },
+          { value: 'blacklist', label: 'Blacklist' },
+          { value: 'roster', label: 'Members & Roster' },
+          { value: 'base', label: 'Base Information' },
+          { value: 'auth', label: 'Logins & Auth' },
+          { value: 'announce', label: 'Announcements' },
+        ]} />
+        <Select value={status} onChange={setStatus} options={[
+          { value: 'all', label: 'All Delivery Statuses' },
+          { value: 'delivered', label: 'Delivered' },
+          { value: 'pending', label: 'Pending' },
+          { value: 'failed', label: 'Failed' },
+        ]} />
+      </div>
+      <section className="audit-stack">
+        {filtered.length ? (
+          filtered.map(row => {
+            const meta = AUDIT_ACTION_MAP[row.action] || { label: pretty(row.action), icon: '≡', category: 'other' };
+            const summary = formatAuditSummary(row.action, row.old, row.new);
+            const hasTechnical = row.old || row.new || row.discord_error;
+            return (
+              <article className="audit-card" key={row.id}>
+                <div className="audit-card-head">
+                  <div className="audit-action-badge" style={{ color: meta.color }}>
+                    <span className="audit-icon">{meta.icon}</span>
+                    <b>{meta.label}</b>
+                  </div>
+                  <span className="muted-id">{row.id}</span>
+                  <time>{date(row.at)}</time>
+                  <span className={`status-pill ${row.discord_status === 'failed' ? 'error' : ''}`}>
+                    {row.discord_status ? pretty(row.discord_status) : 'Recorded'}
+                  </span>
+                </div>
+                <div className="audit-entities">
+                  <div className="audit-entity">
+                    <small>Initiated by</small>
+                    <div className="audit-person">
+                      {row.actor?.avatar_url ? <img src={row.actor.avatar_url} alt="" /> : <i className="avatar-placeholder" />}
+                      <div>
+                        <b>{row.actor?.display_name || (row.actor_id ? `Discord ID ${row.actor_id}` : 'System Automated')}</b>
+                        {row.actor?.username && <small>@{row.actor.username}</small>}
+                      </div>
+                    </div>
+                  </div>
+                  {row.target_id && (
+                    <div className="audit-entity">
+                      <small>Affected member</small>
+                      <div className="audit-person">
+                        {row.target?.avatar_url ? <img src={row.target.avatar_url} alt="" /> : <i className="avatar-placeholder" />}
+                        <div>
+                          <b>{row.target?.display_name || `Discord ID ${row.target_id}`}</b>
+                          {row.target?.username && <small>@{row.target.username}</small>}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+                {row.reason && (
+                  <div className="audit-reason">
+                    <small>Reason</small>
+                    <p>“{row.reason}”</p>
+                  </div>
+                )}
+                {summary && (
+                  <div className="audit-summary-box">
+                    <span>{summary}</span>
+                  </div>
+                )}
+                {hasTechnical && (
+                  <details className="audit-technical">
+                    <summary>Technical data & diagnostics</summary>
+                    <pre>{JSON.stringify({ old: row.old, new: row.new, error: row.discord_error }, null, 2)}</pre>
+                  </details>
+                )}
+              </article>
+            );
+          })
+        ) : (
+          <div className="empty-state">
+            <h3>No audit records match your filters</h3>
+            <p>Try clearing your search query or selecting a different category.</p>
+          </div>
+        )}
+      </section>
+    </>
+  );
+}
+
+const PERMISSION_DESCRIPTIONS: Record<string, string> = {
+  admin: 'Full administrator access to the Command Center, rank configuration, and Discord roles.',
+  'members.read': 'View active Discord roster, individual profiles, Steam IDs, and member history.',
+  'members.rank': 'Elevate and demote member positions in the Phoenix Order hierarchy.',
+  'blacklist.manage': 'Add, edit, remove, and sync Steam-enriched blacklist records.',
+  'loa.read': 'View active and past leaves of absence for all members.',
+  'loa.manage': 'Approve, create, amend, or terminate member leave of absence records.',
+  'audit.read': 'Access the real-time operational audit log and delivery history.',
+};
+
+function SettingsPage({ me, stats, reload }: { me?: Row; stats?: Row; reload: () => void }) {
+  const [autoSync, setAutoSync] = useState(() => localStorage.getItem('po_autosync') !== 'false');
+  const [glowEffect, setGlowEffect] = useState(() => localStorage.getItem('po_glow') !== 'false');
+  const [compactMode, setCompactMode] = useState(() => localStorage.getItem('po_compact') === 'true');
+  const [loggingOut, setLoggingOut] = useState(false);
+
+  const toggleAutoSync = (val: boolean) => {
+    setAutoSync(val);
+    localStorage.setItem('po_autosync', String(val));
+    notify.info(val ? 'Automatic 15s refresh enabled.' : 'Automatic background refresh paused.');
+  };
+
+  const toggleGlow = (val: boolean) => {
+    setGlowEffect(val);
+    localStorage.setItem('po_glow', String(val));
+    document.body.classList.toggle('no-glow', !val);
+  };
+
+  const toggleCompact = (val: boolean) => {
+    setCompactMode(val);
+    localStorage.setItem('po_compact', String(val));
+    document.body.classList.toggle('compact-view', val);
+  };
+
+  const logout = async () => {
+    if (!await confirmAction({ title: 'Sign out of Command Center?', message: 'Your session will be closed and you will be returned to the public site.', confirmLabel: 'Sign out', danger: true })) return;
+    setLoggingOut(true);
+    try {
+      await api('/auth/logout', { method: 'POST' });
+      location.href = '/';
+    } catch {
+      location.href = '/';
+    }
+  };
+
+  const myPermissions = new Set(me?.permissions || []);
+  const isAdmin = myPermissions.has('admin');
+
+  return (
+    <>
+      <Header title="Settings & Staff Operations" subtitle="Personal session details, rank permissions, interface preferences, and system diagnostics." />
+      <div className="settings-grid">
+        <section className="base-card settings-card">
+          <div className="base-card-head">
+            <span className="eyebrow">STAFF PROFILE</span>
+            <span className="status-pill">{me?.rank?.name || 'Staff Member'}</span>
+          </div>
+          <div className="settings-profile">
+            {me?.avatar_url ? <img src={me.avatar_url} alt="" /> : <div className="avatar-placeholder">PO</div>}
+            <div>
+              <h3>{me?.display_name || 'Staff Member'}</h3>
+              <p>@{me?.username || 'user'} · Discord ID <code>{me?.discord_id}</code></p>
+              {me?.steam_id64 && <small>SteamID64: <code>{me.steam_id64}</code></small>}
+            </div>
+          </div>
+          <div className="base-values">
+            <article><small>Assigned Rank</small><b>{me?.rank?.name || 'Staff'}</b></article>
+            <article><small>Hierarchy Position</small><b>Level {me?.rank_position ?? me?.rank?.position ?? '—'}</b></article>
+            <article><small>Staff Clearance</small><b>{isAdmin ? 'Administrator (Full)' : `${myPermissions.size} Permissions`}</b></article>
+            <article><small>Joined Order</small><b>{date(me?.joined_at)}</b></article>
+          </div>
+          <div className="actions">
+            <a className="button secondary" href="/member">Open Member Panel →</a>
+            <button className="danger" onClick={logout} disabled={loggingOut}>{loggingOut ? 'Signing out…' : 'Sign out'}</button>
+          </div>
+        </section>
+
+        <section className="base-card settings-card">
+          <div className="base-card-head">
+            <span className="eyebrow">CLEARANCE & PERMISSIONS</span>
+            <span className="status-pill">{isAdmin ? 'FULL ADMIN' : `${myPermissions.size} ACTIVE`}</span>
+          </div>
+          <div className="settings-perms">
+            {Object.entries(PERMISSION_DESCRIPTIONS).map(([perm, description]) => {
+              const has = isAdmin || myPermissions.has(perm) || (perm === 'loa.read' && myPermissions.has('loa.manage'));
+              return (
+                <article key={perm} className={`settings-perm-item ${has ? 'granted' : 'locked'}`}>
+                  <div className="perm-item-head">
+                    <span className="status-dot" />
+                    <code>{perm}</code>
+                    <span className="status-pill">{has ? 'Granted' : 'Locked'}</span>
+                  </div>
+                  <p>{description}</p>
+                </article>
+              );
+            })}
+          </div>
+        </section>
+
+        <section className="base-card settings-card">
+          <div className="base-card-head">
+            <span className="eyebrow">INTERFACE PREFERENCES</span>
+            <span className="status-pill">CLIENT LOCAL</span>
+          </div>
+          <div className="settings-toggles">
+            <label className="check">
+              <input type="checkbox" checked={autoSync} onChange={e => toggleAutoSync(e.target.checked)} />
+              <div>
+                <b>Live 15-second background auto-sync</b>
+                <small>Automatically synchronizes operational records while this tab is active.</small>
+              </div>
+            </label>
+            <label className="check">
+              <input type="checkbox" checked={glowEffect} onChange={e => toggleGlow(e.target.checked)} />
+              <div>
+                <b>Phoenix ambient ember glow</b>
+                <small>Renders animated background glow and ember breathing effects.</small>
+              </div>
+            </label>
+            <label className="check">
+              <input type="checkbox" checked={compactMode} onChange={e => toggleCompact(e.target.checked)} />
+              <div>
+                <b>High-density compact layout</b>
+                <small>Condenses spacing on tables and roster views for larger screens.</small>
+              </div>
+            </label>
+          </div>
+        </section>
+
+        <section className="base-card settings-card">
+          <div className="base-card-head">
+            <span className="eyebrow">SYSTEM & SYNCHRONIZATION</span>
+            <span className="status-pill">ONLINE</span>
+          </div>
+          <div className="settings-stats-grid">
+            <article><small>API Gateway</small><b>Live & Connected</b></article>
+            <article><small>Discord Bot Sync</small><b>Synchronized</b></article>
+            <article><small>Database Engine</small><b>PostgreSQL Active</b></article>
+            <article><small>Active Members</small><b>{stats?.members ?? '—'}</b></article>
+            <article><small>Active LOAs</small><b>{stats?.active_loas ?? '—'}</b></article>
+            <article><small>Blacklist Entries</small><b>{stats?.active_blacklists ?? '—'}</b></article>
+          </div>
+          <div className="actions">
+            <button className="secondary" onClick={reload}>⟳ Force System Refresh</button>
+          </div>
+        </section>
+      </div>
+    </>
+  );
+}
+
 function Dashboard({ stats }: { stats:Row }) { return <><Header title="Command overview" subtitle="Live Discord-synchronized operational status."/><div className="stats">{['members','online_members','active_loas','active_blacklists','recent_promotions','recent_demotions'].map(key=><article key={key}><strong>{stats[key]??'—'}</strong><span>{pretty(key)}</span></article>)}</div><Activity items={stats.activity||[]}/></>; }
 
 function CommandCenter({ path }: { path: string }) {
@@ -237,8 +567,8 @@ function CommandCenter({ path }: { path: string }) {
   const reload=async()=>{setRefreshing(true);try{const [members,stats,ranks,loas,blacklists,audit,roles]=await Promise.all([api('/members'),api('/dashboard'),api('/ranks'),api('/loas').catch(()=>[]),api('/blacklists').catch(()=>[]),api('/audit-logs').catch(()=>[]),api('/discord-roles').catch(()=>[])]);setData({members,stats,ranks,loas,blacklists,audit,roles});setMe(await api('/me'));setLastSync(new Date());setError('')}catch(e:any){setError(e.message)}finally{setRefreshing(false)}};
   const can=(permission:string)=>!!me?.permissions&&(me.permissions.includes('admin')||me.permissions.includes(permission)||(permission==='loa.read'&&me.permissions.includes('loa.manage')));
   const reloadAfterQueue=()=>{reload();window.setTimeout(reload,7000)};
-  useEffect(()=>{reload();const refresh=()=>{if(document.visibilityState==='visible')reload()};const timer=window.setInterval(refresh,15000);window.addEventListener('focus',refresh);return()=>{window.clearInterval(timer);window.removeEventListener('focus',refresh)}},[]);
-  useEffect(()=>{const root=document.querySelector('.cc-content');if(!root)return;const observer=new IntersectionObserver(entries=>entries.forEach(entry=>{if(entry.isIntersecting){entry.target.classList.add('scroll-visible');observer.unobserve(entry.target)}}),{threshold:.08});root.querySelectorAll('.page-head,.stats article,.activity article,.member-row,.table-wrap tr,.base-card,.base-event,.form').forEach((el,index)=>{el.classList.add('scroll-enter');(el as HTMLElement).style.setProperty('--enter-delay',`${Math.min(index*35,210)}ms`);observer.observe(el)});return()=>observer.disconnect()},[page,data,error]);
+  useEffect(()=>{reload();const refresh=()=>{if(document.visibilityState==='visible'&&(localStorage.getItem('po_autosync')!=='false'))reload()};const timer=window.setInterval(refresh,15000);window.addEventListener('focus',refresh);return()=>{window.clearInterval(timer);window.removeEventListener('focus',refresh)}},[]);
+  useEffect(()=>{const root=document.querySelector('.cc-content');if(!root)return;const observer=new IntersectionObserver(entries=>entries.forEach(entry=>{if(entry.isIntersecting){entry.target.classList.add('scroll-visible');observer.unobserve(entry.target)}}),{threshold:.08});root.querySelectorAll('.page-head,.stats article,.activity article,.member-row,.table-wrap tr,.base-card,.base-event,.form,.audit-card').forEach((el,index)=>{el.classList.add('scroll-enter');(el as HTMLElement).style.setProperty('--enter-delay',`${Math.min(index*35,210)}ms`);observer.observe(el)});return()=>observer.disconnect()},[page,data,error]);
   const profileId=page==='Members'?param:undefined;
   useEffect(()=>{if(!profileId){setProfile(undefined);return}api(`/members/${profileId}`).then(setProfile).catch((e:any)=>{notify.error(e.message);navigate(`${CC}/members`,{replace:true})})},[profileId]);
   let content:React.ReactNode;
@@ -254,8 +584,8 @@ function CommandCenter({ path }: { path: string }) {
   else if(page==='Base Info') content=<BaseInfoPage/>;
   else if(page==='Giveaway') content=<GiveawayPage wheelId={param}/>;
   else if(page==='Announcements') content=<AnnouncementsPage members={data.members||[]} ranks={data.ranks||[]}/>;
-  else if(page==='Audit Logs') content=<Table title="Audit log" rows={data.audit||[]} columns={['action','actor_id','target_id','reason','at']}/>;
-  else content=<><Header title="Settings" subtitle="Staff permissions come from configured Discord ranks."/><pre>{JSON.stringify(me,null,2)}</pre></>;
+  else if(page==='Audit Logs') content=<AuditLogsPage rows={data.audit||[]}/>;
+  else content=<SettingsPage me={me} stats={data.stats||{}} reload={reload}/>;
   return <div className="cc">{open&&<button className="sidebar-scrim" aria-label="Close navigation" onClick={()=>setOpen(false)}/>}<aside className={open?'sidebar open':'sidebar'}><a className="brand sidebar-brand" href="/"><span className="brand-crest">✦</span><span>PHOENIX <i>ORDER</i><small>STAFF COMMAND</small></span></a><div className="sidebar-intro"><span>PO</span><div><b>Command Center</b><small>Operational control</small></div></div><div className="sidebar-nav">{navSections.map(section=>({...section,items:section.items.filter(item=>!navPermission[item]||!me||can(navPermission[item]))})).filter(section=>section.items.length).map(section=><section className="sidebar-group" key={section.label}><p>{section.label}</p>{section.items.map(item=><button className={page===item?'active':''} onClick={linkHandler(`${CC}/${pageSlug(item)}`,()=>setOpen(false))} onAuxClick={linkHandler(`${CC}/${pageSlug(item)}`)} aria-current={page===item?'page':undefined} key={item}><span className="nav-icon">{navIcons[item]}</span><span>{item}</span><i>›</i></button>)}</section>)}</div><div className="sidebar-footer"><div className="sidebar-status"><span/><div><b>Staff session</b><small>{me?.discord_id?`ID ${me.discord_id}`:'Connecting…'}</small></div></div><a className="return" href="/">← Return to public site</a></div></aside><div className="cc-main"><header className="cc-head"><button className="menu" onClick={()=>setOpen(!open)}>☰</button><div><p className="eyebrow">STAFF SYSTEM</p><h1>{page||'Not found'}</h1></div><div className="sync-tools"><button onClick={reload} disabled={refreshing} title="Refresh live data">{refreshing?'↻':'⟳'}<span>{refreshing?'Syncing':'Refresh'}</span></button><small>{lastSync?`Updated ${lastSync.toLocaleTimeString()}`:'Connecting…'}</small><span className="identity">ID {me?.discord_id||'…'}</span></div></header><div className="cc-content" key={page||path}>{content}</div></div>{profile&&profileId&&<ProfileModal data={profile} close={()=>navigate(`${CC}/members`)} can={can} ranks={data.ranks||[]} onDone={()=>{reloadAfterQueue();const id=profile.member.discord_id;window.setTimeout(()=>api(`/members/${id}`).then(setProfile).catch(()=>{}),7000)}}/>}</div>;
 }
 

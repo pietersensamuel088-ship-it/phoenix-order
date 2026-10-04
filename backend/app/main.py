@@ -159,7 +159,21 @@ async def auth_session(request: Request, db: AsyncSession = Depends(get_session)
     return {"logged_in": True, "is_staff": bool(highest and highest.staff_access), "discord_id": str(member.discord_id)}
 
 @app.get("/api/me")
-async def me(user: dict=Depends(current_user)): return {"discord_id":str(user["id"]),"permissions":list(user["permissions"]),"rank_position":user["rank_position"]}
+async def me(user: dict=Depends(current_user), db: AsyncSession=Depends(get_session)):
+    member = await db.get(Member, user["id"])
+    ranks = (await db.scalars(select(Rank).where(Rank.active.is_(True), Rank.discord_role_id.in_(member.discord_roles or [])))).all() if member else []
+    highest = max(ranks, key=lambda r: r.position, default=None)
+    return {
+        "discord_id": str(user["id"]),
+        "username": member.username if member else None,
+        "display_name": member.display_name if member else None,
+        "avatar_url": member.avatar_url if member else None,
+        "joined_at": member.joined_at if member else None,
+        "steam_id64": member.steam_id64 if member else None,
+        "rank": {"name": highest.name, "position": highest.position, "role_id": str(highest.discord_role_id)} if highest else None,
+        "permissions": list(user["permissions"]),
+        "rank_position": user["rank_position"],
+    }
 
 # ---------------------------------------------------------------------------
 # member_user — any active guild member (no staff rank required)
@@ -430,7 +444,15 @@ async def upsert_rank(role_id:int,data:RankPayload,user:dict=Depends(require("ad
 @app.get("/api/audit-logs")
 async def audit_logs(limit:int=100,user:dict=Depends(require("audit.read")),db:AsyncSession=Depends(get_session)):
     rows=(await db.scalars(select(AuditLog).order_by(AuditLog.created_at.desc()).limit(min(max(limit,1),250)))).all()
-    return [{"id":r.reference,"action":r.action,"actor_id":str(r.actor_id) if r.actor_id else None,"target_id":str(r.target_id) if r.target_id else None,"old":r.old_value,"new":r.new_value,"reason":r.reason,"at":r.created_at,"discord_status":r.discord_status,"discord_error":r.discord_error} for r in rows]
+    user_ids=set()
+    for r in rows:
+        if r.actor_id: user_ids.add(r.actor_id)
+        if r.target_id: user_ids.add(r.target_id)
+    members_map={}
+    if user_ids:
+        people=(await db.scalars(select(Member).where(Member.discord_id.in_(user_ids)))).all()
+        members_map={p.discord_id:{"username":p.username,"display_name":p.display_name,"avatar_url":p.avatar_url} for p in people}
+    return [{"id":r.reference,"action":r.action,"actor_id":str(r.actor_id) if r.actor_id else None,"actor":members_map.get(r.actor_id),"target_id":str(r.target_id) if r.target_id else None,"target":members_map.get(r.target_id),"old":r.old_value,"new":r.new_value,"reason":r.reason,"at":r.created_at,"discord_status":r.discord_status,"discord_error":r.discord_error} for r in rows]
 
 @app.get("/api/blacklists")
 async def blacklists(q:str="",user:dict=Depends(require("blacklist.manage")),db:AsyncSession=Depends(get_session)):

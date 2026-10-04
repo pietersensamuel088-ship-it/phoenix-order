@@ -1,6 +1,8 @@
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Literal
 from urllib.parse import urlencode
+import os
+import re
 import secrets
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
@@ -13,12 +15,13 @@ from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 from slowapi.util import get_remote_address
 from sqlalchemy import func, or_, select
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 from .config import settings
 from .db import get_session
 from .permissions import granted_by_discord
-from . import discord_webhooks
-from .models import ActionStatus, Announcement, AuditLog, Blacklist, DiscordRole, Loa, ManagedAction, Member, Rank, Setting, Ticket, Wheel
+from . import discord_webhooks, meetings
+from .models import ActionStatus, Announcement, AuditLog, Blacklist, DiscordRole, Loa, ManagedAction, Member, Rank, MeetingForm, Setting, Ticket, Wheel
 
 cfg = settings(); serializer = URLSafeTimedSerializer(cfg.session_secret, salt="phoenix-session")
 def rate_limit_key(request: Request) -> str:
@@ -480,13 +483,16 @@ async def blacklists(q:str="",user:dict=Depends(require("blacklist.manage")),db:
     query=select(Blacklist).order_by(Blacklist.created_at.desc())
     if q: query=query.where(Blacklist.steam_id64.ilike(f"%{q[:100]}%"))
     rows=(await db.scalars(query.limit(250))).all()
-    return [{"id":r.public_id,"steam_id64":r.steam_id64,"in_game_name":r.in_game_name,"reason":r.reason,"active":r.active,"steam":r.steam_snapshot,"created_at":r.created_at,"created_by":str(r.created_by)} for r in rows]
+    # Members who linked their Steam account in the member panel show up next to their blacklist entries.
+    linked={m.steam_id64:m for m in (await db.scalars(select(Member).where(Member.steam_id64.in_({r.steam_id64 for r in rows})))).all()} if rows else {}
+    member=lambda m:{"discord_id":str(m.discord_id),"display_name":m.display_name,"username":m.username,"avatar_url":m.avatar_url,"in_server":m.left_at is None} if m else None
+    return [{"id":r.public_id,"steam_id64":r.steam_id64,"in_game_name":r.in_game_name,"reason":r.reason,"active":r.active,"steam":r.steam_snapshot,"created_at":r.created_at,"created_by":str(r.created_by),"linked_member":member(linked.get(r.steam_id64))} for r in rows]
 
 @app.get("/api/loas")
 async def loas(user:dict=Depends(require("loa.read")),db:AsyncSession=Depends(get_session)):
     rows=(await db.scalars(select(Loa).order_by(Loa.ends_at.desc()).limit(250))).all()
     people=(await db.scalars(select(Member).where(Member.discord_id.in_({r.member_id for r in rows})))).all() if rows else []
-    names={m.discord_id:{"display_name":m.display_name,"username":m.username,"avatar_url":m.avatar_url} for m in people}
+    names={m.discord_id:{"display_name":m.display_name,"username":m.username,"avatar_url":m.avatar_url,"steam_id64":m.steam_id64} for m in people}
     return [{"id":r.id,"reference":f"PO-LOA-{r.id:06d}","member_id":str(r.member_id),"member":names.get(r.member_id),"reason":r.reason,"starts_at":r.starts_at,"ends_at":r.ends_at,"active":r.active} for r in rows]
 
 @app.get("/api/announcements")
@@ -810,3 +816,128 @@ async def admin_delete_ticket(ticket_id: int, user: dict=Depends(require("admin"
     await db.delete(ticket)
     await db.commit()
     return {"ok": True}
+
+
+
+# ---------------------------------------------------------------------------
+# Steam account linking (member panel)
+# ---------------------------------------------------------------------------
+STEAM_PROFILE = re.compile(r"steamcommunity\.com/(profiles|id)/([^/?#]+)", re.I)
+
+class SteamLink(BaseModel):
+    steam: str = Field(min_length=2, max_length=200)  # SteamID64 or a steamcommunity.com profile link
+
+async def resolve_steam(value:str) -> dict:
+    """Turn a SteamID64 or profile link into {steam_id64, persona_name, avatar_url, profile_url}."""
+    value=value.strip(); match=STEAM_PROFILE.search(value); vanity=None
+    if re.fullmatch(r"\d{17}",value): steam_id=value
+    elif match and match.group(1).lower()=="profiles" and re.fullmatch(r"\d{17}",match.group(2)): steam_id=match.group(2)
+    elif match: steam_id,vanity=None,match.group(2)
+    else: raise HTTPException(400,"Enter your 17-digit SteamID64 or paste your Steam profile link.")
+    if not cfg.steam_api_key:
+        if vanity: raise HTTPException(400,"Custom profile links can't be resolved right now. Use your 17-digit SteamID64 instead (steamcommunity.com/profiles/7656…).")
+        return {"steam_id64":steam_id,"persona_name":None,"avatar_url":None,"profile_url":f"https://steamcommunity.com/profiles/{steam_id}"}
+    async with httpx.AsyncClient(timeout=10) as client:
+        try:
+            if vanity:
+                data=(await client.get("https://api.steampowered.com/ISteamUser/ResolveVanityURL/v1/",params={"key":cfg.steam_api_key,"vanityurl":vanity})).json().get("response",{})
+                if data.get("success")!=1: raise HTTPException(404,"No Steam profile uses that custom link.")
+                steam_id=data["steamid"]
+            players=(await client.get("https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v0002/",params={"key":cfg.steam_api_key,"steamids":steam_id})).json().get("response",{}).get("players",[])
+        except httpx.HTTPError: raise HTTPException(502,"Steam could not be reached. Try again in a moment.")
+    if not players: raise HTTPException(404,"No Steam profile has that SteamID64.")
+    p=players[0]
+    return {"steam_id64":steam_id,"persona_name":p.get("personaname"),"avatar_url":p.get("avatarfull"),"profile_url":p.get("profileurl") or f"https://steamcommunity.com/profiles/{steam_id}"}
+
+@app.post("/api/member/steam/lookup")
+@limiter.limit("20/minute")
+async def member_steam_lookup(request:Request,data:SteamLink,user:dict=Depends(member_user)):
+    return await resolve_steam(data.steam)
+
+@app.put("/api/member/steam")
+@limiter.limit("10/minute")
+async def member_steam_link(request:Request,data:SteamLink,user:dict=Depends(member_user),db:AsyncSession=Depends(get_session)):
+    profile=await resolve_steam(data.steam)
+    owner=await db.scalar(select(Member).where(Member.steam_id64==profile["steam_id64"],Member.discord_id!=user["id"]))
+    if owner: raise HTTPException(409,"That Steam account is already linked to another member. Ask staff if this is wrong.")
+    member=await db.get(Member,user["id"]); old=member.steam_id64
+    member.steam_id64=profile["steam_id64"]
+    active=await db.scalar(select(Blacklist).where(Blacklist.steam_id64==profile["steam_id64"],Blacklist.active.is_(True)))
+    await add_audit(db,"steam_linked",user["id"],user["id"],old={"steam_id64":old} if old else None,new={"steam_id64":profile["steam_id64"],"persona_name":profile["persona_name"],"blacklisted":bool(active)},reason="Member linked a Steam account"+(f" (matches blacklist {active.public_id})" if active else ""))
+    await db.commit(); return {**profile,"blacklisted":bool(active)}
+
+@app.delete("/api/member/steam")
+async def member_steam_unlink(user:dict=Depends(member_user),db:AsyncSession=Depends(get_session)):
+    member=await db.get(Member,user["id"])
+    if not member.steam_id64: return {"ok":True}
+    old=member.steam_id64; member.steam_id64=None
+    await add_audit(db,"steam_unlinked",user["id"],user["id"],old={"steam_id64":old},reason="Member unlinked their Steam account")
+    await db.commit(); return {"ok":True}
+
+
+# ---------------------------------------------------------------------------
+# Weekly meeting forms
+# ---------------------------------------------------------------------------
+class MeetingFormPayload(BaseModel):
+    attendance: Literal["yes","maybe","no"]
+    absence_reason: str | None = Field(default=None, max_length=1000)
+    topics: str | None = Field(default=None, max_length=3000)
+    suggestions: str | None = Field(default=None, max_length=3000)
+    concerns: str | None = Field(default=None, max_length=3000)
+    shoutouts: str | None = Field(default=None, max_length=1500)
+
+class MeetingReview(BaseModel):
+    status: Literal["approved","rejected","pending"]
+    staff_note: str | None = Field(default=None, max_length=1000)
+
+def meeting_form_payload(row:MeetingForm, member:Member|None=None, staff:bool=False) -> dict:
+    data={"id":row.id,"meeting_date":row.meeting_date.isoformat(),"attendance":row.attendance,"absence_reason":row.absence_reason,"topics":row.topics,"suggestions":row.suggestions,"concerns":row.concerns,"shoutouts":row.shoutouts,"status":row.status,"staff_note":row.staff_note,"reviewed_at":row.reviewed_at,"created_at":row.created_at,"updated_at":row.updated_at}
+    if staff: data.update({"member_id":str(row.member_id),"member":{"display_name":member.display_name,"username":member.username,"avatar_url":member.avatar_url,"steam_id64":member.steam_id64} if member else None,"reviewed_by":str(row.reviewed_by) if row.reviewed_by else None})
+    return data
+
+@app.get("/api/member/meeting-form")
+async def member_meeting_form(user:dict=Depends(member_user),db:AsyncSession=Depends(get_session)):
+    info=meetings.schedule_info()
+    row=await db.scalar(select(MeetingForm).where(MeetingForm.meeting_date==date.fromisoformat(info["meeting_date"]),MeetingForm.member_id==user["id"]))
+    past=(await db.scalars(select(MeetingForm).where(MeetingForm.member_id==user["id"],MeetingForm.meeting_date<date.fromisoformat(info["meeting_date"])).order_by(MeetingForm.meeting_date.desc()).limit(8))).all()
+    return {"schedule":info,"form":meeting_form_payload(row) if row else None,"history":[meeting_form_payload(r) for r in past]}
+
+@app.put("/api/member/meeting-form")
+@limiter.limit("10/minute")
+async def member_meeting_form_submit(request:Request,data:MeetingFormPayload,user:dict=Depends(member_user),db:AsyncSession=Depends(get_session)):
+    info=meetings.schedule_info()
+    if not info["forms_open"]: raise HTTPException(409,"This meeting has started, so its form is closed. The next one opens after the meeting.")
+    if data.attendance=="no" and not (data.absence_reason or "").strip(): raise HTTPException(422,"Tell staff why you can't attend.")
+    meeting_day=date.fromisoformat(info["meeting_date"])
+    row=await db.scalar(select(MeetingForm).where(MeetingForm.meeting_date==meeting_day,MeetingForm.member_id==user["id"]))
+    if row and row.status!="pending": raise HTTPException(409,f"Staff already {'declined' if row.status=='rejected' else row.status} your form, so it can no longer be changed. Ask staff if something needs updating.")
+    values={k:(v.strip() or None) if isinstance(v,str) else v for k,v in data.model_dump().items()}
+    if row is None: row=MeetingForm(meeting_date=meeting_day,member_id=user["id"],**values); db.add(row)
+    else:
+        for k,v in values.items(): setattr(row,k,v)  # only pending forms get here; reviewed ones are locked above
+    await db.commit(); await db.refresh(row)
+    return meeting_form_payload(row)
+
+@app.get("/api/meeting-forms")
+async def staff_meeting_forms(meeting_date:date|None=None,user:dict=Depends(require("meetings.manage")),db:AsyncSession=Depends(get_session)):
+    info=meetings.schedule_info(); day=meeting_date or date.fromisoformat(info["meeting_date"])
+    rows=(await db.scalars(select(MeetingForm).where(MeetingForm.meeting_date==day).order_by(MeetingForm.created_at))).all()
+    members={m.discord_id:m for m in (await db.scalars(select(Member).where(Member.discord_id.in_([r.member_id for r in rows])))).all()} if rows else {}
+    dates=(await db.scalars(select(MeetingForm.meeting_date).distinct().order_by(MeetingForm.meeting_date.desc()).limit(12))).all()
+    role=meetings_reminder_role()
+    reminded=await db.scalar(select(func.count()).select_from(Member).where(Member.left_at.is_(None),Member.discord_roles.cast(JSONB).contains([role]))) if role else 0
+    return {"schedule":info,"meeting_date":day.isoformat(),"dates":sorted({*[d.isoformat() for d in dates],info["meeting_date"]},reverse=True),"reminder_recipients":reminded,"forms":[meeting_form_payload(r,members.get(r.member_id),staff=True) for r in rows]}
+
+@app.patch("/api/meeting-forms/{form_id}")
+async def review_meeting_form(form_id:int,data:MeetingReview,user:dict=Depends(require("meetings.manage")),db:AsyncSession=Depends(get_session)):
+    row=await db.get(MeetingForm,form_id)
+    if not row: raise HTTPException(404,"Meeting form not found")
+    old=row.status
+    row.status,row.staff_note=data.status,(data.staff_note or "").strip() or None
+    row.reviewed_by,row.reviewed_at=(None,None) if data.status=="pending" else (user["id"],datetime.now(timezone.utc))
+    await add_audit(db,f"meeting_form_{data.status}",user["id"],row.member_id,old={"status":old},new={"form_id":row.id,"meeting_date":row.meeting_date.isoformat(),"status":data.status},reason=row.staff_note or f"Meeting form {data.status}")
+    await db.commit(); await db.refresh(row)  # updated_at changed in the database
+    return meeting_form_payload(row)
+
+def meetings_reminder_role() -> int:
+    return int(os.getenv("MEETING_REMINDER_ROLE_ID","1516016434059149472") or 0)

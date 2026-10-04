@@ -13,14 +13,14 @@ import { MemberPanel } from './member';
 
 const navSections = [
   { label: 'Overview', items: ['Dashboard', 'Members'] },
-  { label: 'Operations', items: ['Tickets', 'Blacklist', 'LOA', 'Base Info', 'Giveaway'] },
+  { label: 'Operations', items: ['Tickets', 'Blacklist', 'LOA', 'Meetings', 'Base Info', 'Giveaway'] },
   { label: 'Administration', items: ['Ranks', 'Discord Roles', 'Announcements', 'Audit Logs', 'Settings'] },
 ];
 const pageSlug = (page: string) => page.toLowerCase().replaceAll(' ', '-');
 const allPages = navSections.flatMap(section => section.items);
 const CC = '/command-center';
-const navPermission:Record<string,string>={Members:'members.read',Tickets:'members.read',Blacklist:'blacklist.manage',LOA:'loa.read','Discord Roles':'admin',Announcements:'admin','Audit Logs':'audit.read'};
-const navIcons:Record<string,string>={Dashboard:'◈',Members:'◎',Tickets:'✉',Blacklist:'⊘',LOA:'◷',Ranks:'◆','Discord Roles':'◇','Base Info':'⌂',Giveaway:'✺',Announcements:'◉','Audit Logs':'≡',Settings:'⚙'};
+const navPermission:Record<string,string>={Meetings:'meetings.manage',Members:'members.read',Tickets:'members.read',Blacklist:'blacklist.manage',LOA:'loa.read','Discord Roles':'admin',Announcements:'admin','Audit Logs':'audit.read'};
+const navIcons:Record<string,string>={Meetings:'✎',Dashboard:'◈',Members:'◎',Tickets:'✉',Blacklist:'⊘',LOA:'◷',Ranks:'◆','Discord Roles':'◇','Base Info':'⌂',Giveaway:'✺',Announcements:'◉','Audit Logs':'≡',Settings:'⚙'};
 const pretty = (s: string) => s.replaceAll('_', ' ').replace(/\b\w/g, c => c.toUpperCase());
 const statusLabels:Record<string,string>={online:'Online',idle:'Idle',dnd:'Do not disturb',offline:'Offline'};
 const statusLabel = (m: Row) => statusLabels[m.status] || (m.online ? 'Online' : 'Offline');
@@ -76,7 +76,7 @@ function MembersPage({ rows, ranks, onProfile }: { rows: Row[]; ranks: Row[]; on
   return <><Header title="Members" subtitle="Search, filter, sort, and inspect the active Discord roster."/><div className="filters"><input placeholder="Search name, username, or ID" value={query} onChange={e => setQuery(e.target.value)}/><MultiSelect label="Rank" placeholder="All ranks" searchPlaceholder="Search ranks…" value={rank} onChange={setRank} options={[...ranks.filter(r => r.active !== false).map(r => ({ value: r.role_id, label: r.name })), { value: 'none', label: 'Unranked' }]}/><MultiSelect label="Status" placeholder="Any status" value={status} onChange={setStatus} options={[{ value: 'online', label: 'Online', color: '#23a55a' }, { value: 'idle', label: 'Idle', color: '#f0b232' }, { value: 'dnd', label: 'Do not disturb', color: '#f23f43' }, { value: 'offline', label: 'Offline', color: '#80848e' }]}/><MultiSelect label="LOA" placeholder="LOA: any" value={loa} onChange={setLoa} options={[{ value: 'yes', label: 'On LOA' }, { value: 'no', label: 'Not on LOA' }]}/><MultiSelect label="Blacklist" placeholder="Blacklist: any" value={blacklist} onChange={setBlacklist} options={[{ value: 'yes', label: 'Blacklisted' }, { value: 'no', label: 'Not blacklisted' }]}/><Select value={sort} onChange={setSort} options={[{ value: 'display_name', label: 'Sort: display name' }, { value: 'username', label: 'Sort: username' }, { value: 'joined_at', label: 'Sort: join date' }]}/></div><div className="member-list">{filtered.map(m => <button className="member-row" onClick={() => onProfile(m.discord_id)} key={m.discord_id}>{m.avatar_url ? <img src={m.avatar_url}/> : <i/>}<span><b>{m.display_name}</b><small>@{m.username} · {m.discord_id}</small></span><em>{m.rank?.name || 'Unranked'}</em><small><span className={`presence ${m.status || (m.online ? 'online' : 'offline')}`}/>{statusLabel(m)} · {m.loa ? 'LOA' : 'Available'} · {m.blacklisted ? 'Blacklisted' : 'Clear'}</small></button>)}</div></>;
 }
 
-const PERMISSIONS=['admin','members.read','members.rank','blacklist.manage','loa.read','loa.manage','audit.read'];
+const PERMISSIONS=['admin','members.read','members.rank','blacklist.manage','loa.read','loa.manage','audit.read','meetings.manage'];
 function RanksPage({ ranks, roles, canEdit, reload }: { ranks: Row[]; roles: Row[]; canEdit: boolean; reload: () => void }) {
   const [editing,setEditing]=useState<Row>(),[busy,setBusy]=useState(false);
   const unranked=roles.filter(r=>!r.is_rank&&!r.managed);
@@ -94,6 +94,43 @@ function RanksPage({ ranks, roles, canEdit, reload }: { ranks: Row[]; roles: Row
       <div className="actions"><button disabled={busy}>{busy?'Saving…':'Save rank'}</button><button type="button" className="secondary" onClick={()=>setEditing(undefined)}>Cancel</button></div>
     </form>}
     <div className="table-wrap"><table><thead><tr>{['Name','Position','Staff access','Permissions','Source','Status',...(canEdit?['']:[])].map(c=><th key={c}>{c}</th>)}</tr></thead><tbody>{ranks.map(r=><tr key={r.role_id}><td><b>{r.name}</b><small className="muted-id">{r.role_id}</small></td><td>{r.position}</td><td>{r.staff_access?'Yes':'No'}</td><td><div className="perm-chips">{(r.permissions||[]).length?r.permissions.map((p:string)=><span key={p}>{p}</span>):'—'}</div></td><td>{r.auto?'Discord sync':'Manual'}</td><td>{r.active?'Active':'Inactive'}</td>{canEdit&&<td><button className="secondary" onClick={()=>open(r)}>Edit</button></td>}</tr>)}</tbody></table></div></>;
+}
+
+const ATTENDANCE_LABEL:Record<string,string>={yes:'Attending',maybe:'Maybe',no:'Not attending'};
+function MeetingFormsPage() {
+  const [data,setData]=useState<Row>(),[day,setDay]=useState(''),[filter,setFilter]=useState<string[]>([]),[notes,setNotes]=useState<Record<number,string>>({}),[busy,setBusy]=useState<number>();
+  const load=(d=day)=>api(`/meeting-forms${d?`?meeting_date=${d}`:''}`).then((value:Row)=>{setData(value);if(!d)setDay(value.meeting_date)}).catch((e:any)=>notify.error(e.message));
+  useEffect(()=>{load()},[]);
+  if(!data) return <p>Loading meeting forms…</p>;
+  const forms:Row[]=data.forms, start=new Date(data.schedule.next_meeting), isNext=data.meeting_date===data.schedule.meeting_date;
+  const count=(f:(r:Row)=>boolean)=>forms.filter(f).length;
+  const shown=forms.filter(r=>!filter.length||filter.includes(r.status)||filter.includes(r.attendance));
+  const review=async(row:Row,status:string)=>{setBusy(row.id);try{await api(`/meeting-forms/${row.id}`,{method:'PATCH',body:JSON.stringify({status,staff_note:notes[row.id]??row.staff_note??''})});notify.success(status==='pending'?'Moved back to pending.':`Form ${status}.`);await load()}catch(e:any){notify.error(e.message)}finally{setBusy(undefined)}};
+  const meetingLabel=(d:string)=>new Date(`${d}T12:00:00`).toLocaleDateString(undefined,{weekday:'short',day:'numeric',month:'long',year:'numeric'});
+  return <><Header title="Weekly meeting forms" subtitle={`Members fill these in before the meeting every ${data.schedule.label}. Approve the points you want on the agenda.`}/>
+    <div className="filters"><Select value={day} onChange={d=>{setDay(d);load(d)}} options={data.dates.map((d:string)=>({value:d,label:meetingLabel(d),hint:d===data.schedule.meeting_date?'next':''}))}/><MultiSelect label="Show" placeholder="All forms" value={filter} onChange={setFilter} options={[{value:'pending',label:'Pending review'},{value:'approved',label:'Approved'},{value:'rejected',label:'Declined'},{value:'yes',label:'Attending'},{value:'maybe',label:'Maybe'},{value:'no',label:'Not attending'}]}/></div>
+    <div className="stats meeting-stats">
+      <article><strong>{forms.length}</strong><span>Forms</span></article>
+      <article><strong>{count(r=>r.attendance==='yes')}</strong><span>Attending</span></article>
+      <article><strong>{count(r=>r.attendance==='maybe')}</strong><span>Maybe</span></article>
+      <article><strong>{count(r=>r.attendance==='no')}</strong><span>Not attending</span></article>
+      <article><strong>{count(r=>r.status==='pending')}</strong><span>Pending review</span></article>
+    </div>
+    {isNext&&<p className="hint">Next meeting: {start.toLocaleString(undefined,{weekday:'long',day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'})} (your time). The bot DMs a reminder to {data.reminder_recipients} members {data.schedule.reminder_minutes} minutes before.</p>}
+    <section className="manage-list meeting-forms">{shown.length?shown.map(row=><article className={`manage-card meeting-form-card ${row.status}`} key={row.id}>
+      <div>{row.member?.avatar_url?<img src={row.member.avatar_url}/>:<i/>}<div><b>{row.member?.display_name||row.member_id}</b><small>@{row.member?.username||'unknown'}{row.member?.steam_id64?` · Steam ${row.member.steam_id64}`:''} · sent {date(row.updated_at)}</small></div><span className={`status-pill ${row.attendance==='no'?'error':''}`}>{ATTENDANCE_LABEL[row.attendance]}</span><span className={`status-pill ${row.status}`}>{row.status}</span></div>
+      <dl className="meeting-answers">
+        {row.absence_reason&&<><dt>{row.attendance==='no'?'Reason':'Note'}</dt><dd>{row.absence_reason}</dd></>}
+        {row.topics&&<><dt>To bring up</dt><dd>{row.topics}</dd></>}
+        {row.suggestions&&<><dt>Suggestions</dt><dd>{row.suggestions}</dd></>}
+        {row.concerns&&<><dt>Concerns</dt><dd>{row.concerns}</dd></>}
+        {row.shoutouts&&<><dt>Shout-outs</dt><dd>{row.shoutouts}</dd></>}
+        {!row.topics&&!row.suggestions&&!row.concerns&&!row.shoutouts&&!row.absence_reason&&<><dt>Answers</dt><dd className="muted">Attendance only, nothing else to discuss.</dd></>}
+      </dl>
+      <div className="meeting-review"><input value={notes[row.id]??row.staff_note??''} onChange={e=>setNotes({...notes,[row.id]:e.target.value})} placeholder="Note to the member (optional)" aria-label="Staff note"/>
+        <div className="row-actions">{row.status!=='approved'&&<button disabled={busy===row.id} onClick={()=>review(row,'approved')}>Approve</button>}{row.status!=='rejected'&&<button className="danger" disabled={busy===row.id} onClick={()=>review(row,'rejected')}>Decline</button>}{row.status!=='pending'&&<button className="secondary" disabled={busy===row.id} onClick={()=>review(row,'pending')}>Reset</button>}</div></div>
+    </article>):<div className="empty-state"><h3>{forms.length?'No forms match the filter':'No forms for this meeting yet'}</h3><p>{forms.length?'Clear the filter to see every form.':'Members fill them in from their Member Panel → Weekly Meeting.'}</p></div>}</section>
+  </>;
 }
 
 function MemberActions({ data, ranks, can, onDone }: { data: Row; ranks: Row[]; can: (permission: string) => boolean; onDone: () => void }) {
@@ -133,7 +170,7 @@ function FormModal({ title, close, children }: { title: string; close: () => voi
   return createPortal(<div className="modal-backdrop" onClick={close}><div className="modal form-modal" role="dialog" aria-modal="true" aria-label={title} onClick={e=>e.stopPropagation()}><button className="close" onClick={close} aria-label="Close">×</button><h2>{title}</h2>{children}</div></div>,document.body);
 }
 
-function BlacklistPage({ rows, reload }: { rows:Row[]; reload:()=>void }) {
+function BlacklistPage({ rows, members=[], reload }: { rows:Row[]; members?:Row[]; reload:()=>void }) {
   const [modal,setModal]=useState<'add'|'edit'>(),[steam,setSteam]=useState(''),[name,setName]=useState(''),[reason,setReason]=useState(''),[editing,setEditing]=useState<Row>(),[query,setQuery]=useState('');
   const close=()=>{setModal(undefined);setEditing(undefined);setSteam('');setName('');setReason('')};
   const openAdd=()=>{close();setModal('add')};
@@ -149,14 +186,14 @@ function BlacklistPage({ rows, reload }: { rows:Row[]; reload:()=>void }) {
     notify.info('The bot has not finished yet. Refresh in a moment to see the results.')}catch(error:any){notify.error(error.message)}finally{setSyncing(false)}};
   const matches=(row:Row)=>!query||`${row.id} ${row.steam_id64} ${row.steam?.persona_name||''} ${row.in_game_name||''} ${row.reason}`.toLowerCase().includes(query.toLowerCase());
   const active=rows.filter(r=>r.active&&matches(r)), removed=rows.filter(r=>!r.active&&matches(r)), total=rows.filter(r=>r.active).length;
-  const playerCell=(row:Row)=><div className="loa-member">{row.steam?.avatar_url?<img src={row.steam.avatar_url}/>:<i/>}<span><b>{row.steam?.persona_name||row.in_game_name||'Unknown Steam player'}</b><small>{row.id}</small></span></div>;
+  const playerCell=(row:Row)=><div className="loa-member">{row.steam?.avatar_url?<img src={row.steam.avatar_url}/>:<i/>}<span><b>{row.steam?.persona_name||row.in_game_name||'Unknown Steam player'}</b><small>{row.id}{row.linked_member?<> · <span className="linked-member" title="Linked their Steam account in the member panel">⛓ {row.linked_member.display_name}{row.linked_member.in_server?'':' (left)'}</span></>:null}</small></span></div>;
   const steamCell=(row:Row)=><a className="steam-link" href={row.steam?.profile_url||`https://steamcommunity.com/profiles/${row.steam_id64}`} target="_blank" rel="noreferrer">{row.steam_id64}</a>;
   return <><Header title="Blacklist" subtitle="Steam-enriched records. Changes update the source Discord blacklist embed and create an audit event."/>
     <section className="loa-current"><div className="section-title"><h2>Blacklisted players</h2><span className="status-pill">{total}</span><input className="table-search" placeholder="Search ID, SteamID64, name, or reason" value={query} onChange={e=>setQuery(e.target.value)}/><button className="secondary" onClick={sync} disabled={syncing} title="Import the blacklist embeds already posted in the Discord blacklist channel">{syncing?'Syncing…':'⟳ Sync from Discord'}</button><button onClick={openAdd}>+ Add blacklist</button></div>
       {active.length?<div className="table-wrap"><table><thead><tr>{['Player','SteamID64','Reason','Added',''].map(c=><th key={c}>{c}</th>)}</tr></thead><tbody>{active.map(row=><tr key={row.id}><td>{playerCell(row)}</td><td>{steamCell(row)}</td><td>{row.reason}</td><td>{date(row.created_at)}</td><td><div className="row-actions"><button className="secondary" onClick={()=>openEdit(row)}>Edit reason</button><button className="danger" onClick={()=>remove(row)}>Remove</button></div></td></tr>)}</tbody></table></div>:<div className="empty-state"><h3>{query?'No matching blacklist records':'Nobody is blacklisted'}</h3><p>{query?'Try a different search.':'Players added with /blacklist or + Add blacklist will appear here.'}</p></div>}
     </section>
     {removed.length>0&&<details className="loa-history"><summary>Removed records ({removed.length})</summary><div className="table-wrap"><table><thead><tr>{['Player','SteamID64','Reason','Added'].map(c=><th key={c}>{c}</th>)}</tr></thead><tbody>{removed.map(row=><tr key={row.id}><td>{playerCell(row)}</td><td>{steamCell(row)}</td><td>{row.reason}</td><td>{date(row.created_at)}</td></tr>)}</tbody></table></div></details>}
-    {modal==='add'&&<FormModal title="Add to blacklist" close={close}><p className="hint">Works for players who are not in the Discord: only the SteamID64 is needed.</p><form className="form modal-form" onSubmit={submit}><label>SteamID64<input required autoFocus pattern="\d{17}" value={steam} onChange={e=>setSteam(e.target.value)} placeholder="17-digit SteamID64"/></label><label>In-game name<input value={name} onChange={e=>setName(e.target.value)} placeholder="Optional"/></label><label>Reason<textarea required minLength={3} value={reason} onChange={e=>setReason(e.target.value)}/></label><div className="actions"><button className="danger">Add blacklist</button><button type="button" className="secondary" onClick={close}>Cancel</button></div></form></FormModal>}
+    {modal==='add'&&<FormModal title="Add to blacklist" close={close}><p className="hint">Works for players who are not in the Discord: only the SteamID64 is needed.</p><form className="form modal-form" onSubmit={submit}><label>SteamID64<input required autoFocus pattern="\d{17}" value={steam} onChange={e=>setSteam(e.target.value)} placeholder="17-digit SteamID64"/></label>{(()=>{const owner=members.find(m=>m.steam_id64&&m.steam_id64===steam.trim());return owner?<p className="linked-warning">⛓ This Steam account is linked to Discord member <b>{owner.display_name}</b> (@{owner.username}).</p>:null})()}<label>In-game name<input value={name} onChange={e=>setName(e.target.value)} placeholder="Optional"/></label><label>Reason<textarea required minLength={3} value={reason} onChange={e=>setReason(e.target.value)}/></label><div className="actions"><button className="danger">Add blacklist</button><button type="button" className="secondary" onClick={close}>Cancel</button></div></form></FormModal>}
     {modal==='edit'&&editing&&<FormModal title={`Edit ${editing.id}`} close={close}><p className="hint">{editing.steam?.persona_name||editing.in_game_name||'Unknown Steam player'} · {editing.steam_id64}</p><form className="form modal-form" onSubmit={edit}><label>Reason<textarea required autoFocus minLength={3} value={reason} onChange={e=>setReason(e.target.value)}/></label><div className="actions"><button>Save reason</button><button type="button" className="secondary" onClick={close}>Cancel</button></div></form></FormModal>}
   </>;
 }
@@ -171,7 +208,7 @@ function LOAPage({ rows, members, reload }: { rows:Row[]; members:Row[]; reload:
   const end=async(row:Row)=>{if(!await confirmAction({title:`End ${row.member?.display_name||row.member_id}'s LOA now?`,message:'The LOA role is removed and the Discord log is updated.',confirmLabel:'End LOA',danger:true}))return;try{await api(`/loas/${row.id}`,{method:'DELETE'});notify.success('LOA end queued.');reload()}catch(error:any){notify.error(error.message)}};
   const now=Date.now(), active=rows.filter(r=>r.active).sort((a,b)=>new Date(a.ends_at).getTime()-new Date(b.ends_at).getTime()), ended=rows.filter(r=>!r.active);
   const remaining=(value:any)=>{const ms=new Date(value).getTime()-now;if(ms<=0)return 'Ending';const h=Math.floor(ms/3600000),d=Math.floor(h/24);return d?`${d}d ${h%24}h`:`${h}h ${Math.floor(ms/60000)%60}m`};
-  const memberCell=(row:Row)=><div className="loa-member">{row.member?.avatar_url?<img src={row.member.avatar_url}/>:<i/>}<span><b>{row.member?.display_name||row.member_id}</b><small>{row.reference}</small></span></div>;
+  const memberCell=(row:Row)=><div className="loa-member">{row.member?.avatar_url?<img src={row.member.avatar_url}/>:<i/>}<span><b>{row.member?.display_name||row.member_id}</b><small>{row.reference}{row.member?.steam_id64?` · Steam ${row.member.steam_id64}`:''}</small></span></div>;
   return <><Header title="LOA" subtitle="Create, amend, or end leave records. Each change updates Discord and the audit channel."/>
     <section className="loa-current"><div className="section-title"><h2>Currently on LOA</h2><span className="status-pill">{active.length}</span><button className="push-right" onClick={openAdd}>+ Add LOA</button></div>
       {active.length?<div className="table-wrap"><table><thead><tr>{['Member','From','Until','Remaining','Reason',''].map(c=><th key={c}>{c}</th>)}</tr></thead><tbody>{active.map(row=><tr key={row.id}><td>{memberCell(row)}</td><td>{date(row.starts_at)}</td><td>{date(row.ends_at)}</td><td><span className="status-pill">{remaining(row.ends_at)}</span></td><td>{row.reason}</td><td><div className="row-actions"><button className="secondary" onClick={()=>openEdit(row)}>Edit</button><button className="danger" onClick={()=>end(row)}>End</button></div></td></tr>)}</tbody></table></div>:<div className="empty-state"><h3>Nobody is on LOA right now</h3><p>Leave requests from Discord or + Add LOA will appear here.</p></div>}
@@ -415,6 +452,7 @@ const PERMISSION_DESCRIPTIONS: Record<string, string> = {
   'loa.read': 'View active and past leaves of absence for all members.',
   'loa.manage': 'Approve, create, amend, or terminate member leave of absence records.',
   'audit.read': 'Access the real-time operational audit log and delivery history.',
+  'meetings.manage': 'Read and approve the weekly meeting forms members submit.',
 };
 
 function SettingsPage({ me, stats, reload }: { me?: Row; stats?: Row; reload: () => void }) {
@@ -848,7 +886,8 @@ function CommandCenter({ path }: { path: string }) {
   else if(page==='Dashboard') content=<Dashboard stats={data.stats||{}}/>;
   else if(page==='Members') content=<MembersPage rows={data.members||[]} ranks={data.ranks||[]} onProfile={id=>navigate(`${CC}/members/${id}`)}/>;
   else if(page==='Tickets') content=<TicketsPage rows={data.tickets||[]} canAdmin={can('admin')} reload={reload}/>;
-  else if(page==='Blacklist') content=<BlacklistPage rows={data.blacklists||[]} reload={reloadAfterQueue}/>;
+  else if(page==='Blacklist') content=<BlacklistPage rows={data.blacklists||[]} members={data.members||[]} reload={reloadAfterQueue}/>;
+  else if(page==='Meetings') content=<MeetingFormsPage/>;
   else if(page==='LOA') content=<LOAPage rows={data.loas||[]} members={data.members||[]} reload={reloadAfterQueue}/>;
   else if(page==='Ranks') content=<RanksPage ranks={data.ranks||[]} roles={data.roles||[]} canEdit={can('admin')} reload={reload}/>;
   else if(page==='Discord Roles') content=<Table title="Synced Discord roles" rows={data.roles||[]} columns={['name','role_id','position','managed','is_rank','suggested']}/>;

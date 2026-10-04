@@ -257,3 +257,18 @@ async def import_blacklists(records: list[dict], actor_id: int) -> dict:
     result = {"found": len(records), "added": added, "updated": updated, "skipped": skipped}
     await log("blacklist_synced", actor_id, None, f"Blacklist synced from Discord: {added} added, {updated} updated, {skipped} skipped", new=result)
     return result
+
+
+async def claim_meeting_reminder(meeting_date: str) -> bool:
+    """Mark the reminder for `meeting_date` as sent. False if it was already claimed (no double DMs)."""
+    async with SessionLocal() as db:
+        await db.execute(text("SELECT pg_advisory_xact_lock(1516016434)"))
+        setting = await db.get(Setting, "meeting_reminder")
+        if setting and (setting.value or {}).get("last_sent") == meeting_date:
+            return False
+        if setting is None:
+            db.add(Setting(key="meeting_reminder", value={"last_sent": meeting_date}))
+        else:
+            setting.value = {"last_sent": meeting_date}
+        await db.commit()
+        return True

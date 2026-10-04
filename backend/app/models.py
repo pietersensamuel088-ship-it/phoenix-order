@@ -1,6 +1,6 @@
 import enum
-from datetime import datetime
-from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, JSON, String, Text, UniqueConstraint, func
+from datetime import date, datetime
+from sqlalchemy import BigInteger, Boolean, Date, DateTime, ForeignKey, Integer, JSON, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -156,4 +156,25 @@ class Ticket(Base):
     staff_notes: Mapped[str | None] = mapped_column(Text)
     messages: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class MeetingForm(Base):
+    """A member's pre-meeting form for one weekly meeting (one per member per meeting)."""
+    __tablename__ = "meeting_forms"
+    __table_args__ = (UniqueConstraint("meeting_date", "member_id", name="uq_meeting_form_member"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    meeting_date: Mapped[date] = mapped_column(Date, index=True)
+    member_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    attendance: Mapped[str] = mapped_column(String(10))  # yes | maybe | no
+    absence_reason: Mapped[str | None] = mapped_column(Text)
+    topics: Mapped[str | None] = mapped_column(Text)  # anything they want to bring up
+    suggestions: Mapped[str | None] = mapped_column(Text)
+    concerns: Mapped[str | None] = mapped_column(Text)  # issues or complaints, staff only
+    shoutouts: Mapped[str | None] = mapped_column(Text)  # members who deserve recognition
+    status: Mapped[str] = mapped_column(String(10), default="pending", server_default="pending", index=True)  # pending | approved | rejected
+    staff_note: Mapped[str | None] = mapped_column(Text)
+    reviewed_by: Mapped[int | None] = mapped_column(BigInteger)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())

@@ -1,0 +1,492 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Alert, Badge, Box, Button, Code, Group, List, NumberInput, Paper, ScrollArea, SegmentedControl, SimpleGrid, Slider,
+  Stack, Stepper, Switch, Tabs, Text, TextInput, Title,
+} from '@mantine/core';
+import {
+  LuBookOpen, LuCircleDollarSign, LuCopy, LuFileText, LuMapPin, LuPlay, LuRadar, LuRotateCcw, LuSquare,
+  LuSave, LuTriangleAlert, LuUserRound, LuUsers, LuVolume2,
+} from 'react-icons/lu';
+import { PageHeader } from '../../components';
+import { api, Row } from '../../api';
+import { notify, confirmAction } from '../../ui';
+import { AlertModule, SIT_BIND, TERRITORIES, clampTax, discordReport, roundNet, roundTotal, taxCut } from './engine';
+import {
+  FeedItem, canWatchFiles, copyGive, loadGangNames, loadMySits, pickConsoleLog, resetMySits, playAlert, primeAudio, resetRound, stopWatching, updateSettings,
+  useAlerts,
+} from './store';
+
+const GMOD_LOG = 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\GarrysMod\\garrysmod\\console.log';
+
+const moduleInfo: Record<AlertModule, { label: string; color: string; icon: React.ReactNode }> = {
+  scanner: { label: 'Base Scanner', color: 'cyan', icon: <LuRadar /> },
+  territory: { label: 'Territory', color: 'lime', icon: <LuMapPin /> },
+  payouts: { label: 'Payouts', color: 'yellow', icon: <LuCircleDollarSign /> },
+};
+
+async function copy(text: string, what = 'Copied to clipboard') {
+  try {
+    await navigator.clipboard.writeText(text);
+    notify.success(what);
+  } catch {
+    notify.error('Could not copy automatically — select the text and press Ctrl+C.');
+  }
+}
+
+const time = (ts: number) => new Date(ts).toLocaleTimeString([], { hour12: false });
+
+// ─────────── In-game name ───────────
+
+/** Raid kills are only kept when they involve whoever tripped a scanner or a gang member, known by these names. */
+function GameNameField({ me, onChanged }: { me: Row; onChanged: () => void }) {
+  const [value, setValue] = useState<string>(me.game_name || '');
+  const [busy, setBusy] = useState(false);
+  const saved = (me.game_name || '') === value.trim();
+  const save = async () => {
+    setBusy(true);
+    try {
+      await api('/member/game-name', { method: 'PUT', body: JSON.stringify({ game_name: value.trim() || null }) });
+      notify.success(value.trim() ? 'In-game name saved' : 'In-game name removed');
+      loadGangNames();
+      onChanged();
+    } catch (e) {
+      notify.error((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <Group align="flex-end" gap="sm" wrap="nowrap">
+    <TextInput
+      style={{ flex: 1 }}
+      maw={360}
+      label="Your in-game name"
+      description="Exactly as it shows in the kill feed, so raid kills involving you are logged"
+      placeholder="e.g. Lil Stick"
+      leftSection={<LuUserRound />}
+      value={value}
+      maxLength={100}
+      onChange={e => setValue(e.currentTarget.value)}
+    />
+    <Button variant="light" leftSection={<LuSave />} loading={busy} disabled={saved} onClick={save}>Save</Button>
+  </Group>;
+}
+
+// ─────────── Sit counter (staff) ───────────
+
+function SitCounter() {
+  const sits = useAlerts().sits;
+  useEffect(() => { loadMySits(); }, []);
+  const reset = async () => {
+    if (!await confirmAction({ title: 'Reset your sit counter?', message: 'Your count goes back to 0. It also resets by itself every Monday.', confirmLabel: 'Reset', danger: true })) return;
+    try { await resetMySits(); notify.success('Sit counter reset'); } catch (e) { notify.error((e as Error).message); }
+  };
+  return <Paper p="md" radius="md" mb="md">
+    <Group justify="space-between" wrap="wrap" gap="sm">
+      <Box maw={640}>
+        <Text fw={700}>Sit counter</Text>
+        <Text size="sm" c="dimmed">Paste this once in your Garry's Mod console (open it with <Code>~</Code>), then press <b>F9</b> every time you take a sit.
+          It only writes a note in your own console — nothing is sent in game — and the sit is added to your staff stats.</Text>
+        <Group gap="xs" mt="xs" wrap="nowrap">
+          <Code>{SIT_BIND}</Code>
+          <Button size="xs" variant="light" leftSection={<LuCopy />} onClick={() => copy(SIT_BIND, 'Bind copied — paste it in the game console')}>Copy</Button>
+        </Group>
+        <Text size="xs" c="dimmed" mt={4}>Want another key? Change F9 in the command. Pressing twice within 20 seconds counts once.
+          Only you can see your count; it restarts every Monday.</Text>
+      </Box>
+      <Stack align="center" gap={6}>
+        <Title order={2} ff="heading" fz={44} lh={1}>{sits}</Title>
+        <Text size="xs" c="dimmed" tt="uppercase">sits this week</Text>
+        <Button size="xs" variant="subtle" color="gray" leftSection={<LuRotateCcw />} onClick={reset} disabled={!sits}>Reset</Button>
+      </Stack>
+    </Group>
+  </Paper>;
+}
+
+// ─────────── Connection ───────────
+
+function ConnectionCard({ me, onChanged }: { me: Row; onChanged: () => void }) {
+  const s = useAlerts();
+  const live = s.status === 'live';
+  return <Paper p="md" radius="md" mb="md">
+    <Group justify="space-between" wrap="wrap" gap="sm">
+      <Group gap="sm" wrap="nowrap" miw={0}>
+        <Badge size="lg" variant="dot" color={live ? 'teal' : s.status === 'error' ? 'red' : 'gray'}>{s.statusText}</Badge>
+        {s.fileName && <Text size="sm" c="dimmed" truncate>{s.fileName} · {s.lines.toLocaleString()} new lines read</Text>}
+      </Group>
+      <Group gap="xs">
+        {live
+          ? <Button variant="default" leftSection={<LuSquare />} onClick={() => stopWatching()}>Stop</Button>
+          : <Button leftSection={<LuFileText />} onClick={pickConsoleLog} disabled={!canWatchFiles()}>Open console.log</Button>}
+        <Button variant="light" leftSection={<LuPlay />} onClick={() => { primeAudio(); playAlert('scanner', 'Alerts are working'); }}>Test sound</Button>
+      </Group>
+    </Group>
+    {!canWatchFiles() && <Alert color="red" variant="light" icon={<LuTriangleAlert />} mt="md" title="This browser can't watch files">
+      Open this page in <b>Google Chrome</b> or <b>Microsoft Edge</b> on your PC. Firefox, Safari and phones are not supported.
+    </Alert>}
+    <SimpleGrid cols={{ base: 1, sm: 2 }} mt="md" spacing="lg">
+      <Box>
+        <Text size="xs" c="dimmed" mb={6}>Volume</Text>
+        <Slider value={s.settings.volume} onChange={volume => updateSettings({ volume })} label={v => `${v}%`} thumbLabel="Volume" />
+      </Box>
+      <Group gap="lg" align="flex-end">
+        <Switch label="Voice announcements" checked={s.settings.voice} onChange={e => updateSettings({ voice: e.currentTarget.checked })} />
+        <Switch
+          label="Post my alerts to Discord"
+          description="Posted once, even when several members see it"
+          checked={s.settings.share}
+          onChange={e => updateSettings({ share: e.currentTarget.checked })}
+        />
+        <NumberInput
+          label="Cooldown (seconds)"
+          description="Same scanner / territory"
+          min={2} max={60} w={170} size="xs"
+          value={s.settings.cooldownSec}
+          onChange={v => updateSettings({ cooldownSec: Math.max(2, Number(v) || 10) })}
+        />
+      </Group>
+    </SimpleGrid>
+    <Box mt="md"><GameNameField key={me.game_name || ''} me={me} onChanged={onChanged} /></Box>
+  </Paper>;
+}
+
+function ModuleSwitch({ module }: { module: AlertModule }) {
+  const s = useAlerts();
+  return <Switch
+    size="md"
+    label="Alerts on"
+    checked={s.settings.enabled[module]}
+    onChange={e => updateSettings({ enabled: { ...s.settings.enabled, [module]: e.currentTarget.checked } })}
+  />;
+}
+
+function LastAlert({ item, empty }: { item?: FeedItem; empty: string }) {
+  return <Paper p="md" radius="md" withBorder>
+    <Text size="xs" c="dimmed" tt="uppercase" style={{ letterSpacing: 1 }}>Last alert</Text>
+    {item
+      ? <Group justify="space-between" mt={4}><Text fw={700}>{item.text}</Text><Text size="sm" c="dimmed">{time(item.ts)}</Text></Group>
+      : <Text size="sm" c="dimmed" mt={4}>{empty}</Text>}
+  </Paper>;
+}
+
+function ModuleFeed({ module }: { module: AlertModule }) {
+  const items = useAlerts().feed.filter(f => f.module === module || (module === 'scanner' && f.module === 'raid'));
+  if (!items.length) return null;
+  return <Stack gap={4} mt="md">
+    {items.slice(0, 15).map(f => <Group key={f.id} gap="sm" wrap="nowrap">
+      <Text size="xs" c="dimmed" ff="monospace">{time(f.ts)}</Text>
+      <Text size="sm" c={f.muted ? 'dimmed' : undefined}>{f.text}{f.muted && ' (muted)'}</Text>
+    </Group>)}
+  </Stack>;
+}
+
+// ─────────── Modules ───────────
+
+function ScannerTab() {
+  const s = useAlerts();
+  return <Stack>
+    <Group justify="space-between">
+      <Text c="dimmed" size="sm" maw={620}>Beeps and says which scanner tripped, then shows who did it and their job.
+        Kills in the 5 minutes after a trip that involve the intruder or a gang member are logged too, so staff can see how the raid went.</Text>
+      <ModuleSwitch module="scanner" />
+    </Group>
+    <LastAlert item={s.last.scanner} empty="No scanner trips yet — the next one will show up here." />
+    <Text size="xs" c="dimmed">Reacts to lines like <Code>Scanner 2 was tripped by John (Thief).</Code></Text>
+    <ModuleFeed module="scanner" />
+  </Stack>;
+}
+
+function TurfFights() {
+  const fights = useAlerts().turf;
+  if (!fights.length) return null;
+  return <Paper p="md" radius="md" withBorder>
+    <Text size="xs" c="dimmed" tt="uppercase" mb="sm" style={{ letterSpacing: 1 }}>Turf fights — kills involving the gang</Text>
+    <Stack gap="xs">
+      {fights.map(f => {
+        const live = Date.now() - f.last <= 5 * 60 * 1000;
+        return <Group key={f.start} justify="space-between" wrap="nowrap">
+          <Group gap="sm" wrap="nowrap">
+            <Text fw={700}>{f.name}</Text>
+            {live && <Badge size="xs" color="red" variant="filled">live</Badge>}
+            <Text size="xs" c="dimmed">since {time(f.start)}</Text>
+          </Group>
+          <Group gap="xs" wrap="nowrap">
+            <Badge color="teal" variant="light">{f.kills} kills</Badge>
+            <Badge color="red" variant="light">{f.deaths} deaths</Badge>
+          </Group>
+        </Group>;
+      })}
+    </Stack>
+    <Text size="xs" c="dimmed" mt="sm">Counts kills by and of members with a saved in-game name, for 5 minutes after each alert.</Text>
+  </Paper>;
+}
+
+function TerritoryTab() {
+  const s = useAlerts();
+  return <Stack>
+    <Group justify="space-between">
+      <Text c="dimmed" size="sm" maw={620}>Sounds a siren and announces which gang territory is being captured.</Text>
+      <ModuleSwitch module="territory" />
+    </Group>
+    <LastAlert item={s.last.territory} empty="No captures yet — the next attack will show up here." />
+    <TurfFights />
+    <Paper p="md" radius="md" withBorder>
+      <Text size="xs" c="dimmed" tt="uppercase" mb="sm" style={{ letterSpacing: 1 }}>Sound preview</Text>
+      <Group gap="xs">
+        {TERRITORIES.map(name => <Button key={name} size="xs" variant="default" leftSection={<LuVolume2 />}
+          onClick={() => { primeAudio(); playAlert('territory', `${name} is being captured`); }}>{name}</Button>)}
+      </Group>
+    </Paper>
+    <Text size="xs" c="dimmed">Reacts to <Code>Your gang territory Car Park is being captured!</Code></Text>
+    <ModuleFeed module="territory" />
+  </Stack>;
+}
+
+function PayoutsTab() {
+  const s = useAlerts();
+  const { round, settings } = s;
+  const rate = clampTax(settings.taxRate);
+  const total = roundTotal(round);
+  const net = roundNet(round, rate);
+  const paid = round.payouts.reduce((sum, p) => sum + p.amount, 0);
+  const presets = ['0', '5', '10', '15', '20'];
+
+  const reset = async () => {
+    if (await confirmAction({ title: 'Reset the payout round?', message: 'Clears the collected money, the payout list and the copied /give.', danger: true, confirmLabel: 'Reset' })) resetRound();
+  };
+
+  return <Stack>
+    <Group justify="space-between">
+      <Text c="dimmed" size="sm" maw={620}>Adds up what you withdraw from printers and bot racks, takes the tax cut and gives you one ready-to-paste <Code>/give</Code>.</Text>
+      <ModuleSwitch module="payouts" />
+    </Group>
+    <Alert color="yellow" variant="light" icon={<LuTriangleAlert />}>Press <b>Reset round</b> before you start collecting for a new round.</Alert>
+
+    <Paper p="md" radius="md" withBorder>
+      <Text size="xs" c="dimmed" tt="uppercase" mb="sm" style={{ letterSpacing: 1 }}>Tax cut — what the base keeps</Text>
+      <Group gap="sm">
+        <SegmentedControl
+          data={presets.map(v => ({ value: v, label: `${v}%` }))}
+          value={presets.includes(String(rate)) ? String(rate) : ''}
+          onChange={v => updateSettings({ taxRate: Number(v) })}
+        />
+        <NumberInput aria-label="Custom tax rate" placeholder="Custom" suffix="%" min={0} max={100} w={110}
+          value={rate || ''} onChange={v => updateSettings({ taxRate: clampTax(Number(v) || 0) })} />
+      </Group>
+    </Paper>
+
+    <Paper p="md" radius="md" withBorder>
+      <Text size="xs" c="dimmed" tt="uppercase" style={{ letterSpacing: 1 }}>Collected this player</Text>
+      <Title order={2} ff="heading" fz={44}>${total.toLocaleString()}</Title>
+      <Text size="sm" c="dimmed">
+        {round.withdrawals.length ? `${round.withdrawals.length} withdrawal${round.withdrawals.length === 1 ? '' : 's'}` : 'Nothing collected yet — withdraw from a printer or bot rack.'}
+        {rate > 0 && total > 0 && ` · ${rate}% tax keeps $${taxCut(total, rate).toLocaleString()} → player gets $${net.toLocaleString()}`}
+      </Text>
+      {round.copiedAmount && <Alert color="blue" variant="light" mt="sm">
+        Waiting for you to pay <b>${round.copiedAmount.toLocaleString()}</b> in game — the payment gets matched automatically.
+      </Alert>}
+      <Group mt="md" gap="sm">
+        <Code fz="md" px="sm" py={6}>/give {net}</Code>
+        <Button leftSection={<LuCopy />} disabled={net <= 0} onClick={() => copy(copyGive(), '/give command copied — now pay the player in game')}>Copy /give</Button>
+        <Button variant="default" leftSection={<LuRotateCcw />} onClick={reset}
+          disabled={!round.withdrawals.length && !round.payouts.length}>Reset round</Button>
+      </Group>
+    </Paper>
+
+    <Paper p="md" radius="md" withBorder>
+      <Group justify="space-between" mb="sm">
+        <Text size="xs" c="dimmed" tt="uppercase" style={{ letterSpacing: 1 }}>Paid this round</Text>
+        <Button size="xs" variant="light" leftSection={<LuCopy />} disabled={!round.payouts.length}
+          onClick={() => copy(discordReport(round.payouts), 'Report copied — paste it in the payout channel')}>Copy for Discord</Button>
+      </Group>
+      {round.payouts.length
+        ? <Stack gap={4}>
+          {[...round.payouts].reverse().map(p => <Group key={p.ts} justify="space-between" wrap="nowrap">
+            <Text size="sm"><Text span size="xs" c="dimmed" ff="monospace">{time(p.ts)}</Text> {p.name}</Text>
+            <Text size="sm" fw={700}>${p.amount.toLocaleString()} <Text span size="xs" c="dimmed">({p.tax}% tax)</Text></Text>
+          </Group>)}
+          <Text size="sm" c="dimmed" mt={4}>{round.payouts.length} payout{round.payouts.length === 1 ? '' : 's'} · total ${paid.toLocaleString()}</Text>
+        </Stack>
+        : <Text size="sm" c="dimmed">No payouts recorded yet.</Text>}
+    </Paper>
+    <ModuleFeed module="payouts" />
+  </Stack>;
+}
+
+const kindInfo: Record<string, { label: string; color: string }> = {
+  scanner: { label: 'Scanner', color: 'cyan' }, territory: { label: 'Territory', color: 'lime' }, payout: { label: 'Payout', color: 'yellow' },
+  raid: { label: 'Raid', color: 'red' },
+};
+
+/** What every member reported in the last 24 hours, merged the same way the bot posts it. */
+function TeamTab() {
+  const [rows, setRows] = useState<Row[] | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let alive = true;
+    const load = () => api('/member/game-alerts')
+      .then(data => { if (alive) { setRows(data); setError(''); } })
+      .catch(e => { if (alive) setError((e as Error).message); });
+    load();
+    const timer = setInterval(load, 15000);
+    return () => { alive = false; clearInterval(timer); };
+  }, []);
+  return <Stack>
+    <Text c="dimmed" size="sm">Alerts from every member in the last 24 hours. When several members see the same scanner trip or capture,
+      it is posted to Discord only once and everyone who saw it is listed here.</Text>
+    {error && <Alert color="red" variant="light">{error}</Alert>}
+    {rows === null && !error && <Text size="sm" c="dimmed">Loading…</Text>}
+    {rows?.length === 0 && <Text size="sm" c="dimmed">No team alerts in the last 24 hours.</Text>}
+    {rows?.map(r => <Paper key={r.id} p="sm" radius="md" withBorder>
+      <Group justify="space-between" wrap="nowrap" align="flex-start">
+        <Group gap="sm" wrap="nowrap" miw={0}>
+          <Badge size="sm" variant="light" color={kindInfo[r.kind]?.color || 'gray'}>{kindInfo[r.kind]?.label || r.kind}</Badge>
+          <Text size="sm" fw={600}>{r.text}</Text>
+        </Group>
+        <Text size="xs" c="dimmed" ff="monospace">{time(new Date(r.at).getTime())}</Text>
+      </Group>
+      <Text size="xs" c="dimmed" mt={4}>
+        Seen by {r.reporters.join(', ')} · {r.posted ? 'posted to Discord' : 'waiting for the bot'}
+      </Text>
+    </Paper>)}
+  </Stack>;
+}
+
+// ─────────── Guide ───────────
+
+function Guide({ me, onDone }: { me: Row; onDone: () => void }) {
+  const s = useAlerts();
+  const [step, setStep] = useState(0);
+  const supported = canWatchFiles();
+  const steps: { label: string; body: React.ReactNode }[] = [
+    {
+      label: 'Use Chrome or Edge',
+      body: <>
+        <Text size="sm">Alerts read your game's log file straight from your PC, which only works in <b>Google Chrome</b> or <b>Microsoft Edge</b> on a computer.</Text>
+        <Badge mt="sm" color={supported ? 'teal' : 'red'} variant="light">{supported ? 'This browser works ✓' : 'This browser is not supported'}</Badge>
+      </>,
+    },
+    {
+      label: 'Turn on the console log',
+      body: <List size="sm" type="ordered" spacing={4}>
+        <List.Item>Open <b>Steam → Library</b>.</List.Item>
+        <List.Item>Right-click <b>Garry's Mod → Properties…</b></List.Item>
+        <List.Item>In <b>Launch Options</b> type <Code>-condebug</Code> (keep anything already there, separated by a space).</List.Item>
+        <List.Item>Start (or restart) the game and join the server. The game now writes everything from chat and the console to <Code>console.log</Code>.</List.Item>
+      </List>,
+    },
+    {
+      label: 'Find console.log',
+      body: <>
+        <Text size="sm">The file is in your Garry's Mod folder, usually:</Text>
+        <Group gap="xs" mt="xs" wrap="nowrap">
+          <Code block style={{ flex: 1, overflowX: 'auto' }}>{GMOD_LOG}</Code>
+          <Button size="xs" variant="light" leftSection={<LuCopy />} onClick={() => copy(GMOD_LOG, 'Path copied')}>Copy</Button>
+        </Group>
+        <Text size="sm" c="dimmed" mt="xs">Installed somewhere else? In Steam right-click <b>Garry's Mod → Manage → Browse local files</b>, then open the <Code>garrysmod</Code> folder.
+          Tip: in the file picker you can paste the path into the address bar.</Text>
+      </>,
+    },
+    {
+      label: 'Save your in-game name',
+      body: <>
+        <Text size="sm">Type your name exactly as it appears in the kill feed and press <b>Save</b> (the field is in the box at the top).
+          When someone trips a scanner, kills involving you or other members are logged so staff can see how the raid went.
+          Kills between other players are ignored.</Text>
+        <Badge mt="sm" color={me.game_name ? 'teal' : 'yellow'} variant="light">{me.game_name ? `Saved: ${me.game_name}` : 'Not saved yet'}</Badge>
+      </>,
+    },
+    {
+      label: 'Connect the file',
+      body: <>
+        <Text size="sm">Click the button and pick <Code>console.log</Code>. If the browser asks, allow it to <b>view</b> the file.</Text>
+        <Group mt="sm">
+          <Button leftSection={<LuFileText />} onClick={pickConsoleLog} disabled={!supported || s.status === 'live'}>
+            {s.status === 'live' ? 'Connected ✓' : 'Open console.log'}
+          </Button>
+        </Group>
+        <Text size="sm" c="dimmed" mt="xs">Keep this tab open while you play. You can switch to other member pages, but closing or reloading the tab stops the alerts
+          — just open the file again.</Text>
+      </>,
+    },
+    {
+      label: 'Test and pick your alerts',
+      body: <List size="sm" type="ordered" spacing={4}>
+        <List.Item>Press <b>Test sound</b> at the top and set the volume. Turn <b>Voice announcements</b> off if you only want beeps.</List.Item>
+        <List.Item>Use the <b>Alerts on</b> switch in the Scanner, Territory and Payouts tabs to choose what you want.</List.Item>
+        <List.Item>Leave <b>Post my alerts to Discord</b> on: the bot posts your alerts in the Order's alert channels. If other members see the same
+          alert, it is still posted only once — check the <b>Team</b> tab.</List.Item>
+      </List>,
+    },
+    {
+      label: 'Do a payout round',
+      body: <List size="sm" type="ordered" spacing={4}>
+        <List.Item>In the <b>Payouts</b> tab press <b>Reset round</b> and pick the tax cut.</List.Item>
+        <List.Item>Withdraw a player's printers / bot racks in game — the money adds up automatically.</List.Item>
+        <List.Item>Press <b>Copy /give</b>, then pay that player in game with the copied amount.</List.Item>
+        <List.Item>The payment is matched and the player lands in the paid list. Repeat for the next player.</List.Item>
+        <List.Item>At the end press <b>Copy for Discord</b> and paste the report in the payout channel.</List.Item>
+      </List>,
+    },
+  ];
+  return <Paper p="lg" radius="md">
+    <Stepper active={step} onStepClick={setStep} orientation="vertical" size="sm">
+      {steps.map(st => <Stepper.Step key={st.label} label={st.label}>
+        <Box pt={4} pb="md">{st.body}</Box>
+      </Stepper.Step>)}
+    </Stepper>
+    <Group mt="md">
+      <Button variant="default" disabled={step === 0} onClick={() => setStep(step - 1)}>Back</Button>
+      {step < steps.length - 1
+        ? <Button onClick={() => setStep(step + 1)}>Next step</Button>
+        : <Button onClick={onDone}>Done — go to alerts</Button>}
+    </Group>
+  </Paper>;
+}
+
+// ─────────── Page ───────────
+
+const feedBadge: Record<FeedItem['module'], { label: string; color: string }> = {
+  ...moduleInfo, raid: { label: 'Raid kill', color: 'red' }, sit: { label: 'Sit', color: 'violet' }, system: { label: 'System', color: 'gray' },
+};
+
+function ActivityFeed() {
+  const feed = useAlerts().feed;
+  return <Paper p="md" radius="md" mt="md">
+    <Text size="xs" c="dimmed" tt="uppercase" mb="sm" style={{ letterSpacing: 1 }}>Activity</Text>
+    {feed.length
+      ? <ScrollArea.Autosize mah={260}>
+        <Stack gap={4}>
+          {feed.map(f => <Group key={f.id} gap="sm" wrap="nowrap" align="flex-start">
+            <Text size="xs" c="dimmed" ff="monospace" mt={2}>{time(f.ts)}</Text>
+            <Badge size="xs" variant="light" color={feedBadge[f.module].color} mt={3}>{feedBadge[f.module].label}</Badge>
+            <Text size="sm" c={f.muted ? 'dimmed' : undefined}>{f.text}</Text>
+          </Group>)}
+        </Stack>
+      </ScrollArea.Autosize>
+      : <Text size="sm" c="dimmed">Nothing yet. Connect your console.log to start.</Text>}
+  </Paper>;
+}
+
+export function AlertsPage({ me, onChanged }: { me: Row; onChanged: () => void }) {
+  const s = useAlerts();
+  const [tab, setTab] = useState<string | null>(s.status === 'live' ? 'scanner' : 'guide');
+  return <>
+    <PageHeader title="Game Alerts" subtitle="Base scanner, territory and payout alerts from your Garry's Mod console — right in your browser." />
+    <ConnectionCard me={me} onChanged={onChanged} />
+    <SitCounter />
+    <Tabs value={tab} onChange={setTab} keepMounted={false}>
+      <Tabs.List mb="md">
+        <Tabs.Tab value="guide" leftSection={<LuBookOpen />}>Setup guide</Tabs.Tab>
+        {(Object.keys(moduleInfo) as AlertModule[]).map(m => <Tabs.Tab key={m} value={m} leftSection={moduleInfo[m].icon}
+          rightSection={!s.settings.enabled[m] && <Badge size="xs" color="gray" variant="light">off</Badge>}>{moduleInfo[m].label}</Tabs.Tab>)}
+        <Tabs.Tab value="team" leftSection={<LuUsers />}>Team</Tabs.Tab>
+      </Tabs.List>
+      <Tabs.Panel value="guide"><Guide me={me} onDone={() => setTab('scanner')} /></Tabs.Panel>
+      <Tabs.Panel value="scanner"><ScannerTab /></Tabs.Panel>
+      <Tabs.Panel value="territory"><TerritoryTab /></Tabs.Panel>
+      <Tabs.Panel value="payouts"><PayoutsTab /></Tabs.Panel>
+      <Tabs.Panel value="team"><TeamTab /></Tabs.Panel>
+    </Tabs>
+    <ActivityFeed />
+  </>;
+}

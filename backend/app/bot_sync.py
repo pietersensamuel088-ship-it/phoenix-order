@@ -1,10 +1,11 @@
 """Database bridge used only by the Discord bot; it never contains web credentials."""
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from sqlalchemy import func, select, text
 from .db import SessionLocal
+from .game_alerts import CHANNEL_FIELDS
 from .permissions import granted_by_discord, rank_number, rank_position
-from .models import Announcement, ActionStatus, AuditLog, Blacklist, DiscordRole, Loa, ManagedAction, Member, Rank, Setting, Wheel
+from .models import Announcement, ActionStatus, AuditLog, Blacklist, DiscordRole, GameAlert, Loa, ManagedAction, Member, Rank, Setting, Wheel
 
 
 def member_payload(member) -> dict:
@@ -329,4 +330,28 @@ async def save_announcement_post(announcement_id: int, channel_key: str, channel
         db.add(AuditLog(action="announcement_posted", actor_id=actor_id, target_id=None, old_value=None,
                         new_value={"title": row.title, "channel": channel_label, "messages": len(message_ids), "edited": edited},
                         reason=f"{'Updated' if edited else 'Posted'} in Discord: {channel_label}"))
+        await db.commit()
+
+
+async def pending_game_alerts() -> list[dict]:
+    """Alerts members reported that are not in Discord yet. Stale ones are skipped: a late alarm is noise."""
+    async with SessionLocal() as db:
+        fresh = datetime.now(timezone.utc) - timedelta(minutes=10)
+        rows = (await db.scalars(select(GameAlert).where(GameAlert.kind.in_(list(CHANNEL_FIELDS)), GameAlert.posted_at.is_(None), GameAlert.attempts < 3, GameAlert.created_at >= fresh)
+                                 .order_by(GameAlert.id).with_for_update(skip_locked=True).limit(20))).all()
+        result = []
+        for row in rows:
+            row.attempts += 1
+            result.append({"id": row.id, "kind": row.kind, "details": row.details, "reporters": list(row.reporters), "created_at": row.created_at})
+        await db.commit()
+        return result
+
+
+async def finish_game_alert(alert_id: int, channel_id: int | None = None, message_id: int | None = None, error: str | None = None) -> None:
+    async with SessionLocal() as db:
+        row = await db.get(GameAlert, alert_id)
+        if row:
+            row.error = error
+            if not error:
+                row.posted_at, row.channel_id, row.message_id = datetime.now(timezone.utc), channel_id, message_id
         await db.commit()

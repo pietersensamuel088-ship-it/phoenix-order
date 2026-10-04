@@ -22,6 +22,7 @@ class Member(Base):
     status: Mapped[str | None] = mapped_column(String(16))  # online, idle, dnd, offline
     discord_roles: Mapped[list] = mapped_column(JSON, default=list)
     steam_id64: Mapped[str | None] = mapped_column(String(17), index=True)
+    game_name: Mapped[str | None] = mapped_column(String(100))  # in-game (RP) name, set on Member Panel → Game Alerts
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
 
@@ -183,3 +184,20 @@ class MeetingForm(Base):
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class GameAlert(Base):
+    """An in-game event reported by members (see game_alerts.py); the bot posts each one to Discord once."""
+    __tablename__ = "game_alerts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16), index=True)  # scanner | territory | payout
+    dedup_key: Mapped[str] = mapped_column(String(250), index=True)
+    details: Mapped[dict] = mapped_column(JSON, default=dict)
+    reporter_id: Mapped[int] = mapped_column(BigInteger)
+    reporters: Mapped[list] = mapped_column(JSON, default=list)  # everyone who saw it, first reporter included
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    channel_id: Mapped[int | None] = mapped_column(BigInteger)
+    message_id: Mapped[int | None] = mapped_column(BigInteger)
+    error: Mapped[str | None] = mapped_column(Text)

@@ -1,0 +1,198 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Avatar, Badge, Button, Grid, Group, Loader, Paper, SegmentedControl, Stack, Table, Text, Title, Tooltip } from '@mantine/core';
+import { LuRotateCcw } from 'react-icons/lu';
+import { api, Row } from '../api';
+import { confirmAction, notify } from '../ui';
+import { EmptyState, PageHeader as Header, Person, StatGrid } from '../components';
+
+// Command Center → Game Alerts: what members' game consoles reported, and how each raid on the base went.
+
+const RANGES = [{ value: '1', label: '24 hours' }, { value: '7', label: '7 days' }, { value: '30', label: '30 days' }];
+const OUTCOME_COLOR: Record<string, string> = { lost: 'red', defended: 'teal', fight: 'orange', no_kills: 'gray' };
+const time = (value: string) => new Date(value).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const day = (value: string) => new Date(value).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+
+function KillLine({ kill }: { kill: Row }) {
+  const color = kill.side === 'lost' ? 'red' : kill.side === 'won' ? 'teal' : 'dimmed';
+  const note = kill.side === 'lost' ? 'we lost someone' : kill.side === 'won' ? 'we got a kill' : 'unclear';
+  return <Group gap="sm" wrap="nowrap">
+    <Text size="xs" c="dimmed" ff="monospace">{time(kill.at)}</Text>
+    <Text size="sm" c={color === 'dimmed' ? 'dimmed' : undefined}>
+      <b>{kill.killer}</b>{kill.killer_ours && <Text span size="xs" c="ember"> (ours)</Text>} killed <b>{kill.victim}</b>
+      {kill.victim_ours && <Text span size="xs" c="ember"> (ours)</Text>}
+      {kill.weapon && <Text span size="xs" c="dimmed"> · {kill.weapon}</Text>}
+    </Text>
+    <Badge size="xs" variant="light" color={color === 'dimmed' ? 'gray' : color}>{note}</Badge>
+  </Group>;
+}
+
+function RaidCard({ raid }: { raid: Row }) {
+  const minutes = Math.max(1, Math.round((new Date(raid.end).getTime() - new Date(raid.start).getTime()) / 60000));
+  const turf = raid.type === 'turf';
+  return <Paper p="md" radius="md" withBorder>
+    <Group justify="space-between" wrap="wrap" gap="xs" mb="xs">
+      <Group gap="sm">
+        <Badge color={OUTCOME_COLOR[raid.outcome]} variant="filled">{raid.outcome_label}</Badge>
+        <Text fw={700}>{turf ? raid.territory : raid.intruders.join(', ')}</Text>
+        {turf && <Text size="sm" c="dimmed">{raid.alerts} capture alert{raid.alerts === 1 ? '' : 's'}</Text>}
+        {(raid.won > 0 || raid.lost > 0) && <Group gap={4}>
+          <Badge size="sm" color="teal" variant="light">{raid.won} kills</Badge>
+          <Badge size="sm" color="red" variant="light">{raid.lost} deaths</Badge>
+        </Group>}
+      </Group>
+      <Text size="sm" c="dimmed">{day(raid.start)} · {time(raid.start)} · {minutes} min</Text>
+    </Group>
+    <Stack gap={4}>
+      {(raid.trips || []).map((trip: Row, i: number) => <Group key={`t${i}`} gap="sm" wrap="nowrap">
+        <Text size="xs" c="dimmed" ff="monospace">{time(trip.at)}</Text>
+        <Text size="sm">Scanner {trip.num} tripped by <b>{trip.who}</b>{trip.job && <Text span size="xs" c="dimmed"> ({trip.job})</Text>}</Text>
+      </Group>)}
+      {raid.kills.map((kill: Row, i: number) => <KillLine key={`k${i}`} kill={kill} />)}
+      {!raid.kills.length && <Text size="xs" c="dimmed">No kills involving us were seen{turf ? ' during the capture' : ' after the trips'}.</Text>}
+    </Stack>
+    <Group gap={6} mt="sm">
+      <Text size="xs" c="dimmed">Seen by</Text>
+      <Avatar.Group spacing="xs">
+        {raid.reporters.slice(0, 8).map((p: Row) => <Tooltip key={p.discord_id} label={p.name} withArrow>
+          <Avatar src={p.avatar_url || null} size={22} radius="xl" alt={p.name} />
+        </Tooltip>)}
+      </Avatar.Group>
+      {raid.reporters.length > 8 && <Text size="xs" c="dimmed">+{raid.reporters.length - 8}</Text>}
+    </Group>
+  </Paper>;
+}
+
+/** Alerts each member reported this week. Restarts every Monday; admins can reset it sooner. */
+function WeeklyCounters({ canReset }: { canReset: boolean }) {
+  const [data, setData] = useState<Row>();
+  const load = () => api('/game-alerts/counters').then(setData).catch((e: Error) => notify.error(e.message));
+  useEffect(() => { load(); }, []);
+  const reset = async () => {
+    if (!await confirmAction({ title: 'Reset the weekly counters?', message: 'Everyone starts from 0 again. Raids, turf fights and alert history are kept.', confirmLabel: 'Reset', danger: true })) return;
+    try { await api('/game-alerts/counters/reset', { method: 'POST' }); notify.success('Counters reset'); load(); } catch (e) { notify.error((e as Error).message); }
+  };
+  return <Paper p="md" radius="md">
+    <Group justify="space-between" mb="sm">
+      <Title order={4} tt="uppercase">This week</Title>
+      {canReset && <Button size="xs" variant="subtle" color="gray" leftSection={<LuRotateCcw />} onClick={reset}>Reset</Button>}
+    </Group>
+    {!data ? <Loader size="xs" /> : data.people.length
+      ? <Table>
+        <Table.Thead><Table.Tr><Table.Th>Member</Table.Th><Table.Th ta="right">Alerts</Table.Th><Table.Th ta="right">Kills seen</Table.Th></Table.Tr></Table.Thead>
+        <Table.Tbody>
+          {data.people.map((p: Row) => <Table.Tr key={p.discord_id}>
+            <Table.Td><Person avatar={p.avatar_url} name={p.name} size={24} /></Table.Td>
+            <Table.Td ta="right">{p.reports - p.kill}</Table.Td>
+            <Table.Td ta="right">{p.kill}</Table.Td>
+          </Table.Tr>)}
+        </Table.Tbody>
+      </Table>
+      : <Text size="sm" c="dimmed">Nothing reported since {new Date(data.since).toLocaleString()}.</Text>}
+    {data && <Text size="xs" c="dimmed" mt="sm">Counting since {new Date(data.since).toLocaleString()} · next automatic reset {new Date(data.next_reset).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short' })}</Text>}
+  </Paper>;
+}
+
+export function GameAlertsPage({ canReset = false }: { canReset?: boolean }) {
+  const [days, setDays] = useState('7');
+  const [data, setData] = useState<Row>();
+  const latest = useRef(0);
+
+  useEffect(() => {
+    const load = async () => {
+      const request = ++latest.current;
+      try {
+        const value = await api(`/game-alerts/overview?days=${days}`);
+        if (request === latest.current) setData(value);
+      } catch (e) {
+        if (request === latest.current) notify.error((e as Error).message);
+      }
+    };
+    load();
+    const timer = setInterval(load, 30000);
+    return () => { clearInterval(timer); latest.current++; };
+  }, [days]);
+
+  const range = <SegmentedControl data={RANGES} value={days} onChange={setDays} />;
+  if (!data) return <>
+    <Header title="Game Alerts" subtitle="Scanner trips, raids and captures reported from members' game consoles." actions={range} />
+    <Group gap="sm"><Loader size="sm" /><Text c="dimmed">Loading alerts…</Text></Group>
+  </>;
+
+  return <>
+    <Header title="Game Alerts" subtitle="Scanner trips, raids and captures reported from members' game consoles." actions={range} />
+    <StatGrid stats={[
+      { label: 'Scanner trips', value: data.totals.scanner },
+      { label: 'Raids', value: data.raids.length },
+      { label: 'We got killed', value: data.outcomes.lost },
+      { label: 'Defended', value: data.outcomes.defended },
+      { label: 'Fights', value: data.outcomes.fight },
+      { label: 'Territory captures', value: data.totals.territory },
+    ]} />
+
+    <Grid gap="lg">
+      <Grid.Col span={{ base: 12, lg: 8 }}>
+        <Title order={3} tt="uppercase" mb="sm">Raids</Title>
+        <Text size="sm" c="dimmed" mb="md">
+          A raid is a scanner trip plus everything that followed within 5 minutes. Kills are matched on members' saved in-game names,
+          and whoever tripped a scanner counts as an intruder. Only we lost people: <b>we got killed</b>; only they did: <b>defended</b>;
+          both: <b>fight</b>.
+        </Text>
+        {data.raids.length
+          ? <Stack gap="sm">{data.raids.map((raid: Row) => <RaidCard key={raid.start} raid={raid} />)}</Stack>
+          : <EmptyState title="No raids">No scanner trips were reported in this period.</EmptyState>}
+
+        <Title order={3} tt="uppercase" mt="xl" mb="sm">Turf fights</Title>
+        <Text size="sm" c="dimmed" mb="md">
+          A turf fight is a territory capture alert plus the kills involving members in the 5 minutes after each alert.
+          {' '}{data.turf.fights} fights · <Text span c="teal" fw={700}>{data.turf.won} kills</Text> · <Text span c="red" fw={700}>{data.turf.lost} deaths</Text>
+        </Text>
+        {data.turf_fights.length
+          ? <Stack gap="sm">{data.turf_fights.map((fight: Row) => <RaidCard key={`${fight.territory}${fight.start}`} raid={fight} />)}</Stack>
+          : <EmptyState title="No turf fights">No territory captures were reported in this period.</EmptyState>}
+      </Grid.Col>
+
+      <Grid.Col span={{ base: 12, lg: 4 }}>
+      <Stack gap="lg">
+        <Paper p="md" radius="md">
+          <Title order={4} tt="uppercase" mb="sm">Who raids us</Title>
+          {data.intruders.length
+            ? <Table>
+              <Table.Thead><Table.Tr><Table.Th>Player</Table.Th><Table.Th ta="right">Trips</Table.Th><Table.Th ta="right">Kills</Table.Th><Table.Th ta="right">Died</Table.Th></Table.Tr></Table.Thead>
+              <Table.Tbody>
+                {data.intruders.map((p: Row) => <Table.Tr key={p.name}>
+                  <Table.Td><Text size="sm" fw={600}>{p.name}</Text></Table.Td>
+                  <Table.Td ta="right">{p.trips}</Table.Td>
+                  <Table.Td ta="right" c={p.kills ? 'red' : undefined}>{p.kills}</Table.Td>
+                  <Table.Td ta="right" c={p.deaths ? 'teal' : undefined}>{p.deaths}</Table.Td>
+                </Table.Tr>)}
+              </Table.Tbody>
+            </Table>
+            : <Text size="sm" c="dimmed">Nobody tripped a scanner.</Text>}
+        </Paper>
+
+        <WeeklyCounters canReset={canReset} />
+
+        <Paper p="md" radius="md">
+          <Title order={4} tt="uppercase" mb="sm">Top reporters</Title>
+          {data.reporters.length
+            ? <Stack gap="xs">{data.reporters.map((p: Row) => <Group key={p.discord_id} justify="space-between" wrap="nowrap">
+              <Person avatar={p.avatar_url} name={p.name} size={28} />
+              <Badge variant="light" color="gray">{p.reports}</Badge>
+            </Group>)}</Stack>
+            : <Text size="sm" c="dimmed">No member reported anything yet.</Text>}
+        </Paper>
+
+        <Paper p="md" radius="md">
+          <Title order={4} tt="uppercase" mb="sm">Territory captures</Title>
+          {data.territories.length
+            ? <Stack gap={4}>{data.territories.map((t: Row) => <Group key={t.name} justify="space-between">
+              <Text size="sm">{t.name}</Text><Badge variant="light" color="lime">{t.captures}</Badge>
+            </Group>)}</Stack>
+            : <Text size="sm" c="dimmed">No captures.</Text>}
+          <Text size="xs" c="dimmed" mt="sm">{data.totals.payout} payouts recorded · ${data.payout_total.toLocaleString()} paid</Text>
+        </Paper>
+      </Stack>
+      </Grid.Col>
+    </Grid>
+  </>;
+}

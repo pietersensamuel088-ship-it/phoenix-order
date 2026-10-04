@@ -1,0 +1,201 @@
+import React from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { screen } from '@testing-library/react';
+import { renderWithProviders } from './render';
+import { applyPayment, discordReport, emptyRound, giveCommand, parseLine, reportBody, roundNet } from '../member/alerts/engine';
+import { copyGive, getAlertsState, handleLine, loadGangNames, resetForTests, updateSettings } from '../member/alerts/store';
+import { AlertsPage } from '../member/alerts';
+import { GameAlertsPage } from '../pages/game-alerts';
+
+const api = vi.hoisted(() => vi.fn());
+vi.mock('../api', async importOriginal => ({ ...(await importOriginal<object>()), api }));
+
+describe('parseLine', () => {
+  it('reads scanner trips', () => {
+    expect(parseLine('Scanner 2 was tripped by John Doe (Thief).')).toEqual({ kind: 'scanner', num: '2', who: 'John Doe', job: 'Thief' });
+  });
+  it('ignores ghost scanner trips (no name)', () => {
+    expect(parseLine('Scanner 1 was tripped.')).toBeNull();
+    expect(parseLine('Scanner 2 was tripped by Big Mike (G7 is dead!).')).toEqual({ kind: 'scanner', num: '2', who: 'Big Mike', job: 'G7 is dead!' });
+  });
+  it('reads territory captures', () => {
+    expect(parseLine('Your gang territory Car Park is being captured!')).toEqual({ kind: 'territory', name: 'Car Park' });
+  });
+  it('reads printer and bot rack withdrawals', () => {
+    expect(parseLine('[Printer] You withdrew $12,500')).toEqual({ kind: 'withdrawal', amount: 12500, src: 'printer' });
+    expect(parseLine('[DarkRP] +3,000$')).toEqual({ kind: 'withdrawal', amount: 3000, src: 'bot' });
+  });
+  it('reads payments and tips', () => {
+    expect(parseLine('[DarkRP] You gave Lil Stick $9000')).toEqual({ kind: 'payment', name: 'Lil Stick', amount: 9000, tip: false });
+    expect(parseLine('[DarkRP] You have donated $500 to Bob!')).toEqual({ kind: 'payment', name: 'Bob', amount: 500, tip: true });
+  });
+  it('reads kills, with or without a colour code', () => {
+    expect(parseLine('^3Big Mike killed Lil Stick using m9k_ak47')).toEqual({ kind: 'kill', killer: 'Big Mike', victim: 'Lil Stick', weapon: 'm9k_ak47' });
+  });
+  it('ignores everything else', () => {
+    expect(parseLine('Hello world')).toBeNull();
+    expect(parseLine('[Printer] You withdrew $0')).toBeNull();
+  });
+});
+
+describe('payout round', () => {
+  const round = { ...emptyRound(), withdrawals: [{ ts: 1, amount: 10000, src: 'printer' as const }, { ts: 2, amount: 2555, src: 'bot' as const }] };
+
+  it('takes the tax cut, rounded down', () => {
+    expect(roundNet(round, 10)).toBe(12555 - 1255);
+    expect(giveCommand(round, 0)).toBe('/give 12555');
+  });
+  it('only records a payment matching the copied amount', () => {
+    expect(applyPayment(round, 'Bob', 100, 0).result).toBe('no-copy');
+    const copied = { ...round, copiedAmount: 12555 };
+    expect(applyPayment(copied, 'Bob', 100, 0).result).toBe('mismatch');
+    const ok = applyPayment(copied, 'Bob', 12555, 0, 5);
+    expect(ok.result).toBe('recorded');
+    expect(ok.round).toEqual({ withdrawals: [], copiedAmount: null, payouts: [{ ts: 5, name: 'Bob', amount: 12555, tax: 0 }] });
+  });
+  it('builds a Discord report', () => {
+    expect(discordReport([])).toBe('');
+    const text = discordReport([{ ts: 1, name: 'Bob', amount: 1000, tax: 10 }]);
+    expect(text).toContain('1 PLAYER');
+    expect(text).toContain('Bob');
+    expect(text.startsWith('```ansi')).toBe(true);
+  });
+  it('builds the report sent to the server', () => {
+    expect(reportBody({ kind: 'payment', name: 'Bob', amount: 900, tip: true }, 10)).toEqual({ kind: 'payout', name: 'Bob', amount: 900, tax: 10, tip: true });
+    expect(reportBody({ kind: 'withdrawal', amount: 5, src: 'bot' })).toBeNull();
+  });
+});
+
+const flush = () => new Promise(resolve => setTimeout(resolve));
+
+describe('alerts store', () => {
+  beforeEach(() => { localStorage.clear(); resetForTests(); api.mockReset(); api.mockResolvedValue({ id: 1, duplicate: false }); });
+
+  it('reports alerts to the server, even when the local sound is off', async () => {
+    updateSettings({ enabled: { scanner: false, territory: true, payouts: true } });
+    handleLine('Scanner 3 was tripped by A (Cop).');
+    expect(api).toHaveBeenCalledWith('/member/game-alerts', { method: 'POST', body: JSON.stringify({ kind: 'scanner', num: '3', who: 'A', job: 'Cop' }) });
+  });
+
+  it('says when another member already posted the alert', async () => {
+    api.mockResolvedValue({ id: 1, duplicate: true });
+    handleLine('Your gang territory Beach is being captured!');
+    await flush();
+    expect(getAlertsState().feed[0].text).toBe('Territory alert was already posted to Discord — not posted twice.');
+  });
+
+  it('only reports kills right after a trip that involve the intruder or a gang member', async () => {
+    vi.useFakeTimers();
+    try {
+      api.mockResolvedValueOnce(['our guy']);
+      await loadGangNames();
+      api.mockResolvedValue({ id: 1, duplicate: false });
+      handleLine('A killed B using weapon_crowbar');
+      expect(api).toHaveBeenCalledTimes(1);  // only the name list: no trip yet
+      handleLine('Scanner 1 was tripped by A (Thief).');
+      api.mockClear();
+      handleLine('A killed B using weapon_crowbar');             // by the intruder
+      handleLine('Random killed Stranger using weapon_crowbar');  // nothing to do with us: dropped
+      handleLine('Someone killed Our Guy using weapon_crowbar');  // a gang member died
+      expect(api.mock.calls.map(c => JSON.parse(c[1].body).victim)).toEqual(['B', 'Our Guy']);
+      expect(api).toHaveBeenCalledWith('/member/game-kills', { method: 'POST', body: JSON.stringify({ killer: 'A', victim: 'B', weapon: 'weapon_crowbar' }) });
+      expect(getAlertsState().feed[0]).toMatchObject({ module: 'raid', text: 'Someone killed Our Guy (weapon_crowbar)' });
+      vi.advanceTimersByTime(6 * 60 * 1000);
+      api.mockClear();
+      handleLine('A killed C using weapon_crowbar');
+      expect(api).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('counts kills involving members during a turf fight', async () => {
+    api.mockResolvedValueOnce(['our guy']);
+    await loadGangNames();
+    api.mockResolvedValue({ id: 1, duplicate: false });
+    handleLine('Random killed Stranger using weapon_crowbar');  // no fight yet
+    handleLine('Your gang territory Car Park is being captured!');
+    handleLine('Our Guy killed Enemy using m9k_ak47');
+    handleLine('Enemy killed Our Guy using m9k_ak47');
+    handleLine('Enemy killed Stranger using m9k_ak47');  // not about us: ignored
+    handleLine('Your gang territory Car Park is being captured!');  // same fight continues
+    expect(getAlertsState().turf).toMatchObject([{ name: 'Car Park', kills: 1, deaths: 1 }]);
+    expect(api.mock.calls.filter(c => c[0] === '/member/game-kills')).toHaveLength(2);
+  });
+
+  it('counts a sit when the staff keybind marker shows up', async () => {
+    handleLine('PO_SIT_TAKEN');
+    handleLine('Someone said PO_SIT_TAKEN in chat');  // only the bare marker counts
+    await flush();
+    expect(api.mock.calls).toEqual([['/member/sits', { method: 'POST' }]]);
+    expect(getAlertsState().sits).toBe(1);
+  });
+
+  it('does not report when sharing is off', () => {
+    updateSettings({ share: false });
+    handleLine('Your gang territory Beach is being captured!');
+    expect(api).not.toHaveBeenCalled();
+  });
+
+  it('logs alerts and applies the cooldown per scanner', () => {
+    handleLine('Scanner 1 was tripped by A (Cop).');
+    handleLine('Scanner 1 was tripped by A (Cop).');
+    handleLine('Scanner 2 was tripped by B (Cop).');
+    const scanner = getAlertsState().feed.filter(f => f.module === 'scanner');
+    expect(scanner).toHaveLength(2);
+    expect(getAlertsState().last.scanner?.text).toBe('Scanner 2 tripped by B (Cop)');
+  });
+
+  it('marks alerts from a switched-off module as muted', () => {
+    updateSettings({ enabled: { scanner: true, territory: false, payouts: true } });
+    handleLine('Your gang territory Beach is being captured!');
+    expect(getAlertsState().feed[0]).toMatchObject({ module: 'territory', muted: true });
+    expect(getAlertsState().last.territory).toBeUndefined();
+  });
+
+  it('runs a full payout round', () => {
+    updateSettings({ taxRate: 10 });
+    handleLine('[Printer] You withdrew $10,000');
+    expect(copyGive()).toBe('/give 9000');
+    handleLine('[DarkRP] You gave Bob $9000');
+    const { round } = getAlertsState();
+    expect(round.payouts).toMatchObject([{ name: 'Bob', amount: 9000, tax: 10 }]);
+    expect(round.withdrawals).toEqual([]);
+    expect(JSON.parse(localStorage.getItem('po.alerts')!).round.payouts).toHaveLength(1);
+  });
+});
+
+describe('AlertsPage', () => {
+  beforeEach(() => { localStorage.clear(); resetForTests(); api.mockResolvedValue([]); });
+
+  it('opens on the setup guide and warns about unsupported browsers', () => {
+    renderWithProviders(<AlertsPage me={{ discord_id: '1', game_name: null }} onChanged={() => {}} />);
+    expect(screen.getByText('Turn on the console log')).toBeInTheDocument();
+    expect(screen.getByText("This browser can't watch files")).toBeInTheDocument();
+  });
+});
+
+describe('GameAlertsPage (staff)', () => {
+  it('shows each raid with its outcome and kills', async () => {
+    const at = '2026-10-04T20:00:00Z';
+    const overview = {
+      days: 7, totals: { scanner: 1, territory: 0, payout: 0, kill: 1, raid: 0 }, payout_total: 0,
+      outcomes: { lost: 1, defended: 0, fight: 0, no_kills: 0 }, reporters: [], territories: [],
+      turf: { fights: 0, won: 0, lost: 0 }, turf_fights: [],
+      intruders: [{ name: 'Raider', trips: 1, kills: 1, deaths: 0 }],
+      raids: [{
+        type: 'raid', won: 0, lost: 1, start: at, end: at, outcome: 'lost', outcome_label: 'We got killed', intruders: ['Raider'], reporters: [],
+        trips: [{ num: '2', who: 'Raider', job: 'Thief', at }],
+        kills: [{ killer: 'Raider', victim: 'Our Guy', weapon: 'm9k_ak47', side: 'lost', killer_ours: false, victim_ours: true, at }],
+      }],
+    };
+    const counters = { since: at, next_reset: at, people: [{ discord_id: '2', name: 'Officer', reports: 3, kill: 1 }] };
+    api.mockImplementation(async (path: string) => path === '/game-alerts/counters' ? counters : overview);
+    renderWithProviders(<GameAlertsPage canReset />);
+    expect(await screen.findByText('we lost someone')).toBeInTheDocument();
+    expect(screen.getAllByText('We got killed')).toHaveLength(2);  // stat label + the raid's badge
+    expect(api).toHaveBeenCalledWith('/game-alerts/overview?days=7');
+    expect(await screen.findByText('Officer')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reset' })).toBeInTheDocument();
+  });
+});

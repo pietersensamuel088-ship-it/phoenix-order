@@ -1,0 +1,159 @@
+"""Game alerts reported from members' Garry's Mod console logs (Member Panel → Game Alerts).
+
+Several members usually see the same in-game event at once, so reports are merged: the first
+report inside a short window is posted to Discord by the bot, later ones only add their reporter.
+
+Kills are only kept when they happen in the minutes after a scanner trip or a territory alert and
+involve someone who tripped a scanner or a gang member (by in-game name). They are never posted;
+staff see them grouped into raids and turf fights (Command Center → Game Alerts).
+"""
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+KINDS = ("scanner", "territory", "payout", "kill", "sit", "raid")
+# Seconds during which the same event counts as one alert. A sit is a staff keybind press: a double press is one sit.
+# A raid alert (a scanner tripper killed a member) posts once per raider per raid.
+WINDOWS = {"scanner": 60, "territory": 180, "payout": 15, "kill": 10, "sit": 20, "raid": 300}
+# Alerts and kills closer together than this belong to the same raid or turf fight.
+RAID_GAP = timedelta(minutes=5)
+# Bot config field / Command Center channel setting each posted kind goes to (kills are not posted).
+CHANNEL_FIELDS = {"scanner": "scanner_alert_channel_id", "territory": "territory_alert_channel_id", "payout": "payout_alert_channel_id",
+                  "raid": "raid_alert_channel_id"}
+
+
+def details(kind: str, num: str | None, who: str | None, job: str | None, name: str | None, amount: int | None, tax: float, tip: bool,
+            victim: str | None = None, weapon: str | None = None) -> dict:
+    """The fields stored for each kind; raises ValueError when a required one is missing."""
+    if kind == "sit":
+        return {}
+    if kind in ("kill", "raid"):
+        if not who or not victim: raise ValueError("A kill needs the killer and the victim")
+        return {"killer": who.strip(), "victim": victim.strip(), "weapon": (weapon or "").strip()}
+    if kind == "scanner":
+        if not num or not who: raise ValueError("A scanner alert needs the scanner number and who tripped it")
+        return {"num": num, "who": who.strip(), "job": (job or "").strip()}
+    if kind == "territory":
+        if not name: raise ValueError("A territory alert needs the territory name")
+        return {"name": name.strip()}
+    if not name or not amount: raise ValueError("A payout alert needs the player and the amount")
+    return {"name": name.strip(), "amount": amount, "tax": tax, "tip": tip}
+
+
+def dedup_key(kind: str, info: dict, reporter_id: int) -> str:
+    """Same key = same in-game event. Payouts and sits are personal, so only one member's repeats merge."""
+    if kind == "sit":
+        return f"sit:{reporter_id}"
+    if kind == "raid":
+        return f"raid:{info['killer'].casefold()}"
+    if kind == "scanner":
+        return f"scanner:{info['num']}:{info['who'].casefold()}"
+    if kind == "territory":
+        return f"territory:{info['name'].casefold()}"
+    if kind == "kill":
+        return f"kill:{info['killer'].casefold()}:{info['victim'].casefold()}:{info['weapon'].casefold()}"
+    return f"payout:{reporter_id}:{info['name'].casefold()}:{info['amount']}"
+
+
+def summary(kind: str, info: dict) -> str:
+    if kind == "sit":
+        return "Sit taken"
+    if kind == "raid":
+        return f"RAID: {info['killer']} killed {info['victim']}"
+    if kind == "scanner":
+        return f"Scanner {info['num']} tripped by {info['who']}" + (f" ({info['job']})" if info.get("job") else "")
+    if kind == "territory":
+        return f"{info['name']} is being captured"
+    if kind == "kill":
+        return f"{info['killer']} killed {info['victim']}" + (f" using {info['weapon']}" if info.get("weapon") else "")
+    return f"Payout to {info['name']}: ${info['amount']:,}" + (f" · {info['tax']:g}% tax" if info.get("tax") else "")
+
+
+OUTCOMES = {
+    "lost": "We got killed",   # only our side lost people
+    "defended": "Defended",    # only the other side died
+    "fight": "Fight",          # both sides lost someone
+    "no_kills": "No kills",
+}
+
+
+def kill_side(killer: str, victim: str, intruders: set[str], members: set[str]) -> str:
+    """"lost" = one of ours died, "won" = we killed one of them, "other" = can't tell. Names are casefolded.
+
+    Gang members are known by the in-game names they saved; whoever tripped a scanner is an intruder.
+    """
+    killer_ours, victim_ours = killer in members, victim in members
+    if victim_ours != killer_ours:
+        return "lost" if victim_ours else "won"
+    if not victim_ours:  # neither is a known member: fall back on who tripped the scanners
+        if (killer in intruders) != (victim in intruders):
+            return "lost" if killer in intruders else "won"
+    return "other"
+
+
+def fights(events: list[dict], members: frozenset[str] | set[str] = frozenset()) -> list[dict]:
+    """Group alerts and the kills around them into fights, newest first.
+
+    `events` are {"kind", "details", "at", "reporters"}; `members` are the gang's casefolded in-game names.
+    A scanner trip starts a raid, a territory alert starts a turf fight for that territory; each keeps going
+    while its own alerts or kills follow within RAID_GAP. A kill joins the fight that was active most recently.
+    """
+    result: list[dict] = []
+    raid: dict | None = None
+    turfs: dict[str, dict] = {}
+    active = lambda fight, at: fight is not None and at - fight["end"] <= RAID_GAP
+    for event in sorted(events, key=lambda e: e["at"]):
+        at, kind, info = event["at"], event["kind"], event["details"]
+        if kind == "scanner":
+            if not active(raid, at):
+                raid = {"type": "raid", "start": at, "end": at, "trips": [], "kills": [], "reporters": []}
+                result.append(raid)
+            fight = raid
+            fight["trips"].append({**info, "at": at})
+        elif kind == "territory":
+            key = info["name"].casefold()
+            fight = turfs.get(key)
+            if not active(fight, at):
+                fight = turfs[key] = {"type": "turf", "territory": info["name"], "start": at, "end": at, "alerts": 0, "kills": [], "reporters": []}
+                result.append(fight)
+            fight["alerts"] += 1
+        elif kind == "kill":
+            candidates = [f for f in (raid, *turfs.values()) if active(f, at)]
+            if not candidates:
+                continue  # a kill outside any raid or turf fight is not ours to count
+            fight = max(candidates, key=lambda f: f["end"])
+            fight["kills"].append({**info, "at": at})
+        else:
+            continue
+        fight["end"] = at
+        fight["reporters"] += [r for r in event["reporters"] if r not in fight["reporters"]]
+    for fight in result:
+        intruders: dict[str, str] = {}
+        for trip in fight.get("trips", []):
+            intruders.setdefault(trip["who"].casefold(), trip["who"])
+        fight["intruders"] = list(intruders.values())
+        for kill in fight["kills"]:
+            kill["side"] = kill_side(kill["killer"].casefold(), kill["victim"].casefold(), set(intruders), members)
+        fight["won"] = sum(1 for k in fight["kills"] if k["side"] == "won")
+        fight["lost"] = sum(1 for k in fight["kills"] if k["side"] == "lost")
+        fight["outcome"] = "fight" if fight["won"] and fight["lost"] else "lost" if fight["lost"] else "defended" if fight["won"] else "no_kills"
+    return result[::-1]
+
+
+
+# --- weekly counters ------------------------------------------------------------------------
+# Per-person alert counts run from Monday 00:00, or from the last reset by an admin if that is later.
+# Sits are a personal tool for server staff work (not a gang stat): each person sees and resets only
+# their own. Nothing is deleted: raids and turf fights keep their full history.
+COUNTER_TZ = ZoneInfo("Africa/Johannesburg")  # the gang's timezone, same as the meeting schedule
+COUNTED = ("scanner", "territory", "payout", "kill")
+
+
+def week_start(now: datetime) -> datetime:
+    local = now.astimezone(COUNTER_TZ)
+    monday = (local - timedelta(days=local.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
+    return monday.astimezone(timezone.utc)
+
+
+def counter_start(now: datetime, reset_at: datetime | None) -> datetime:
+    start = week_start(now)
+    return max(start, reset_at) if reset_at else start

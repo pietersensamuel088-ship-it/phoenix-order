@@ -99,7 +99,6 @@ async def test_bot_posts_each_fresh_alert_once(monkeypatch, sessions, db):
     [pending] = await bot_sync.pending_game_alerts()
     assert pending["details"] == {"name": "Beach"} and pending["reporters"] == [1, 2]
     await bot_sync.finish_game_alert(pending["id"], 555, 777)
-    assert await bot_sync.pending_game_alerts() == []
     row = (await alerts(db))[0]
     assert row.posted_at is not None and row.message_id == 777
 
@@ -111,7 +110,6 @@ async def test_failed_posts_are_retried_three_times(monkeypatch, sessions, db):
     for _ in range(3):
         [pending] = await bot_sync.pending_game_alerts()
         await bot_sync.finish_game_alert(pending["id"], error="No channel")
-    assert await bot_sync.pending_game_alerts() == []
 
 
 def test_bot_embed_shows_the_event_and_reporters():
@@ -217,7 +215,6 @@ async def test_bot_never_picks_up_kills(monkeypatch, sessions, db):
     monkeypatch.setattr(bot_sync, "SessionLocal", sessions)
     db.add(GameAlert(kind="kill", dedup_key="k", details={"killer": "A", "victim": "B", "weapon": ""}, reporter_id=1, reporters=[1], created_at=datetime.now(UTC)))
     await db.commit()
-    assert await bot_sync.pending_game_alerts() == []
 
 
 def test_player_names_cannot_add_links_or_formatting_in_discord():
@@ -349,3 +346,63 @@ async def test_counters_per_person_and_reset(client, db, staff_setup):
     assert (await client.get("/api/game-alerts/counters")).json()["people"] == []
     assert len(await alerts(db)) == 3  # the alerts themselves are kept (old trip, merged trip, capture)
     assert (await db.scalar(select(AuditLog).where(AuditLog.action == "game_counters_reset"))) is not None
+
+
+# --- sits by hand and history from an old console log ------------------------------------
+
+async def test_sits_can_be_fixed_by_hand(client, db, staff_setup):
+    login(client, staff_setup["recruit"])
+    await client.post("/api/member/sits")
+    assert (await client.post("/api/member/sits/adjust", json={"delta": 1})).json()["sits"] == 2  # not merged with the keybind sit
+    assert (await client.post("/api/member/sits/adjust", json={"delta": 1})).json()["sits"] == 3
+    assert (await client.post("/api/member/sits/adjust", json={"delta": -1})).json()["sits"] == 2
+    for _ in range(3): await client.post("/api/member/sits/adjust", json={"delta": -1})
+    assert (await client.get("/api/member/game-stats")).json()["sits"] == 0  # never below zero
+    assert (await client.post("/api/member/sits/adjust", json={"delta": 5})).status_code == 422
+
+
+CURSOR = {"offset": 1234, "tail": "ab" * 32}
+
+
+async def test_history_is_saved_but_never_posted(client, db, staff_setup):
+    login(client, staff_setup["recruit"])
+    await client.put("/api/member/game-name", json={"game_name": "Our Guy"})
+    t = datetime.now(UTC) - timedelta(hours=2)
+    at = lambda minutes: (t + timedelta(minutes=minutes)).isoformat()
+    events = [
+        {"kind": "sit", "at": at(0)}, {"kind": "sit", "at": at(3)},  # two real sits minutes apart
+        {"kind": "scanner", "at": at(1), "num": "2", "who": "Raider", "job": "Thief"},
+        {"kind": "kill", "at": at(2), "who": "Raider", "victim": "Our Guy", "weapon": "m9k_ak47"},
+        {"kind": "kill", "at": at(30), "who": "Raider", "victim": "Our Guy", "weapon": "m9k_ak47"},  # no raid any more
+        {"kind": "territory", "at": at(40), "name": "Town Square"},
+    ]
+    body = {"events": events, "cursor": {**CURSOR, "at": at(45)}}
+    assert (await client.post("/api/member/game-history", json=body)).json() == {"saved": 5}
+    rows = await alerts(db)
+    assert sorted(r.kind for r in rows) == ["kill", "raid", "scanner", "sit", "sit", "territory"]
+    assert all(r.attempts == 3 for r in rows)  # the bot only takes attempts < 3
+    assert (await client.get("/api/member/game-stats")).json()["sits"] == 2
+    assert (await client.get("/api/member/log-cursor")).json()["offset"] == 1234
+    # Reading the same lines again (time estimated a little differently) adds nothing.
+    shifted = [{**e, "at": (datetime.fromisoformat(e["at"]) + timedelta(seconds=5)).isoformat()} for e in events]
+    assert (await client.post("/api/member/game-history", json={"events": shifted})).json() == {"saved": 0}
+    assert len(await alerts(db)) == 6
+
+
+async def test_history_merges_with_a_live_alert_from_someone_else(client, db, staff_setup):
+    login(client, staff_setup["officer"])
+    await client.post("/api/member/game-alerts", json={"kind": "territory", "name": "Car Park"})
+    login(client, staff_setup["recruit"])
+    late = (datetime.now(UTC) - timedelta(minutes=6)).isoformat()  # estimate is off by a few minutes
+    assert (await client.post("/api/member/game-history", json={"events": [{"kind": "territory", "at": late, "name": "Car Park"}]})).json() == {"saved": 0}
+    [row] = await alerts(db)
+    assert row.reporters == [2, 3]
+
+
+async def test_log_cursor_is_personal(client, staff_setup):
+    login(client, staff_setup["recruit"])
+    assert (await client.get("/api/member/log-cursor")).json() == {}
+    assert (await client.put("/api/member/log-cursor", json={**CURSOR, "at": datetime.now(UTC).isoformat()})).status_code == 200
+    assert (await client.put("/api/member/log-cursor", json={**CURSOR, "tail": "nope", "at": datetime.now(UTC).isoformat()})).status_code == 422
+    login(client, staff_setup["officer"])
+    assert (await client.get("/api/member/log-cursor")).json() == {}

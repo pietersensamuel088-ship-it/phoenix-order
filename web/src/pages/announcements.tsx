@@ -55,7 +55,9 @@ export function AnnouncementsPage({ members, ranks }: { members: Row[]; ranks: R
     }
   };
 
-  const edit = (row: Row) => row.kind === 'meeting' ? setView({ mode: 'meeting', row }) : setGeneral(row);
+  // Opening the editor loads who this announcement pings (nobody for a new one).
+  const openGeneral = (row: Row) => { target.setMentions(row.mentions); setGeneral(row); };
+  const edit = (row: Row) => row.kind === 'meeting' ? setView({ mode: 'meeting', row }) : openGeneral(row);
   const copyForDiscord = (row: Row) => navigator.clipboard.writeText(row.body).then(
     () => notify.success('Copied with @mentions. Paste it in Discord.'),
     () => notify.error('Could not copy to the clipboard.'),
@@ -81,7 +83,7 @@ export function AnnouncementsPage({ members, ranks }: { members: Row[]; ranks: R
       subtitle="Publish announcements and prepare weekly meeting notes."
       actions={<>
         <Button onClick={() => setView({ mode: 'meeting' })}>+ Meeting notes</Button>
-        <Button variant="default" onClick={() => setGeneral({ title: '', body: '' })}>+ Announcement</Button>
+        <Button variant="default" onClick={() => openGeneral({ title: '', body: '' })}>+ Announcement</Button>
       </>}
     />
     {rows.length

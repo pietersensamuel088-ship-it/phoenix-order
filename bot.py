@@ -892,7 +892,7 @@ def parse_blacklist_message(message: discord.Message) -> dict | None:
 
 async def post_announcement_to_channel(guild: discord.Guild, actor: discord.Member, payload: dict) -> dict:
     """Post an announcement in its channel, or edit the messages posted for it before."""
-    from backend.app.channels import CHANNEL_SETTINGS, split_message
+    from backend.app.channels import CHANNEL_SETTINGS, mention_line, split_message
     key = payload["channel_key"]
     label = next((c["label"] for c in CHANNEL_SETTINGS if c["key"] == key), key)
     channel_id = getattr(config, key, None)
@@ -903,8 +903,19 @@ async def post_announcement_to_channel(guild: discord.Guild, actor: discord.Memb
         raise RuntimeError("The announcement no longer exists")
     channel = await get_messageable_channel(guild, channel_id)
     text = item["body"] if item["kind"] == "meeting" else f"**{item['title']}**\n\n{item['body']}"
+    # Who the staff member chose to ping goes on the first line. Discord only notifies on the first post,
+    # so editing an announcement later updates the text without pinging everyone again.
+    chosen = item.get("mentions") or {}
+    pings = mention_line(chosen)
+    if pings:
+        text = f"{pings}\n{text}"
     chunks = split_message(text)
-    mentions = discord.AllowedMentions(users=True, roles=True, everyone=False) if payload.get("ping", True) else discord.AllowedMentions.none()
+    typed = payload.get("ping", True)  # also notify @mentions typed in the text itself
+    mentions = discord.AllowedMentions(
+        everyone=bool(chosen.get("everyone") or chosen.get("here")),
+        roles=True if typed else [discord.Object(int(r)) for r in chosen.get("roles") or []],
+        users=True if typed else [discord.Object(int(u)) for u in chosen.get("users") or []],
+    )
     previous = item["posts"].get(key) if isinstance(item["posts"].get(key), dict) else None
     old_ids = [int(m) for m in previous["message_ids"]] if previous and previous.get("channel_id") == str(channel_id) else []
     ids, edited = [], False

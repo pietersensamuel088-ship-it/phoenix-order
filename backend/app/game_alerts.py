@@ -16,6 +16,11 @@ KINDS = ("scanner", "territory", "payout", "kill", "sit", "raid")
 WINDOWS = {"scanner": 60, "territory": 180, "payout": 15, "kill": 10, "sit": 20, "raid": 300}
 # Alerts and kills closer together than this belong to the same raid or turf fight.
 RAID_GAP = timedelta(minutes=5)
+# Events read later from an old console log only have an estimated time (the log has no timestamps), so they merge
+# with the same event this far either side. Older than HISTORY_MAX_AGE is dropped. They are never posted.
+HISTORY_SLACK = timedelta(minutes=10)
+HISTORY_MAX_AGE = timedelta(days=14)
+HISTORY_NOTE = "Read later from a console log, not posted"
 # Bot config field / Command Center channel setting each posted kind goes to (kills are not posted).
 CHANNEL_FIELDS = {"scanner": "scanner_alert_channel_id", "territory": "territory_alert_channel_id", "payout": "payout_alert_channel_id",
                   "raid": "raid_alert_channel_id"}

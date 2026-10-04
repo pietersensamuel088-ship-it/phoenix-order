@@ -20,7 +20,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .config import settings
 from .db import get_session
 from .permissions import granted_by_discord
-from . import discord_webhooks, meetings
+from . import meetings
+from .channels import ANNOUNCEMENT_KEYS, CHANNEL_KEYS, CHANNEL_SETTINGS
 from .models import ActionStatus, Announcement, AuditLog, Blacklist, DiscordRole, Loa, ManagedAction, Member, Rank, MeetingForm, Setting, Ticket, Wheel
 
 cfg = settings(); serializer = URLSafeTimedSerializer(cfg.session_secret, salt="phoenix-session")
@@ -62,11 +63,8 @@ class AnnouncementPayload(BaseModel):
     published: bool = False
     kind: Literal["general", "meeting"] = "general"
     details: dict | None = None
-    post_to: str | None = Field(default=None, max_length=32)  # webhook id; None keeps it on the website only
+    post_to: str | None = Field(default=None, max_length=64)  # announcement channel key; None keeps it on the website only
     ping: bool = True  # let @mentions in the text notify people and roles
-class WebhookPayload(BaseModel):
-    name: str = Field(min_length=2, max_length=60)
-    url: str = Field(min_length=20, max_length=300)
 class WinnerPayload(BaseModel):
     name: str = Field(min_length=1, max_length=100)
 class ReasonUpdate(BaseModel):
@@ -529,79 +527,36 @@ async def apply_meeting_ranks(details:dict|None,title:str,user:dict,db:AsyncSess
             queued_keys.add((target.discord_id,int(role_id))); queued+=1
     return {"queued":queued,"already":already,"failed":failed}
 
-WEBHOOKS_KEY="discord_webhooks"
+async def announcement_targets(db:AsyncSession) -> list[dict]:
+    """Announcement channels from Settings → Discord channels (bot defaults + website overrides)."""
+    overrides,defaults=await setting_value(db,"channel_overrides"),await setting_value(db,"channel_defaults")
+    names={c["id"]:c["name"] for c in (await setting_value(db,"guild_text_channels")).get("channels",[])}
+    labels={item["key"]:item["label"] for item in CHANNEL_SETTINGS}
+    targets=[]
+    for key in ANNOUNCEMENT_KEYS:
+        channel=overrides.get(key) or defaults.get(key)
+        targets.append({"key":key,"label":labels[key],"channel_id":str(channel) if channel else None,"channel_name":names.get(str(channel)) if channel else None})
+    return targets
 
-async def stored_webhooks(db:AsyncSession) -> list[dict]:
-    setting=await db.get(Setting,WEBHOOKS_KEY)
-    return list((setting.value or {}).get("items",[])) if setting else []
+async def queue_announcement_post(row:Announcement,channel_key:str,ping:bool,user:dict,db:AsyncSession) -> dict:
+    """Ask the bot to post (or update) the announcement in the chosen channel."""
+    target=next((t for t in await announcement_targets(db) if t["key"]==channel_key),None)
+    if not target: return {"ok":False,"error":"Unknown announcement channel."}
+    if not target["channel_id"]: return {"ok":False,"channel":target["label"],"error":"No Discord channel is set for it yet (Settings → Discord channels)."}
+    action=ManagedAction(action="announcement_post",actor_id=user["id"],target_id=None,payload={"announcement_id":row.id,"channel_key":channel_key,"ping":ping})
+    db.add(action); await db.commit(); await db.refresh(action)
+    return {"ok":True,"queued":True,"action_id":action.id,"channel":target["label"],"channel_name":target["channel_name"]}
 
-async def save_webhooks(db:AsyncSession,items:list[dict]) -> None:
-    setting=await db.get(Setting,WEBHOOKS_KEY)
-    if setting is None: db.add(Setting(key=WEBHOOKS_KEY,value={"items":items}))
-    else: setting.value={"items":items}
-
-def webhook_public(item:dict) -> dict:
-    # The URL contains the webhook's secret token, so it never goes back to the browser.
-    return {"id":item["id"],"name":item["name"],"channel_id":item.get("channel_id"),"webhook_name":item.get("webhook_name"),"hint":"…"+item["url"][-4:],"created_at":item.get("created_at")}
-
-async def post_announcement(row:Announcement,webhook_id:str,ping:bool,user:dict,db:AsyncSession) -> dict:
-    """Post (or update) the announcement in the chosen Discord channel. Errors are reported, not raised."""
-    hook=next((h for h in await stored_webhooks(db) if h["id"]==webhook_id),None)
-    if not hook: return {"ok":False,"error":"That Discord channel is no longer configured."}
-    text=row.body if row.kind=="meeting" else f"**{row.title}**\n\n{row.body}"
-    posts=dict(row.discord_posts or {})
-    try:
-        ids=await discord_webhooks.publish(hook["url"],text,posts.get(webhook_id),ping=ping,avatar_url=cfg.phoenix_logo_url)
-    except (discord_webhooks.WebhookError,httpx.HTTPError) as exc:
-        return {"ok":False,"channel":hook["name"],"error":str(exc) or "Discord could not be reached."}
-    edited=bool(posts.get(webhook_id))
-    posts[webhook_id]=ids; row.discord_posts=posts
-    await add_audit(db,"announcement_posted",user["id"],new={"id":row.id,"title":row.title,"channel":hook["name"],"messages":len(ids),"edited":edited},reason=f"{'Updated' if edited else 'Posted'} in Discord: {hook['name']}")
-    await db.commit()
-    return {"ok":True,"channel":hook["name"],"edited":edited}
-
-@app.get("/api/webhooks")
-async def list_webhooks(user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):
-    return [webhook_public(h) for h in await stored_webhooks(db)]
-
-@app.post("/api/webhooks",status_code=201)
-@limiter.limit("10/minute")
-async def add_webhook(request:Request,data:WebhookPayload,user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):
-    url=data.url.strip().rstrip("/")
-    if not discord_webhooks.parse_webhook_url(url): raise HTTPException(400,"That is not a Discord webhook URL. It should start with https://discord.com/api/webhooks/")
-    items=await stored_webhooks(db)
-    if any(h["url"]==url for h in items): raise HTTPException(409,"This webhook is already configured.")
-    try: info=await discord_webhooks.webhook_info(url)
-    except discord_webhooks.WebhookError as exc: raise HTTPException(400,str(exc))
-    except httpx.HTTPError: raise HTTPException(502,"Discord could not be reached. Try again in a moment.")
-    item={"id":secrets.token_hex(4),"name":data.name.strip(),"url":url,**info,"created_by":str(user["id"]),"created_at":datetime.now(timezone.utc).isoformat()}
-    await save_webhooks(db,[*items,item])
-    await add_audit(db,"webhook_added",user["id"],new={"name":item["name"],"channel_id":item.get("channel_id")},reason=f"Discord webhook added: {item['name']}")
-    await db.commit(); return webhook_public(item)
-
-@app.delete("/api/webhooks/{webhook_id}")
-async def remove_webhook(webhook_id:str,user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):
-    items=await stored_webhooks(db); hook=next((h for h in items if h["id"]==webhook_id),None)
-    if not hook: raise HTTPException(404,"Webhook not found")
-    await save_webhooks(db,[h for h in items if h["id"]!=webhook_id])
-    await add_audit(db,"webhook_removed",user["id"],old={"name":hook["name"],"channel_id":hook.get("channel_id")},reason=f"Discord webhook removed: {hook['name']}")
-    await db.commit(); return {"ok":True}
-
-@app.post("/api/webhooks/{webhook_id}/test")
-@limiter.limit("6/minute")
-async def test_webhook(request:Request,webhook_id:str,user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):
-    hook=next((h for h in await stored_webhooks(db) if h["id"]==webhook_id),None)
-    if not hook: raise HTTPException(404,"Webhook not found")
-    try: await discord_webhooks.publish(hook["url"],f"✅ Test message from the Phoenix Order Command Center. Announcements sent to **{hook['name']}** will appear here.",ping=False,avatar_url=cfg.phoenix_logo_url)
-    except (discord_webhooks.WebhookError,httpx.HTTPError) as exc: raise HTTPException(502,str(exc) or "Discord could not be reached.")
-    return {"ok":True}
+@app.get("/api/announcement-channels")
+async def announcement_channels(user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):
+    return await announcement_targets(db)
 
 @app.post("/api/announcements")
 async def create_announcement(data:AnnouncementPayload,user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):
     row=Announcement(title=data.title,body=data.body,published=data.published,kind=data.kind,details=data.details,author_id=user["id"],published_at=datetime.now(timezone.utc) if data.published else None)
     ranks=await apply_meeting_ranks(data.details,data.title,user,db) if data.kind=="meeting" and data.published else None
     db.add(row); audit=await add_audit(db,"announcement_created",user["id"],new={"title":data.title,"published":data.published},reason="Announcement created"); await db.commit(); await db.refresh(row)
-    discord=await post_announcement(row,data.post_to,data.ping,user,db) if data.published and data.post_to else None
+    discord=await queue_announcement_post(row,data.post_to,data.ping,user,db) if data.published and data.post_to else None
     return {"id":row.id,"audit_id":audit.reference,"rank_changes":ranks,"discord":discord}
 
 @app.patch("/api/announcements/{announcement_id}")
@@ -612,14 +567,16 @@ async def update_announcement(announcement_id:int,data:AnnouncementPayload,user:
     if data.published and not row.published_at: row.published_at=datetime.now(timezone.utc)
     ranks=await apply_meeting_ranks(data.details,data.title,user,db) if data.kind=="meeting" and data.published else None
     audit=await add_audit(db,"announcement_updated",user["id"],new={"id":row.id,"published":row.published},reason="Announcement edited"); await db.commit()
-    discord=await post_announcement(row,data.post_to,data.ping,user,db) if data.published and data.post_to else None
+    discord=await queue_announcement_post(row,data.post_to,data.ping,user,db) if data.published and data.post_to else None
     return {"ok":True,"audit_id":audit.reference,"rank_changes":ranks,"discord":discord}
 
 @app.get("/api/admin/announcements")
 async def admin_announcements(user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):
     rows=(await db.scalars(select(Announcement).order_by(Announcement.id.desc()))).all()
-    hooks={h["id"]:h["name"] for h in await stored_webhooks(db)}
-    return [{"id":r.id,"title":r.title,"body":r.body,"published":r.published,"published_at":r.published_at,"kind":r.kind,"details":r.details,"posted_to":[{"id":k,"name":hooks.get(k,"Removed channel")} for k in (r.discord_posts or {})]} for r in rows]
+    labels={item["key"]:item["label"] for item in CHANNEL_SETTINGS}
+    # discord_posts: {channel_key: {"channel_id", "message_ids"}}; older webhook-era entries are lists and are skipped.
+    posted=lambda r:[{"id":k,"name":labels.get(k,k)} for k,v in (r.discord_posts or {}).items() if isinstance(v,dict)]
+    return [{"id":r.id,"title":r.title,"body":r.body,"published":r.published,"published_at":r.published_at,"kind":r.kind,"details":r.details,"posted_to":posted(r)} for r in rows]
 
 @app.delete("/api/announcements/{announcement_id}",status_code=200)
 async def delete_announcement(announcement_id:int,user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):
@@ -863,7 +820,7 @@ async def member_steam_link(request:Request,data:SteamLink,user:dict=Depends(mem
     member=await db.get(Member,user["id"]); old=member.steam_id64
     member.steam_id64=profile["steam_id64"]
     active=await db.scalar(select(Blacklist).where(Blacklist.steam_id64==profile["steam_id64"],Blacklist.active.is_(True)))
-    await add_audit(db,"steam_linked",user["id"],user["id"],old={"steam_id64":old} if old else None,new={"steam_id64":profile["steam_id64"],"persona_name":profile["persona_name"],"blacklisted":bool(active)},reason="Member linked a Steam account"+(f" (matches blacklist {active.public_id})" if active else ""))
+    await add_audit(db,"steam_linked",user["id"],user["id"],old={"steam_id64":old} if old else None,new={"steam_id64":profile["steam_id64"],"persona_name":profile["persona_name"],"profile_url":profile["profile_url"],"avatar_url":profile["avatar_url"],"blacklisted":bool(active),"blacklist_id":active.public_id if active else None,"blacklist_reason":active.reason if active else None},reason="Member linked a Steam account"+(f" (matches blacklist {active.public_id})" if active else ""))
     await db.commit(); return {**profile,"blacklisted":bool(active)}
 
 @app.delete("/api/member/steam")
@@ -871,7 +828,7 @@ async def member_steam_unlink(user:dict=Depends(member_user),db:AsyncSession=Dep
     member=await db.get(Member,user["id"])
     if not member.steam_id64: return {"ok":True}
     old=member.steam_id64; member.steam_id64=None
-    await add_audit(db,"steam_unlinked",user["id"],user["id"],old={"steam_id64":old},reason="Member unlinked their Steam account")
+    await add_audit(db,"steam_unlinked",user["id"],user["id"],old={"steam_id64":old},new={"by":"member"},reason="Member unlinked their own Steam account")
     await db.commit(); return {"ok":True}
 
 
@@ -941,3 +898,63 @@ async def review_meeting_form(form_id:int,data:MeetingReview,user:dict=Depends(r
 
 def meetings_reminder_role() -> int:
     return int(os.getenv("MEETING_REMINDER_ROLE_ID","1516016434059149472") or 0)
+
+
+
+# ---------------------------------------------------------------------------
+# Staff: unlink a member's Steam account
+# ---------------------------------------------------------------------------
+class SteamUnlinkRequest(BaseModel):
+    reason: str = Field(min_length=3, max_length=1000)
+
+@app.post("/api/members/{discord_id}/steam/unlink")
+@limiter.limit("20/minute")
+async def staff_unlink_steam(request:Request,discord_id:int,data:SteamUnlinkRequest,user:dict=Depends(require("members.rank")),db:AsyncSession=Depends(get_session)):
+    member=await db.get(Member,discord_id)
+    if not member: raise HTTPException(404,"Member not found")
+    if not member.steam_id64: raise HTTPException(409,"This member has no linked Steam account.")
+    old=member.steam_id64
+    blacklist=await db.scalar(select(Blacklist).where(Blacklist.steam_id64==old,Blacklist.active.is_(True)))
+    linked=await db.scalar(select(AuditLog).where(AuditLog.action=="steam_linked",AuditLog.target_id==discord_id).order_by(AuditLog.created_at.desc()))
+    member.steam_id64=None
+    snapshot=(linked.new_value or {}) if linked else {}
+    await add_audit(db,"steam_unlinked_by_staff",user["id"],discord_id,
+        old={"steam_id64":old,"persona_name":snapshot.get("persona_name"),"profile_url":snapshot.get("profile_url") or f"https://steamcommunity.com/profiles/{old}","linked_at":linked.created_at.isoformat() if linked else None},
+        new={"by":"staff","member_name":member.display_name,"member_username":member.username,"blacklisted":bool(blacklist),"blacklist_id":blacklist.public_id if blacklist else None},
+        reason=data.reason.strip())
+    await db.commit(); return {"ok":True}
+
+
+# ---------------------------------------------------------------------------
+# Discord channel settings (the bot applies these within a minute)
+# ---------------------------------------------------------------------------
+class ChannelSettingsUpdate(BaseModel):
+    values: dict[str, str | None]
+
+async def setting_value(db:AsyncSession,key:str) -> dict:
+    row=await db.get(Setting,key)
+    return dict(row.value or {}) if row else {}
+
+@app.get("/api/channel-settings")
+async def channel_settings(user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):
+    overrides,defaults,guild=await setting_value(db,"channel_overrides"),await setting_value(db,"channel_defaults"),await setting_value(db,"guild_text_channels")
+    items=[{**item,"default":str(defaults[item["key"]]) if defaults.get(item["key"]) else None,"override":str(overrides[item["key"]]) if overrides.get(item["key"]) else None} for item in CHANNEL_SETTINGS]
+    for item in items: item["value"]=item["override"] or item["default"]
+    return {"settings":items,"channels":guild.get("channels",[]),"synced_at":guild.get("updated_at"),"bot_reported":bool(defaults)}
+
+@app.put("/api/channel-settings")
+async def update_channel_settings(data:ChannelSettingsUpdate,user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):
+    unknown=set(data.values)-CHANNEL_KEYS
+    if unknown: raise HTTPException(422,f"Unknown channel setting: {', '.join(sorted(unknown))}")
+    for key,value in data.values.items():
+        if value is not None and not str(value).isdigit(): raise HTTPException(422,f"{key} must be a Discord channel ID")
+    row=await db.get(Setting,"channel_overrides"); old=dict(row.value or {}) if row else {}
+    new={**old}
+    for key,value in data.values.items():
+        if value: new[key]=str(value)
+        else: new.pop(key,None)  # empty = back to the default from the code / .env
+    if row is None: db.add(Setting(key="channel_overrides",value=new))
+    else: row.value=new
+    changed={k:{"from":old.get(k),"to":new.get(k)} for k in CHANNEL_KEYS if old.get(k)!=new.get(k)}
+    if changed: await add_audit(db,"channels_updated",user["id"],None,old={k:v["from"] for k,v in changed.items()},new={k:v["to"] for k,v in changed.items()},reason=f"Discord channels changed: {', '.join(sorted(changed))}")
+    await db.commit(); return {"ok":True,"changed":sorted(changed)}

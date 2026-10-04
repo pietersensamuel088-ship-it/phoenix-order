@@ -222,3 +222,41 @@ body.compact-view .member-row{padding:7px 10px}
 .linked-member{color:#7fd8a0}.linked-warning{margin:-6px 0 0;padding:9px 12px;border-radius:7px;background:#ff70231a;border:1px solid #ff8b4955;color:#ffd0b0;font-size:13px}
 
 .form.compact .select{display:flex;width:100%}
+/* Settings: the long permissions list spans two rows so the cards beside it stack under each other instead of leaving a gap. */
+@media(min-width:760px){.settings-grid{grid-auto-flow:row dense}.settings-card-tall{grid-row:span 2}}
+
+/* Sidebar icons are react-icons (Lucide) SVGs */
+.nav-icon svg{width:16px;height:16px;stroke-width:2.1}
+
+/* Collapsible sidebar groups. The toggle resets the heavy .sidebar button styles. */
+.sidebar .sidebar-group>.sidebar-group-toggle{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:8px;width:100%;padding:4px 9px 7px;cursor:pointer;color:#9e7160;font-size:9px;font-weight:700;letter-spacing:2px;text-transform:uppercase;border-radius:6px}
+.sidebar .sidebar-group>.sidebar-group-toggle::before,.sidebar .sidebar-group>.sidebar-group-toggle::after{display:none}
+.sidebar .sidebar-group>.sidebar-group-toggle:hover:not(:disabled){color:#ffb37a}.sidebar .sidebar-group>.sidebar-group-toggle:focus-visible{outline:2px solid #ff8a4e;outline-offset:2px}
+.sidebar .sidebar-group>.sidebar-group-toggle:disabled{cursor:default}
+.sidebar-group-toggle .sgt-label{flex:1}.sidebar-group-toggle .sgt-count{display:none;min-width:16px;padding:1px 5px;border-radius:99px;background:#ffffff0d;color:#a58b80;font-size:9px;letter-spacing:0;text-align:center}
+.sidebar-group-toggle .sgt-chevron{font-size:11px;letter-spacing:0;transition:transform .18s ease}.sidebar-group-toggle:disabled .sgt-chevron{opacity:.35}
+.sidebar-group.collapsed .sgt-chevron{transform:rotate(-90deg)}.sidebar-group.collapsed .sgt-count{display:inline-block}.sidebar-group.collapsed{padding-bottom:2px!important}
+.sidebar-group-items{display:grid;gap:4px}
+@media(prefers-reduced-motion:reduce){.sidebar-group-toggle .sgt-chevron{transition:none}}
+.sidebar .sidebar-group>.sidebar-group-toggle{display:flex!important;min-height:0!important;margin:0!important;padding:4px 9px 7px!important;border:0!important;border-radius:6px!important;background:none!important;box-shadow:none!important;grid-template-columns:none!important}
+.sidebar-group-items{gap:0}.sidebar-group-items[hidden]{display:none!important}
+
+.sidebar-group-toggle .sgt-chevron{display:grid;place-items:center}.sidebar-group-toggle .sgt-chevron svg{width:13px;height:13px}
+/* Settings: profile tools and the permissions / preferences modals */
+.settings-head-tools{display:flex;align-items:center;gap:8px}
+.icon-button{display:grid!important;place-items:center;width:32px;height:32px;padding:0!important;border-radius:8px!important;background:#ffffff0a!important;border:1px solid #ffffff1a!important;color:#d8c4bb!important;box-shadow:none!important;cursor:pointer}
+.icon-button:hover{color:#ffb37a!important;border-color:#ff8b4966!important}.icon-button svg{width:16px;height:16px}
+.settings-card .actions>button svg{width:15px;height:15px;vertical-align:-2px;margin-right:4px}
+.form-modal .settings-perms{max-height:60vh;overflow-y:auto;padding-right:4px;margin-top:12px}.form-modal .settings-toggles{margin-top:12px}
+
+/* Staff: unlink Steam from the member card */
+.steam-cell{display:inline-flex;flex-wrap:wrap;align-items:center;gap:10px}.steam-cell button{padding:5px 10px;font-size:12px}
+.unlink-form{display:grid;gap:8px;margin-top:10px}.unlink-form textarea{min-height:70px;resize:vertical;background:#0e0f12;border:1px solid #373a41;color:#f4f4f5;padding:10px;border-radius:7px;font:14px Inter,sans-serif}
+/* Settings: Discord channels */
+.channels-card{grid-column:1/-1}.channel-group{display:grid;gap:8px}.channel-group h4{margin:8px 0 0;color:#ffae63;font-size:11px;letter-spacing:1.5px;text-transform:uppercase}
+.channel-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,380px);gap:14px;align-items:center;padding:10px 12px;border-radius:9px;background:#0e0f1299;border:1px solid #ffffff10}
+.channel-info{display:grid;gap:2px;min-width:0}.channel-info small{color:#8f9299;font-size:12px}.channel-info .channel-default{color:#6f7279;font-size:11px}
+.channel-pick{display:flex;gap:8px;align-items:center;min-width:0}.channel-pick .select{flex:1;display:flex;min-width:0}.channel-pick button{padding:9px 12px;white-space:nowrap;font-size:12px}
+@media(max-width:760px){.channel-row{grid-template-columns:1fr}}
+
+.webhook-list .status-pill.imported{margin-left:8px;font-size:10px;vertical-align:2px}

@@ -74,6 +74,10 @@ class BotConfig:
     purge_log_channel_id: int
     member_login_log_channel_id: int
     ticket_log_channel_id: int
+    steam_link_log_channel_id: int
+    steam_unlink_log_channel_id: int
+    announcement_channel_id: int | None
+    officer_announcement_channel_id: int | None
     meeting_reminder_role_id: int | None
     loa_role_id: int | None
     phoenix_logo_url: str
@@ -99,6 +103,10 @@ config = BotConfig(
     purge_log_channel_id=optional_int_env("PURGE_LOG_CHANNEL_ID") or 1555974711446609990,
     member_login_log_channel_id=optional_int_env("MEMBER_LOGIN_LOG_CHANNEL_ID") or 1556189585946579076,
     ticket_log_channel_id=optional_int_env("TICKET_LOG_CHANNEL_ID") or 1556245223083090071,
+    steam_link_log_channel_id=optional_int_env("STEAM_LINK_LOG_CHANNEL_ID") or 1556268404069892216,
+    steam_unlink_log_channel_id=optional_int_env("STEAM_UNLINK_LOG_CHANNEL_ID") or 1556268762431229993,
+    announcement_channel_id=optional_int_env("ANNOUNCEMENT_CHANNEL_ID"),
+    officer_announcement_channel_id=optional_int_env("OFFICER_ANNOUNCEMENT_CHANNEL_ID"),
     meeting_reminder_role_id=optional_int_env("MEETING_REMINDER_ROLE_ID") or 1516016434059149472,
     loa_role_id=optional_int_env("LOA_ROLE_ID"),
     phoenix_logo_url=os.getenv("PHOENIX_LOGO_URL", ""),
@@ -872,6 +880,44 @@ def parse_blacklist_message(message: discord.Message) -> dict | None:
     return None
 
 
+async def post_announcement_to_channel(guild: discord.Guild, actor: discord.Member, payload: dict) -> dict:
+    """Post an announcement in its channel, or edit the messages posted for it before."""
+    from backend.app.channels import CHANNEL_SETTINGS, split_message
+    key = payload["channel_key"]
+    label = next((c["label"] for c in CHANNEL_SETTINGS if c["key"] == key), key)
+    channel_id = getattr(config, key, None)
+    if not channel_id:
+        raise RuntimeError(f"No Discord channel is set for {label} (Settings → Discord channels)")
+    item = await bot_sync.announcement_for_post(payload["announcement_id"])
+    if not item:
+        raise RuntimeError("The announcement no longer exists")
+    channel = await get_messageable_channel(guild, channel_id)
+    text = item["body"] if item["kind"] == "meeting" else f"**{item['title']}**\n\n{item['body']}"
+    chunks = split_message(text)
+    mentions = discord.AllowedMentions(users=True, roles=True, everyone=False) if payload.get("ping", True) else discord.AllowedMentions.none()
+    previous = item["posts"].get(key) if isinstance(item["posts"].get(key), dict) else None
+    old_ids = [int(m) for m in previous["message_ids"]] if previous and previous.get("channel_id") == str(channel_id) else []
+    ids, edited = [], False
+    for index, chunk in enumerate(chunks):
+        if index < len(old_ids):
+            try:
+                message = await channel.fetch_message(old_ids[index])
+                await message.edit(content=chunk, allowed_mentions=mentions)
+                ids.append(message.id); edited = True
+                continue
+            except discord.NotFound:
+                pass  # deleted by hand: post a fresh one
+        message = await channel.send(chunk, allowed_mentions=mentions)
+        ids.append(message.id)
+    for stale in old_ids[len(chunks):]:
+        try:
+            await (await channel.fetch_message(stale)).delete()
+        except discord.HTTPException:
+            pass
+    await bot_sync.save_announcement_post(item["id"], key, channel_id, ids, edited, actor.id, label)
+    return {"channel": label, "channel_name": getattr(channel, "name", None), "edited": edited, "messages": len(ids)}
+
+
 async def sync_blacklist_from_channel(guild: discord.Guild, actor: discord.Member) -> dict:
     if not config.blacklist_channel_id:
         raise RuntimeError("BLACKLIST_CHANNEL_ID is not configured")
@@ -908,6 +954,10 @@ async def process_platform_actions() -> None:
                 message = await channel.send(embed=embed)
                 await bot_sync.record_blacklist(blacklist_id, payload["steam_id64"], payload.get("in_game_name"), payload["reason"], actor.id, {"persona_name":player.persona_name,"profile_url":player.profile_url,"avatar_url":player.avatar_url}, config.blacklist_channel_id, message.id)
                 await bot_sync.finish_action(action["id"])
+                continue
+            if action["action"] == "announcement_post":
+                result = await post_announcement_to_channel(guild, actor, action["payload"])
+                await bot_sync.finish_action(action["id"], result=result)
                 continue
             if action["action"] == "blacklist_sync":
                 result = await sync_blacklist_from_channel(guild, actor)
@@ -954,13 +1004,6 @@ async def before_process_platform_actions() -> None:
     await bot.wait_until_ready()
 
 
-def audit_value(value: object) -> str:
-    if value is None:
-        return "—"
-    text = json.dumps(value, ensure_ascii=False, default=str) if isinstance(value, (dict, list)) else str(value)
-    return text[:1000] + ("…" if len(text) > 1000 else "")
-
-
 async def audit_member_label(guild: discord.Guild, member_id: int | None) -> str:
     if not member_id:
         return "System"
@@ -978,6 +1021,10 @@ def audit_channel_for(action: str) -> int:
         return config.member_login_log_channel_id
     if action.startswith("ticket_"):
         return config.ticket_log_channel_id
+    if action == "steam_linked":
+        return config.steam_link_log_channel_id
+    if action in {"steam_unlinked", "steam_unlinked_by_staff"}:
+        return config.steam_unlink_log_channel_id
     if action.startswith("blacklist_remove") or action == "blacklist_removed":
         return config.blacklist_removal_log_channel_id
     if action.startswith("loa_"):
@@ -1015,6 +1062,81 @@ async def ticket_created_embed(guild: discord.Guild, event: dict) -> discord.Emb
     return embed
 
 
+AUDIT_COLORS = {
+    "rank": discord.Color.gold(), "blacklist": BLACKLIST_COLOR, "loa": LOA_COLOR, "base": PHOENIX_COLOR, "member": discord.Color.dark_teal(),
+    "ticket": discord.Color.purple(), "announcement": PHOENIX_COLOR, "meeting": discord.Color.teal(), "system": discord.Color.dark_grey(),
+    "failed": BLACKLIST_COLOR,
+}
+
+
+async def readable_audit_embed(guild: discord.Guild, event: dict) -> discord.Embed:
+    """Short audit card: what happened, who, to whom, why, and only the values that changed."""
+    from backend.app.audit_format import describe
+    info = describe(event)
+    embed = discord.Embed(title=info["title"], color=AUDIT_COLORS.get(info["category"], PHOENIX_COLOR), timestamp=datetime.now(timezone.utc))
+    if info["reason"]:
+        embed.description = f"> {info['reason'][:300]}"
+    if event["actor_id"]:
+        embed.add_field(name="By", value=f"<@{event['actor_id']}>", inline=True)
+    if event["target_id"] and event["target_id"] != event["actor_id"]:
+        embed.add_field(name="Member", value=f"<@{event['target_id']}>", inline=True)
+    if event["action"] == "channel_purged" and event["new"]:
+        embed.add_field(name="Channel", value=f"<#{event['new'].get('channel_id')}>", inline=True)
+    if info["lines"]:
+        text = "\n".join(info["lines"])
+        embed.add_field(name="Details", value=text if len(text) <= 1024 else text[:1020] + "…", inline=False)
+    embed.set_footer(text=event["reference"] + (f" · attempt {event['attempts']}" if event["attempts"] > 1 else ""))
+    return embed
+
+
+async def steam_log_embed(guild: discord.Guild, event: dict) -> discord.Embed:
+    """Log card for Steam accounts linked by a member, or unlinked by the member or by staff."""
+    old, new = event["old"] or {}, event["new"] or {}
+    linked = event["action"] == "steam_linked"
+    by_staff = event["action"] == "steam_unlinked_by_staff"
+    steam_id = (new if linked else old).get("steam_id64")
+    profile = (new if linked else old).get("profile_url") or (f"https://steamcommunity.com/profiles/{steam_id}" if steam_id else None)
+    embed = discord.Embed(
+        title="🔗 Steam account linked" if linked else ("⛔ Steam account unlinked by staff" if by_staff else "🔓 Steam account unlinked"),
+        color=PHOENIX_COLOR if linked else (BLACKLIST_COLOR if by_staff else discord.Color.dark_grey()),
+        timestamp=datetime.now(timezone.utc),
+    )
+    embed.add_field(name="Member", value=await audit_member_label(guild, event["target_id"]), inline=True)
+    if by_staff:
+        embed.add_field(name="Unlinked by", value=await audit_member_label(guild, event["actor_id"]), inline=True)
+    embed.add_field(name="SteamID64", value=f"`{steam_id}`" if steam_id else "Unknown", inline=False)
+    persona = (new if linked else old).get("persona_name")
+    if persona:
+        embed.add_field(name="Steam name", value=persona, inline=True)
+    if profile:
+        embed.add_field(name="Steam profile", value=f"[Open profile]({profile})", inline=True)
+    if linked and old.get("steam_id64"):
+        embed.add_field(name="Replaced", value=f"`{old['steam_id64']}`", inline=True)
+    if not linked and old.get("linked_at"):
+        embed.add_field(name="Linked since", value=f"<t:{int(datetime.fromisoformat(old['linked_at']).timestamp())}:f>", inline=True)
+    if new.get("blacklisted"):
+        embed.add_field(name="⚠️ Blacklisted", value=f"This Steam account matches active blacklist **{new.get('blacklist_id')}**" + (f"\n> {new['blacklist_reason'][:300]}" if new.get("blacklist_reason") else ""), inline=False)
+    if by_staff:
+        embed.add_field(name="Reason", value=(event["reason"] or "No reason recorded")[:1024], inline=False)
+    if linked and new.get("avatar_url"):
+        embed.set_thumbnail(url=new["avatar_url"])
+    embed.set_footer(text=f"Audit ID: {event['reference']}")
+    return embed
+
+
+async def dm_steam_linked(guild: discord.Guild, event: dict) -> None:
+    """Confirm the link to the member by DM; closed DMs are fine."""
+    new = event["new"] or {}
+    member = guild.get_member(event["target_id"] or 0)
+    if member is None:
+        return
+    persona = f" (**{new['persona_name']}**)" if new.get("persona_name") else ""
+    try:
+        await member.send(f"✅ You've successfully linked your SteamID `{new.get('steam_id64')}`{persona} to your Phoenix Order profile.\nIf this wasn't you, tell a staff member.")
+    except (discord.Forbidden, discord.HTTPException):
+        logger.info("Could not DM %s about their Steam link (DMs closed)", member.id)
+
+
 @tasks.loop(seconds=8)
 async def deliver_audit_logs() -> None:
     """Deliver database-backed audit events slowly enough to avoid channel spam."""
@@ -1031,25 +1153,13 @@ async def deliver_audit_logs() -> None:
                 message = await channel.send(embed=await ticket_created_embed(guild, event))
                 await bot_sync.finish_audit(event["id"], message.id)
                 continue
-            embed = discord.Embed(
-                title=f"Phoenix Order Audit · {event['reference']}",
-                description=f"**{event['action'].replace('_', ' ').title()}**",
-                color=PHOENIX_COLOR if not event["action"].endswith("_failed") else BLACKLIST_COLOR,
-                timestamp=datetime.now(timezone.utc),
-            )
-            embed.add_field(name="Actor", value=await audit_member_label(guild, event["actor_id"]), inline=True)
-            target = await audit_member_label(guild, event["target_id"])
-            if event["action"] == "channel_purged" and event["new"]:
-                purged_channel = event["new"].get("channel_id")
-                target = f"<#{purged_channel}>\n`{event['new'].get('channel_name', 'Unknown channel')}` · `{purged_channel}`"
-            embed.add_field(name="Target", value=target, inline=True)
-            embed.add_field(name="Reason", value=(event["reason"] or "No reason recorded")[:1024], inline=False)
-            if event["old"] is not None:
-                embed.add_field(name="Previous", value=audit_value(event["old"]), inline=False)
-            if event["new"] is not None:
-                embed.add_field(name="New", value=audit_value(event["new"]), inline=False)
-            embed.set_footer(text=f"Generated audit ID: {event['reference']} · Attempt {event['attempts']}")
-            message = await channel.send(embed=embed)
+            if event["action"] in {"steam_linked", "steam_unlinked", "steam_unlinked_by_staff"}:
+                message = await channel.send(embed=await steam_log_embed(guild, event))
+                await bot_sync.finish_audit(event["id"], message.id)
+                if event["action"] == "steam_linked" and event["attempts"] == 1:
+                    await dm_steam_linked(guild, event)
+                continue
+            message = await channel.send(embed=await readable_audit_embed(guild, event))
             await bot_sync.finish_audit(event["id"], message.id)
         except Exception as exc:
             logger.exception("Failed to deliver audit event %s to channel %s", event["id"], audit_channel_for(event["action"]))
@@ -1058,6 +1168,42 @@ async def deliver_audit_logs() -> None:
 
 @deliver_audit_logs.before_loop
 async def before_deliver_audit_logs() -> None:
+    await bot.wait_until_ready()
+
+
+# Channel IDs from the code / .env are the defaults; Command Center → Settings can override them.
+CHANNEL_DEFAULTS = {field: getattr(config, field) for field in BotConfig.__dataclass_fields__ if field.endswith("_channel_id")}
+
+
+def apply_channel_overrides(overrides: dict) -> None:
+    for field, default in CHANNEL_DEFAULTS.items():
+        value = overrides.get(field)
+        resolved = int(value) if value and str(value).isdigit() else default
+        if getattr(config, field) != resolved:
+            logger.info("Channel %s is now %s (%s)", field, resolved, "website setting" if resolved != default else "default")
+        object.__setattr__(config, field, resolved)  # BotConfig is frozen; channels are the one part the website may change
+
+
+async def publish_channels() -> None:
+    if bot_sync and config.guild_id:
+        try:
+            await bot_sync.publish_channel_state(CHANNEL_DEFAULTS, bot.get_guild(config.guild_id))
+        except Exception:
+            logger.exception("Could not publish the channel list to the website")
+
+
+@tasks.loop(minutes=1)
+async def refresh_channel_settings() -> None:
+    if not bot_sync:
+        return
+    try:
+        apply_channel_overrides(await bot_sync.channel_overrides())
+    except Exception:
+        logger.exception("Could not load channel settings from the website")
+
+
+@refresh_channel_settings.before_loop
+async def before_refresh_channel_settings() -> None:
     await bot.wait_until_ready()
 
 
@@ -1161,6 +1307,9 @@ async def on_ready() -> None:
         deliver_audit_logs.start()
     if not send_meeting_reminders.is_running():
         send_meeting_reminders.start()
+    if not refresh_channel_settings.is_running():
+        refresh_channel_settings.start()
+    await publish_channels()
 
     if config.guild_id:
         live_guild = bot.get_guild(config.guild_id)
@@ -1238,18 +1387,24 @@ async def on_voice_state_update(member: discord.Member, before: discord.VoiceSta
 async def on_guild_channel_create(channel: discord.abc.GuildChannel) -> None:
     if isinstance(channel, (discord.VoiceChannel, discord.StageChannel)):
         await sync_voice_to_platform(channel.guild)
+    elif isinstance(channel, discord.TextChannel) and channel.guild.id == config.guild_id:
+        await publish_channels()
 
 
 @bot.event
 async def on_guild_channel_update(before: discord.abc.GuildChannel, after: discord.abc.GuildChannel) -> None:
     if isinstance(after, (discord.VoiceChannel, discord.StageChannel)):
         await sync_voice_to_platform(after.guild)
+    elif isinstance(after, discord.TextChannel) and after.guild.id == config.guild_id and (before.name, before.category_id, before.position) != (after.name, after.category_id, after.position):
+        await publish_channels()
 
 
 @bot.event
 async def on_guild_channel_delete(channel: discord.abc.GuildChannel) -> None:
     if isinstance(channel, (discord.VoiceChannel, discord.StageChannel)):
         await sync_voice_to_platform(channel.guild)
+    elif isinstance(channel, discord.TextChannel) and channel.guild.id == config.guild_id:
+        await publish_channels()
 
 
 @bot.event

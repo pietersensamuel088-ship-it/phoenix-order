@@ -15,6 +15,7 @@ import {
   FeedItem, ImportReport, adjustSits, closeReport, openReport, canWatchFiles, copyGive, loadGangNames, loadMySits, pickConsoleLog, resetMySits, playAlert, primeAudio, resetRound, rereadConsoleLog, stopWatching, updateSettings,
   useAlerts,
 } from './store';
+import { TrayStatus } from './tray-status';
 
 const GMOD_LOG = 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\GarrysMod\\garrysmod\\console.log';
 // Chrome blocks Program Files in the file picker; a hard link elsewhere is the same file and isn't blocked.
@@ -160,6 +161,7 @@ function TrayTokenCard() {
         {hasToken && <Button variant="light" color="red" leftSection={<LuTrash2 />} loading={busy} onClick={revoke}>Revoke</Button>}
       </Group>
     </Group>
+    <TrayStatus />
     {token && <Group gap="xs" mt="xs" wrap="nowrap">
       <Code>{token}</Code>
       <Button size="xs" variant="light" leftSection={<LuCopy />} onClick={() => copy(token, 'Token copied')}>Copy</Button>

@@ -1,7 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <IsPackable>false</IsPackable>
@@ -10,6 +12,7 @@
 
   <ItemGroup>
     <Compile Include="../PhoenixTray/Core/*.cs" LinkBase="Core" />
+    <Compile Include="../PhoenixTray/TrayApp.cs;../PhoenixTray/PairForm.cs" />
   </ItemGroup>
 
   <ItemGroup>

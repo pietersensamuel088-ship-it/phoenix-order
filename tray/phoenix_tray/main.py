@@ -114,6 +114,8 @@ class App:
 
     # --- menu ---
     def pair(self, *_):
+        if self.cfg_error:
+            return
         from tkinter import Tk, simpledialog
         root = Tk()
         root.withdraw()
@@ -131,6 +133,8 @@ class App:
                 self.set("connected", "Paired")
 
     def toggle_pause(self, *_):
+        if self.cfg_error:
+            return
         self.cfg["paused"] = not self.cfg["paused"]
         config.save_config(self.cfg)
 

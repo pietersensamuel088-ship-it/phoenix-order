@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+from urllib.parse import urlparse
 
 DEFAULT_CONFIG = {"token": "", "api_base": "", "log_path": None, "paused": False}
 DEFAULT_STATE = {"path": None, "offset": 0, "size_seen": 0, "gmod_pid": None, "last_rules_version": None, "rules": None}
@@ -19,7 +20,8 @@ def _load(name: str, defaults: dict, d: Path | None) -> dict:
         data = {}
     data = {**defaults, **(data if isinstance(data, dict) else {})}
     base = data.get("api_base") or ""
-    if name == "config.json" and base and not (base.startswith("https://") or base.startswith("http://localhost")):
+    u = urlparse(base)
+    if name == "config.json" and base and not (u.scheme == "https" or (u.scheme == "http" and u.hostname in ("localhost", "127.0.0.1"))):
         raise ValueError(f"api_base must be https:// (or http://localhost for dev), got {base!r}; edit config.json")
     return data
 

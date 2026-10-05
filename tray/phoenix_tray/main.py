@@ -21,7 +21,10 @@ def make_icon(state: str) -> Image.Image:
 
 class App:
     def __init__(self):
-        self.cfg = config.load_config()
+        try:
+            self.cfg, self.cfg_error = config.load_config(), None
+        except ValueError as e:  # --noconsole: surface it in the tray instead of dying silently
+            self.cfg, self.cfg_error = dict(config.DEFAULT_CONFIG), str(e)
         self.st = config.load_state()
         self.read = {"path": self.st["path"], "offset": self.st["offset"], "gmod_pid": self.st["gmod_pid"]}
         self.state, self.label = "waiting", "Starting"
@@ -30,6 +33,8 @@ class App:
         self.stop = threading.Event()
         self.lock = threading.Lock()
         self.icon = pystray.Icon("phoenix_tray", make_icon("waiting"), "Phoenix Tray", self.menu())
+        if self.cfg_error:
+            self.set("error", f"Configuration error: {self.cfg_error}")
 
     # --- backend ---
     def api(self, path):
@@ -73,6 +78,8 @@ class App:
                 self.set("error", f"{type(e).__name__}: {e}")
 
     def tick(self):
+        if self.cfg_error:  # ponytail: sticky until config.json fixed + restart, no 5s timer
+            return self.set("error", f"Configuration error: {self.cfg_error}")
         if not self.cfg["token"]:
             return self.set("waiting", "Not paired")
         if self.cfg["paused"]:
@@ -81,7 +88,7 @@ class App:
             self.new_sender()
         s = self.sender
         if s.error:
-            return self.set("error", "Token rejected - re-pair")
+            return self.set("error", "Token rejected - re-pair" if s.error == "re-pair" else "Redirect blocked - check api_base")
         if self.pid is None:
             return self.set("waiting", "Waiting for GMod")
         if self.log is None or not self.log.exists():
@@ -99,7 +106,7 @@ class App:
         if s.server_rules_version not in (None, self.st["last_rules_version"]):
             self.fetch_rules()
         if s.error:
-            self.set("error", "Token rejected - re-pair")
+            self.set("error", "Token rejected - re-pair" if s.error == "re-pair" else "Redirect blocked - check api_base")
         elif s.retry_at > time.time():
             self.set("error", "Backend unreachable, retrying")
         else:

@@ -91,3 +91,6 @@ def test_long_line_truncated_and_bad_api_base(tmp_path):
     import pytest
     with pytest.raises(ValueError):
         config.load_config(tmp_path)
+    (tmp_path / "config.json").write_text('{"api_base": "http://localhost.evil.com"}')
+    with pytest.raises(ValueError):
+        config.load_config(tmp_path)

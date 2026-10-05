@@ -32,7 +32,7 @@ def hash_token(token: str) -> str: return hashlib.sha256(token.encode()).hexdige
 def rate_limit_key(request: Request) -> str:
     """Rate-limit tray apps by token, authenticated staff by Discord ID, public traffic by IP."""
     auth=request.headers.get("authorization","")
-    if auth.startswith("Bearer ") and request.url.path.startswith("/api/member/console-"): return f"console:{hash_token(auth[7:].strip())[:16]}"
+    if auth.startswith("Bearer ") and request.url.path in {"/api/member/console-ingest","/api/member/console-filter-rules"}: return f"console:{hash_token(auth[7:].strip())[:16]}"
     raw=request.cookies.get("phoenix_session")
     try:
         user=serializer.loads(raw,max_age=28800) if raw else None

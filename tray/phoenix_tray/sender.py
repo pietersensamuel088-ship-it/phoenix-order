@@ -89,6 +89,8 @@ class Sender:
             return True
         if status == 401:
             self.error = "re-pair"
+        elif 300 <= status < 400:
+            self.error = "bad api_base"  # blocked redirect, retrying won't help
         elif status in (413, 422):
             self._done(batch)  # dropped, not retried
             return True

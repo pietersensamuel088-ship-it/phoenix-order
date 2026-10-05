@@ -20,6 +20,6 @@ def tail(path, state: dict, pid):
         data = f.read(min(1024 * 1024, size - offset))  # ponytail: 1 MB per call, rest next poll
     end = data.rfind(b"\n")
     if end < 0:
-        return [], offset
+        return [], offset + len(data) if len(data) == 1024 * 1024 else offset  # 1 MB without newline: skip it, don't stall
     chunk = data[: end + 1]
     return chunk.decode("utf-8", errors="replace").splitlines(), offset + len(chunk)

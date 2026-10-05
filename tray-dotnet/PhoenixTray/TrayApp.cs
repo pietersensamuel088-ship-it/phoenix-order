@@ -145,6 +145,8 @@ public class TrayApp : ApplicationContext
         if (startWorker)
         {
             if (!string.IsNullOrEmpty(Cfg.Token)) Task.Run(FetchRules);
+            // Not paired yet: open the pairing window right away instead of waiting for a menu click.
+            else if (CfgError == null) ui.BeginInvoke(new Action(Pair));
             new Thread(() =>
             {
                 while (!stop.WaitOne(1000))

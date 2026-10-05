@@ -12,7 +12,9 @@ from pathlib import Path
 from fastapi.middleware.cors import CORSMiddleware
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from typing import Annotated
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
@@ -26,14 +28,14 @@ from .db import get_session
 from .permissions import granted_by_discord
 from . import game_alerts, meetings
 from .channels import ANNOUNCEMENT_KEYS, CHANNEL_KEYS, CHANNEL_SETTINGS
-from .models import ActionStatus, Announcement, AuditLog, Blacklist, DiscordRole, GameAlert, Loa, ManagedAction, Member, Rank, MeetingForm, Setting, TempPartyGrant, Ticket, Wheel
+from .models import ActionStatus, Announcement, AuditLog, Blacklist, DiscordRole, GameAlert, Loa, ManagedAction, Member, PayoutRound, PayoutWithdrawal, PayoutPayment, Rank, MeetingForm, Setting, TempPartyGrant, Ticket, Wheel
 
 cfg = settings(); serializer = URLSafeTimedSerializer(cfg.session_secret, salt="phoenix-session")
 def hash_token(token: str) -> str: return hashlib.sha256(token.encode()).hexdigest()
 def rate_limit_key(request: Request) -> str:
     """Rate-limit tray apps by token, authenticated staff by Discord ID, public traffic by IP."""
     auth=request.headers.get("authorization","")
-    if auth.startswith("Bearer ") and request.url.path in {"/api/member/console-ingest","/api/member/console-filter-rules"}: return f"console:{hash_token(auth[7:].strip())[:16]}"
+    if auth.startswith("Bearer ") and request.url.path in {"/api/member/console-ingest","/api/member/console-filter-rules","/api/member/console-heartbeat","/api/member/console-test"}: return f"console:{hash_token(auth[7:].strip())[:16]}"
     raw=request.cookies.get("phoenix_session")
     try:
         user=serializer.loads(raw,max_age=28800) if raw else None
@@ -48,7 +50,11 @@ app = FastAPI(title="Phoenix Order API", version="1.0.0", docs_url="/api/docs", 
 app.add_middleware(SlowAPIMiddleware)
 app.add_middleware(CORSMiddleware, allow_origins=[cfg.frontend_origin], allow_credentials=True, allow_methods=["GET","POST","PUT","PATCH","DELETE"], allow_headers=["Content-Type"])
 app.state.limiter = limiter
-app.add_exception_handler(RateLimitExceeded, lambda request, exc: Response("Rate limit exceeded", 429))
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, exc: RequestValidationError):
+    # heartbeat contract says 400; every other route keeps FastAPI's 422
+    return JSONResponse({"detail":"Invalid heartbeat" if request.url.path.endswith("/console-heartbeat") else jsonable_encoder(exc.errors())},400 if request.url.path.endswith("/console-heartbeat") else 422)
+app.add_exception_handler(RateLimitExceeded, lambda request, exc: Response("Rate limit exceeded", 429, headers={"Retry-After":"60"}))
 
 class RankAction(BaseModel):
     new_rank_role_id: int
@@ -359,7 +365,28 @@ async def store_game_alert(db: AsyncSession, kind: str, info: dict, reporter: in
 
     `at` is set for events read later from an old console log: their time is only estimated, so they merge with
     the same event within HISTORY_SLACK either side, and they are stored so the bot never posts them.
+
+    For withdrawal and payment kinds, also stores in payout round tables.
     """
+    # Handle withdrawals and payments: store in payout round tables
+    if kind in ("withdrawal", "payment"):
+        if at: return {"id":0,"ignored":True}  # history line (re-read): never counted in the open round
+        now=at or datetime.now(timezone.utc)
+        round_row=await db.scalar(select(PayoutRound).where(PayoutRound.member_id==reporter,PayoutRound.closed_at.is_(None)))
+        if not round_row:
+            round_row=PayoutRound(member_id=reporter); db.add(round_row); await db.flush()
+        if kind == "withdrawal":
+            w=PayoutWithdrawal(round_id=round_row.id,source=info["src"],amount=info["amount"],withdrawn_at=now)
+            db.add(w)
+        else:  # payment
+            # Only store payment if it matches the copied amount
+            if round_row.copied_amount and info["amount"] == round_row.copied_amount:
+                p=PayoutPayment(round_id=round_row.id,payer_name=info["name"],amount=info["amount"],matched_at=now)
+                db.add(p)
+                # Reset the copied amount after matching
+                round_row.copied_amount=None
+        await db.commit(); return {"id":0,"duplicate":False}
+
     key=game_alerts.dedup_key(kind,info,reporter)
     if db.bind.dialect.name=="postgresql":  # two members reporting the same event at the same moment must not both create it
         await db.execute(text("select pg_advisory_xact_lock(hashtext(:key))"),{"key":key})
@@ -487,6 +514,37 @@ async def console_token_revoke(user: dict=Depends(member_user), db: AsyncSession
     m=await db.get(Member,user["id"]); m.console_token_hash=None; m.console_token_created_at=None; await db.commit()
     return {"has_token":False}
 
+class ConsoleHeartbeat(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    app_version: str = Field(max_length=50)
+    state: Literal["waiting","connected","error","paused"]
+    gmod_running: StrictBool
+    re_read_done: StrictBool = False  # tray finished a requested re-read: clears the flag
+
+@app.post("/api/member/console-heartbeat")
+@limiter.limit("6/minute")
+async def console_heartbeat(request: Request, data: ConsoleHeartbeat, member: Member=Depends(console_member), db: AsyncSession=Depends(get_session)):
+    member.last_seen_at=datetime.now(timezone.utc); member.last_state=data.state; member.gmod_running=data.gmod_running; member.app_version=data.app_version
+    pending=(await db.scalars(select(PayoutRound).where(PayoutRound.member_id==member.discord_id,PayoutRound.re_read_requested_at.is_not(None)))).all()  # open or closed round: the flag survives a round close
+    if data.re_read_done:
+        for r in pending: r.re_read_requested_at=None
+        pending=[]
+    await db.commit()
+    return {"ok":True,"re_read":bool(pending)}
+
+@app.post("/api/member/console-test")
+@limiter.limit("10/minute")
+async def console_test(request: Request, member: Member=Depends(console_member), db: AsyncSession=Depends(get_session)):
+    now=datetime.now(timezone.utc); member.last_test_at=now; await db.commit()  # records only: no alert, no Discord post, no ingest
+    return {"ok":True,"at":now.isoformat()}
+
+@app.get("/api/member/console-status")
+async def console_status(user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    m=await db.get(Member,user["id"]); seen=m.last_seen_at
+    if seen and seen.tzinfo is None: seen=seen.replace(tzinfo=timezone.utc)  # sqlite drops tz
+    iso=lambda d: (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).isoformat() if d else None
+    return {"has_token":bool(m.console_token_hash),"connected":bool(seen and datetime.now(timezone.utc)-seen<timedelta(seconds=90)),"last_seen_at":iso(seen),"state":m.last_state,"gmod_running":m.gmod_running,"app_version":m.app_version,"last_test_at":iso(m.last_test_at)}
+
 @app.get("/api/member/console-filter-rules")
 @limiter.limit("30/minute")
 @limiter.limit("120/minute", key_func=get_remote_address)
@@ -526,6 +584,7 @@ async def console_ingest(request: Request, data: ConsoleIngest, member: Member=D
         if result.get("ignored"): ignored+=1
         elif result.get("duplicate"): dup+=1
         else: saved+=1
+    member.last_ingest_at=now; await db.commit()
     return {"saved":saved,"dup":dup,"ignored":ignored,"rules_version":game_alerts.RULES_VERSION}
 
 # Server staff press a keybind in game (`echo PO_SIT_TAKEN`) when they take a sit; their own console log reports it.
@@ -620,6 +679,87 @@ async def recent_game_alerts(user: dict=Depends(member_user), db: AsyncSession=D
     names={m.discord_id:m.display_name for m in (await db.scalars(select(Member).where(Member.discord_id.in_(ids)))).all()} if ids else {}
     return [{"id":r.id,"kind":r.kind,"text":game_alerts.summary(r.kind,r.details),"at":r.created_at,"posted":r.posted_at is not None,"from_log":r.error==game_alerts.HISTORY_NOTE,
              "reporters":[names.get(i,"Unknown member") for i in r.reporters]} for r in rows]
+
+
+# Payout rounds: tray collects withdrawals and payments, browser tracks total and tax
+def _is_tray_active(member: Member) -> bool:
+    """Check if tray was active in the last 5 minutes."""
+    if not member.last_ingest_at: return False
+    seen=member.last_ingest_at if member.last_ingest_at.tzinfo else member.last_ingest_at.replace(tzinfo=timezone.utc)  # sqlite drops tz
+    return (datetime.now(timezone.utc) - seen).total_seconds() < 300
+
+class PayoutAmountRequest(BaseModel):
+    amount: int = Field(ge=0)
+
+@app.post("/api/member/payout-round/open")
+@limiter.limit("10/minute")
+async def open_payout_round(request: Request, user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    """Create or reopen a payout round."""
+    member_id=user["id"]
+    row=await db.scalar(select(PayoutRound).where(PayoutRound.member_id==member_id,PayoutRound.closed_at.is_(None)))
+    if row: return {"id":row.id,"tax_rate":row.tax_rate}
+    row=PayoutRound(member_id=member_id,tax_rate=0)
+    db.add(row); await db.commit(); return {"id":row.id,"tax_rate":row.tax_rate}
+
+@app.post("/api/member/payout-round/set-amount")
+@limiter.limit("30/minute")
+async def set_copied_amount(request: Request, data: PayoutAmountRequest, user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    """Update the copied /give amount."""
+    member_id=user["id"]
+    row=await db.scalar(select(PayoutRound).where(PayoutRound.member_id==member_id,PayoutRound.closed_at.is_(None)))
+    if not row: raise HTTPException(404,"No open payout round")
+    row.copied_amount=data.amount; await db.commit(); return {"copied_amount":row.copied_amount}
+
+@app.get("/api/member/payout-round")
+@limiter.limit("30/minute")
+async def get_payout_round(request: Request, user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    """Get the current open payout round with all withdrawals and payments."""
+    member_id=user["id"]
+    member=await db.get(Member,member_id)
+    row=await db.scalar(select(PayoutRound).where(PayoutRound.member_id==member_id,PayoutRound.closed_at.is_(None)))
+    if not row: return {"tray_active":_is_tray_active(member)}
+    withdrawals=(await db.scalars(select(PayoutWithdrawal).where(PayoutWithdrawal.round_id==row.id).order_by(PayoutWithdrawal.withdrawn_at))).all()
+    payments=(await db.scalars(select(PayoutPayment).where(PayoutPayment.round_id==row.id).order_by(PayoutPayment.matched_at))).all()
+    return {
+        "id":row.id,
+        "tax_rate":row.tax_rate,
+        "copied_amount":row.copied_amount,
+        "re_read_requested_at":int(row.re_read_requested_at.timestamp()*1000) if row.re_read_requested_at else None,
+        "withdrawals":[{"ts":int(w.withdrawn_at.timestamp()*1000),"amount":w.amount,"src":w.source} for w in withdrawals],
+        "payments":[{"ts":int(p.matched_at.timestamp()*1000),"name":p.payer_name,"amount":p.amount} for p in payments],
+        "tray_active":_is_tray_active(member)
+    }
+
+@app.post("/api/member/payout-round/close")
+@limiter.limit("10/minute")
+async def close_payout_round(request: Request, user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    """Close the current payout round."""
+    member_id=user["id"]
+    row=await db.scalar(select(PayoutRound).where(PayoutRound.member_id==member_id,PayoutRound.closed_at.is_(None)))
+    if not row: raise HTTPException(404,"No open payout round")
+    row.closed_at=datetime.now(timezone.utc)
+    await db.commit()
+    withdrawals=(await db.scalars(select(PayoutWithdrawal).where(PayoutWithdrawal.round_id==row.id).order_by(PayoutWithdrawal.withdrawn_at))).all()
+    payments=(await db.scalars(select(PayoutPayment).where(PayoutPayment.round_id==row.id).order_by(PayoutPayment.matched_at))).all()
+    return {
+        "id":row.id,
+        "tax_rate":row.tax_rate,
+        "copied_amount":row.copied_amount,
+        "closed_at":row.closed_at,
+        "withdrawals":[{"ts":int(w.withdrawn_at.timestamp()*1000),"amount":w.amount,"src":w.source} for w in withdrawals],
+        "payments":[{"ts":int(p.matched_at.timestamp()*1000),"name":p.payer_name,"amount":p.amount} for p in payments]
+    }
+
+@app.post("/api/member/payout-round/request-re-read")
+@limiter.limit("10/minute")
+async def request_re_read(request: Request, user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    """Request the tray to re-read the entire console.log."""
+    member_id=user["id"]
+    row=await db.scalar(select(PayoutRound).where(PayoutRound.member_id==member_id,PayoutRound.closed_at.is_(None)))
+    if not row: raise HTTPException(404,"No open payout round")
+    row.re_read_requested_at=datetime.now(timezone.utc)
+    await db.commit()
+    return {"re_read_requested_at":int(row.re_read_requested_at.timestamp()*1000)}
 
 
 @app.get("/api/game-alerts/overview")

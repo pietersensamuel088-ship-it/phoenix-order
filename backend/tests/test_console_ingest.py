@@ -133,7 +133,8 @@ def test_parse_line_parity():
     assert p("| {orange MUTINY Turf} | {red Plinko 1000x} won the turf battle for {yellow Park}") == {"kind": "turf_won", "info": {"name": "Park", "winner": "Plinko 1000x"}}
     assert p("^1A B killed C D using m9k_ak47") == {"kind": "kill", "info": {"killer": "A B", "victim": "C D", "weapon": "m9k_ak47"}}
     assert p(" PO_SIT_TAKEN ") == {"kind": "sit", "info": {}}
-    assert p("[DarkRP] +500$") is None and p("hello") is None
+    assert p("[DarkRP] +500$") == {"kind": "withdrawal", "info": {"amount": 500, "src": "bot"}}
+    assert p("hello") is None
     assert len(game_alerts.RULES_VERSION) == 12
 
 

@@ -64,9 +64,9 @@ export function parseLine(line: string): LineEvent | null {
 
 export type Withdrawal = { ts: number; amount: number; src: 'printer' | 'bot' };
 export type Payout = { ts: number; name: string; amount: number; tax: number };
-export type Round = { withdrawals: Withdrawal[]; payouts: Payout[]; copiedAmount: number | null };
+export type Round = { withdrawals: Withdrawal[]; payouts: Payout[]; copiedAmount: number | null; tray_active?: boolean };
 
-export const emptyRound = (): Round => ({ withdrawals: [], payouts: [], copiedAmount: null });
+export const emptyRound = (): Round => ({ withdrawals: [], payouts: [], copiedAmount: null, tray_active: false });
 
 export const clampTax = (rate: number) => rate > 0 ? Math.min(100, rate) : 0;
 export const roundTotal = (round: Round) => round.withdrawals.reduce((sum, w) => sum + w.amount, 0);

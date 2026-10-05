@@ -30,26 +30,35 @@ docker compose logs -f api bot
 
 The API automatically runs `alembic upgrade head`. The site is then at `http://SERVER:WEB_PORT`.
 
-## Tray Exe Build (Docker/Wine)
+## Tray Exe Build (.NET 8 on Linux)
 
-The Windows tray application (`tray/dist/phoenix_tray.exe`) is built on Linux during deploy using Wine and PyInstaller in a one-shot Docker container. This avoids needing a Windows machine in the pipeline.
+The Windows tray application (`tray/dist/phoenix_tray.exe`) is a native .NET 8 WinForms app, built on Linux during deploy using the .NET SDK in a Docker container. This avoids needing a Windows machine in the pipeline and reduces SmartScreen flagging risk.
 
 ### How It Works
 
-- On `docker compose up -d --build`, the `tray-build` service runs with base image `tobix/pywine:3.12`
-- It installs Python deps from `tray/requirements.txt`, runs PyInstaller, and outputs the exe to `./tray/dist/phoenix_tray.exe`
-- The file is bind-mounted into the `api` container (read-only) so the download endpoint can serve it
-- If the build fails, the api still runs, but `GET /api/member/download-tray-app` returns 404 (exe missing)
+- On `docker compose up -d --build`, the `tray-build` service runs with base image `mcr.microsoft.com/dotnet/sdk:8.0`
+- It restores .NET dependencies, compiles, runs tests, and publishes a self-contained Windows exe
+- Output: `./tray/dist/phoenix_tray.exe` is bind-mounted into the `api` container (read-only) for download
+- Tests must pass; if any test fails, the build fails and the api will serve the previous exe (if any)
 
-### Rebuild Locally
+### Local Build Options
 
-To rebuild just the tray exe without restarting other services:
+**With local .NET SDK (faster):**
 
-```bash
+```powershell
+./tray-dotnet/build.ps1
+# Publishes to ./tray/dist/phoenix_tray.exe
+```
+
+**Via Docker Compose (no .NET required):**
+
+```powershell
+./tray-dotnet/build.ps1 -Docker
+# or
 docker compose up --build tray-build
 ```
 
-Then check the build output:
+Then check logs:
 
 ```bash
 docker compose logs tray-build
@@ -57,19 +66,157 @@ docker compose logs tray-build
 
 ### Files
 
-- `tray/Dockerfile` – Wine+PyInstaller builder image
-- `tray/.dockerignore` – excludes dist/, build/, __pycache__ from build context
-- `tray/requirements.txt` – Python dependencies
+- `tray-dotnet/Dockerfile` – .NET SDK 8.0 builder image
+- `tray-dotnet/PhoenixTray/` – C# WinForms app source
+- `tray-dotnet/PhoenixTray.Tests/` – xUnit test project
+- `tray-dotnet/build.ps1` – Local build script (auto-detects .NET SDK)
 - `tray/dist/` – gitignored; contains the built exe (written on deploy)
+
+### Build Process
+
+1. Restore NuGet packages for Windows (win-x64 runtime)
+2. Run full xUnit test suite (must pass)
+3. Publish as self-contained single-file exe:
+   - `PublishSingleFile=true` (combines all assemblies)
+   - `EnableCompressionInSingleFile=true` (reduces size)
+   - `EnableWindowsTargeting=true` (targets Windows APIs)
+   - `IncludeNativeLibrariesForSelfExtract=false` (avoids self-extracting on first run)
+4. Atomic write: temp file + mv (handles interruption gracefully)
 
 ### Troubleshooting
 
 If the exe fails to build:
 
 1. Check `docker compose logs tray-build` for the full error
-2. Verify `tray/requirements.txt` is up-to-date
-3. If the base image `tobix/pywine` has issues, see the fallback in the Dockerfile comment or use `batonogov/pyinstaller-windows:v4.14.1`
+2. Verify tests pass: run `dotnet test tray-dotnet` locally (requires .NET 8 SDK)
+3. If the base image has issues, verify `mcr.microsoft.com/dotnet/sdk:8.0` is available
 4. The api will still serve the previous exe (if any) even if tray-build fails
+
+### Config & State Files
+
+The tray app keeps config and state in Windows user profile:
+
+- `%APPDATA%\PhoenixTray\config.json` – token, api_base, log_path, paused, base_url
+- `%APPDATA%\PhoenixTray\state.json` – offset, gmod_pid, rules, autostart flag
+- `%APPDATA%\PhoenixTray\crash.log` – exception logs (if any)
+
+Existing paired users keep working with no migration needed.
+
+## Tray Protocol
+
+The tray app streams game console output to the server, replacing the browser's console.log file picker as the primary input source. The browser retains a fallback picker for backward compatibility.
+
+### Console Ingestion (`POST /api/member/console-ingest`)
+
+**What the tray sends:**
+
+```json
+{
+  "sent_at": 1730000000,
+  "rules_version": "abc123def456",
+  "lines": [
+    { "at": 1729999980, "text": "Scanner 2 was tripped by Alice (Cop)." },
+    { "at": 1729999990, "text": "[Printer] You withdrew $25,000" },
+    { "at": 1730000000, "text": "[DarkRP] You gave Bob $50,000" }
+  ]
+}
+```
+
+**Fields:**
+- `sent_at` (required, unix seconds): current time when batch is posted (used to measure line age if tray PC clock is wrong)
+- `rules_version` (required, string): last server CONSOLE_RULES version seen; tray polls `/api/member/console-filter-rules` to stay current
+- `lines` (required, array of objects): raw console.log lines, max 500 per batch
+  - `at` (required, unix seconds): when the tray read the line from the file (or PC clock if file has no timestamps)
+  - `text` (required, string): the console line itself, max 1000 chars
+
+**Parser (backend/app/game_alerts.py):**
+The server parses each line and returns `{"kind": "...", "info": {...}}`:
+- **scanner**: `Scanner {num} was tripped by {who} ({job})`
+- **territory**: `Your gang territory {name} is being captured!`
+- **turfwar**: `TURF WAR started for {name}`
+- **turf_won**: `{gang} won the turf battle for {territory}`
+- **withdrawal**: `[Printer] You withdrew ${amount}` (printer) OR `[DarkRP] +{amount}$` (bot rack)
+- **payment**: `[DarkRP] You gave {name} ${amount}` (give) OR `[DarkRP] You have donated ${amount} to {name}` (tip)
+- **kill**: `{killer} killed {victim} using {weapon}`
+- **sit**: `PO_SIT_TAKEN` (exact match after trim; staff keybind)
+
+**Response:**
+```json
+{
+  "saved": 3,
+  "dup": 1,
+  "ignored": 0,
+  "rules_version": "abc123def456"
+}
+```
+- `saved`: lines successfully stored as new events
+- `dup`: lines matching recent events (dedup window prevents double-posting)
+- `ignored`: lines that don't parse or are too old (>14 days)
+- `rules_version`: server's current version; if tray version is older, it should refetch rules
+
+### Payout Round State (server-owned)
+
+Payouts are now tracked server-side, replacing browser localStorage. The tray forwards withdrawal and payment console lines; the server manages payout round state.
+
+**Create/open round:** `POST /api/member/payout-round/open`
+- Response: `{ "id": 123, "tax_rate": 0 }`
+
+**Set copied /give amount:** `POST /api/member/payout-round/set-amount`
+- Body: `{ "amount": 50000 }`
+
+**Get round state:** `GET /api/member/payout-round`
+- Response:
+  ```json
+  {
+    "id": 123,
+    "tax_rate": 0,
+    "copied_amount": 50000,
+    "withdrawals": [
+      { "ts": 1730000000000, "amount": 25000, "src": "printer" }
+    ],
+    "payments": [
+      { "ts": 1730000010000, "name": "Bob", "amount": 50000 }
+    ]
+  }
+  ```
+
+**Close round:** `POST /api/member/payout-round/close`
+- Saves the round to history; next open creates a new round
+
+**Request re-read:** `POST /api/member/payout-round/request-re-read`
+- Sets a flag on the current payout round asking the tray to re-read the entire console.log
+- Response: `{ "re_read_requested_at": 1730000000000 }`
+- **Tray contract** (tray holds a Bearer console token, so the flag rides the heartbeat, not the cookie-auth payout-round route):
+  1. `POST /api/member/console-heartbeat` returns `{ "ok": true, "re_read": bool }`
+  2. When `re_read: true`, tray resets its log offset to 0 and re-reads the entire file in 1MB / 500-line chunks, posting to `/api/member/console-ingest` as usual
+  3. When done, tray sends `re_read_done: true` in its next heartbeat body; server clears the flag (idempotent, flag persists until acked so it survives tray restarts and round close)
+- **History lines** (older than the 60s live window) are stored but not posted to Discord, and not counted in the current payout round.
+
+### CONSOLE_RULES Versioning
+
+If you add new line types (e.g., a new event format from a mod), update `CONSOLE_RULES` in `backend/app/game_alerts.py`. The hash changes automatically; the server sends the new version in every `/api/member/console-ingest` response. Tray clients cache rules and refetch when version changes.
+
+### Legacy Python Tray (`tray/`)
+
+The Python tray already implements:
+- **Tailer**: detects file reset (offset > size), reads new lines, handles UTF-8 boundaries
+- **Sender**: batches lines, includes `at` timestamp per line, retries with exponential backoff (2–60 sec)
+- **Filtering**: downloads rules from server, only sends lines matching patterns (case-sensitive)
+- **Offset commit**: saves file position to server via `GET/PUT /api/member/log-cursor` after batch succeeds, auto-backfills on reconnect
+
+### .NET Tray (`tray-dotnet/`, being implemented)
+
+The .NET rewrite must implement the same contract:
+1. Poll for new console.log lines (e.g., 400ms intervals)
+2. Detect file reset (offset > size), reset to 0
+3. Fetch CONSOLE_RULES from `GET /api/member/console-filter-rules`
+4. Filter lines by substring match (case-sensitive)
+5. Batch lines and POST to `/api/member/console-ingest`
+6. Include `at` (line read time, unix seconds) and `sent_at` (current time when posting, unix seconds)
+7. Commit file offset to server via `PUT /api/member/log-cursor` after successful batch
+8. Retry failed batches with exponential backoff
+9. Re-fetch rules when server version changes
+10. Handle 401 (re-pair) and 422 (dropped batch) without retry
 
 ## Discord OAuth and permissions
 

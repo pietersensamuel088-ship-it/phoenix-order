@@ -1,18 +1,18 @@
 import React, { useEffect, useState } from 'react';
 import {
   Accordion, ActionIcon, Alert, Badge, Box, Button, Code, Group, List, NumberInput, Paper, ScrollArea, SegmentedControl, SimpleGrid, Slider,
-  Stack, Stepper, Switch, Tabs, Text, TextInput, Title,
+  Stack, Stepper, Switch, Table, Tabs, Text, TextInput, Title,
 } from '@mantine/core';
 import {
-  LuBookOpen, LuCircleDollarSign, LuCopy, LuFileText, LuMapPin, LuMinus, LuPlay, LuPlus, LuRadar, LuRotateCcw, LuSquare,
+  LuBookOpen, LuCircleDollarSign, LuCopy, LuFileText, LuHistory, LuMapPin, LuMinus, LuPlay, LuPlus, LuRadar, LuRefreshCw, LuRotateCcw, LuSquare,
   LuSave, LuTriangleAlert, LuUserRound, LuUsers, LuVolume2,
 } from 'react-icons/lu';
-import { PageHeader } from '../../components';
+import { FormModal, PageHeader } from '../../components';
 import { api, Row } from '../../api';
 import { notify, confirmAction } from '../../ui';
 import { AlertModule, SIT_BIND, TERRITORIES, clampTax, discordReport, roundNet, roundTotal, taxCut } from './engine';
 import {
-  FeedItem, adjustSits, canWatchFiles, copyGive, loadGangNames, loadMySits, pickConsoleLog, resetMySits, playAlert, primeAudio, resetRound, stopWatching, updateSettings,
+  FeedItem, ImportReport, adjustSits, closeReport, openReport, canWatchFiles, copyGive, loadGangNames, loadMySits, pickConsoleLog, resetMySits, playAlert, primeAudio, resetRound, rereadConsoleLog, stopWatching, updateSettings,
   useAlerts,
 } from './store';
 
@@ -127,6 +127,12 @@ function ConnectionCard({ me, onChanged }: { me: Row; onChanged: () => void }) {
         {live
           ? <Button variant="default" leftSection={<LuSquare />} onClick={() => stopWatching()}>Stop</Button>
           : <Button leftSection={<LuFileText />} onClick={pickConsoleLog} disabled={!canWatchFiles()}>Open console.log</Button>}
+        {canWatchFiles() && <Button variant="light" leftSection={<LuRefreshCw />} disabled={s.replaying}
+          onClick={async () => {
+            if (!await confirmAction({ title: 'Re-read the whole console.log?', message: 'Saves every scanner trip, turf alert and kill in the file for the stats — no sounds, nothing posted. Events already saved are not counted twice. Sits are skipped.', confirmLabel: 'Re-read' })) return;
+            primeAudio(); rereadConsoleLog();
+          }}>Re-read whole file</Button>}
+        {s.report && <Button variant="subtle" leftSection={<LuHistory />} onClick={() => openReport()}>Last import report</Button>}
         <Button variant="light" leftSection={<LuPlay />} onClick={() => { primeAudio(); playAlert('scanner', 'Alerts are working'); }}>Test sound</Button>
       </Group>
     </Group>
@@ -246,7 +252,7 @@ function TerritoryTab() {
           onClick={() => { primeAudio(); playAlert('territory', `${name} is being captured`); }}>{name}</Button>)}
       </Group>
     </Paper>
-    <Text size="xs" c="dimmed">Reacts to <Code>Your gang territory Car Park is being captured!</Code></Text>
+    <Text size="xs" c="dimmed">Reacts to <Code>Your gang territory Car Park is being captured!</Code> and <Code>TURF WAR started for Car Park!</Code></Text>
     <ModuleFeed module="territory" />
   </Stack>;
 }
@@ -499,12 +505,47 @@ function ActivityFeed() {
   </Accordion>;
 }
 
+const when = (t?: number | string) => t == null ? '—' : new Date(t).toLocaleString();
+
+const REPORT_KIND: Record<string, string> = { territory: 'Turf alerts', turfwar: 'Turf wars', turf_won: 'Turf results' };
+
+function ImportReportModal({ report, onClose }: { report: ImportReport; onClose: () => void }) {
+  return <FormModal title="Import report" close={onClose}>
+    <Stack gap="sm">
+      <Text size="sm">
+        {report.full ? 'Whole file' : 'Older lines'}: {report.lines.toLocaleString()} lines read · {when(report.from)} to {when(report.to)}
+      </Text>
+      {report.errors.length > 0 && <Alert color="red" icon={<LuTriangleAlert />} title={report.failed ? 'Import failed' : 'Problems'}>
+        {report.errors.map((e, i) => <Text key={i} size="sm">{e}</Text>)}
+      </Alert>}
+      <Table withTableBorder>
+        <Table.Thead><Table.Tr>
+          <Table.Th>Kind</Table.Th><Table.Th>Found</Table.Th><Table.Th>New saved</Table.Th><Table.Th>Duplicates</Table.Th><Table.Th>Too old</Table.Th><Table.Th>Ignored</Table.Th>
+        </Table.Tr></Table.Thead>
+        <Table.Tbody>
+          {Object.entries(report.byKind).map(([kind, c]) => <Table.Tr key={kind}>
+            <Table.Td>{REPORT_KIND[kind] ?? kind}</Table.Td><Table.Td>{c.found}</Table.Td><Table.Td>{c.saved}</Table.Td><Table.Td>{c.dup}</Table.Td><Table.Td>{c.old}</Table.Td><Table.Td>{c.ignored}</Table.Td>
+          </Table.Tr>)}
+        </Table.Tbody>
+      </Table>
+      {[['territory', 'Turf alerts'], ['turfwar', 'Turf wars'], ['turf_won', 'Turf results']].map(([kind, title]) => {
+        const rows = report.turf.filter(t => (t.kind ?? 'territory') === kind);
+        return rows.length > 0 && <Stack gap={2} key={kind}>
+          <Text fw={700}>{title}</Text>
+          {rows.map((t, i) => <Text key={i} size="sm">{t.name} · {when(t.at)}{t.winner ? ` · won by ${t.winner}` : ''}</Text>)}
+        </Stack>;
+      })}
+    </Stack>
+  </FormModal>;
+}
+
 export function AlertsPage({ me, onChanged }: { me: Row; onChanged: () => void }) {
   const s = useAlerts();
   const [tab, setTab] = useState<string | null>(s.status === 'live' ? 'scanner' : 'guide');
   return <>
     <PageHeader title="Game Alerts" subtitle="Base scanner, territory and payout alerts from your Garry's Mod console — right in your browser." />
     <ConnectionCard me={me} onChanged={onChanged} />
+    {s.reportOpen && s.report && <ImportReportModal report={s.report} onClose={closeReport} />}
     <SitCounter />
     <Tabs value={tab} onChange={setTab} keepMounted={false}>
       <Tabs.List mb="md">

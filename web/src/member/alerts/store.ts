@@ -65,7 +65,7 @@ function loadSaved(): { settings: Settings; round: Round; report: ImportReport |
     delete s.webhooks;  // from the first version; the server posts to Discord now
     return {
       settings: { ...defaultSettings, ...s, enabled: { ...defaultSettings.enabled, ...s.enabled } },
-      round: emptyRound(),  // round now fetched from server via API
+      round: saved.round ? { ...emptyRound(), ...saved.round } : emptyRound(),  // fallback to localStorage when tray is inactive
       report: JSON.parse(localStorage.getItem(REPORT_KEY) || 'null'),
     };
   } catch {
@@ -79,7 +79,10 @@ const listeners = new Set<() => void>();
 function set(patch: Partial<AlertsState>) {
   state = { ...state, ...patch };
   if ('settings' in patch) {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ settings: state.settings })); } catch { /* private mode */ }
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ settings: state.settings, round: state.round })); } catch { /* private mode */ }
+  }
+  if ('round' in patch) {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ settings: state.settings, round: state.round })); } catch { /* private mode */ }
   }
   if ('report' in patch && state.report) {
     state = { ...state, report: { ...state.report, turf: state.report.turf.slice(-REPORT_TURF_MAX) } };
@@ -314,10 +317,18 @@ export async function resetMySits() {
 export async function loadPayoutRound() {
   try {
     const data = await api('/member/payout-round');
-    if (data && data.id) {
-      set({ round: { withdrawals: data.withdrawals || [], payouts: data.payments || [], copiedAmount: data.copied_amount } });
+    const trayActive = data?.tray_active ?? false;
+    if (trayActive) {
+      // Tray is active: use server state
+      if (data && data.id) {
+        set({ round: { withdrawals: data.withdrawals || [], payouts: data.payments || [], copiedAmount: data.copied_amount } });
+      } else {
+        set({ round: emptyRound() });
+      }
     } else {
-      set({ round: emptyRound() });
+      // Tray is inactive: use localStorage fallback
+      const saved = loadSaved();
+      set({ round: saved.round });
     }
   } catch { /* keep the last round */ }
 }

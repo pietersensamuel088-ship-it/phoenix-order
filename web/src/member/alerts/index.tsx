@@ -460,11 +460,26 @@ function Guide({ me, onDone }: { me: Row; onDone: () => void }) {
   const [step, setStep] = useState(0);
   const steps: { label: string; body: React.ReactNode }[] = [
     {
-      label: 'Download and set up the tray app',
+      label: 'Set up the tray app (recommended)',
       body: <>
         <Text size="sm">Download the Phoenix tray app from the <b>Tray app token</b> section (below). Generate a token and paste it into the app when it asks.</Text>
         <Text size="sm" mt="xs">The tray app watches your game's console in the background and sends printer withdrawals and payouts to this page automatically.</Text>
         <Badge mt="sm" color="blue" variant="light">Works in any browser, on any PC</Badge>
+      </>,
+    },
+    {
+      label: 'Fallback: use your browser instead',
+      body: <>
+        <Text size="sm" c="dimmed" fw={600} mb="xs">Use this only if the tray app isn't working. This browser-based method is less reliable and can't track withdrawals automatically.</Text>
+        <List size="sm" type="ordered" spacing={4}>
+          <List.Item><b>Turn on the console log:</b> Click the button at the top to open your Garry's Mod console.log file.</List.Item>
+          <List.Item>Your browser will track payouts and territory alerts from the file, but they won't be posted to Discord automatically.</List.Item>
+          <List.Item>Pay players using the Payouts tab — copy the /give command, pay in game, and the amount gets recorded.</List.Item>
+          <List.Item>Withdrawals must be entered manually — the tray app tracks them automatically.</List.Item>
+        </List>
+        <Alert color="yellow" variant="light" mt="sm" icon={<LuTriangleAlert />}>
+          Both tray and browser active at the same time can cause double-counting. Prefer the tray app if possible.
+        </Alert>
       </>,
     },
     {

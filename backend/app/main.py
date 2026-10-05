@@ -546,6 +546,7 @@ async def console_ingest(request: Request, data: ConsoleIngest, member: Member=D
         if result.get("ignored"): ignored+=1
         elif result.get("duplicate"): dup+=1
         else: saved+=1
+    member.last_ingest_at=now; await db.commit()
     return {"saved":saved,"dup":dup,"ignored":ignored,"rules_version":game_alerts.RULES_VERSION}
 
 # Server staff press a keybind in game (`echo PO_SIT_TAKEN`) when they take a sit; their own console log reports it.
@@ -643,6 +644,11 @@ async def recent_game_alerts(user: dict=Depends(member_user), db: AsyncSession=D
 
 
 # Payout rounds: tray collects withdrawals and payments, browser tracks total and tax
+def _is_tray_active(member: Member) -> bool:
+    """Check if tray was active in the last 5 minutes."""
+    if not member.last_ingest_at: return False
+    return (datetime.now(timezone.utc) - member.last_ingest_at).total_seconds() < 300
+
 class PayoutAmountRequest(BaseModel):
     amount: int = Field(ge=0)
 
@@ -670,8 +676,9 @@ async def set_copied_amount(request: Request, data: PayoutAmountRequest, user: d
 async def get_payout_round(request: Request, user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
     """Get the current open payout round with all withdrawals and payments."""
     member_id=user["id"]
+    member=await db.get(Member,member_id)
     row=await db.scalar(select(PayoutRound).where(PayoutRound.member_id==member_id,PayoutRound.closed_at.is_(None)))
-    if not row: return {}
+    if not row: return {"tray_active":_is_tray_active(member)}
     withdrawals=(await db.scalars(select(PayoutWithdrawal).where(PayoutWithdrawal.round_id==row.id).order_by(PayoutWithdrawal.withdrawn_at))).all()
     payments=(await db.scalars(select(PayoutPayment).where(PayoutPayment.round_id==row.id).order_by(PayoutPayment.matched_at))).all()
     return {
@@ -679,7 +686,8 @@ async def get_payout_round(request: Request, user: dict=Depends(member_user), db
         "tax_rate":row.tax_rate,
         "copied_amount":row.copied_amount,
         "withdrawals":[{"ts":int(w.withdrawn_at.timestamp()*1000),"amount":w.amount,"src":w.source} for w in withdrawals],
-        "payments":[{"ts":int(p.matched_at.timestamp()*1000),"name":p.payer_name,"amount":p.amount} for p in payments]
+        "payments":[{"ts":int(p.matched_at.timestamp()*1000),"name":p.payer_name,"amount":p.amount} for p in payments],
+        "tray_active":_is_tray_active(member)
     }
 
 @app.post("/api/member/payout-round/close")

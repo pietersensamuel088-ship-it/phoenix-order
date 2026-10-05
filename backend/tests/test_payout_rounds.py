@@ -97,3 +97,24 @@ async def test_close_nonexistent_round_fails(client, db, staff_setup):
     login(client, staff_setup["recruit"])
     result = await client.post("/api/member/payout-round/close")
     assert result.status_code == 404
+
+
+async def test_set_amount_opens_round_and_stores_tax_share(client, db, staff_setup):
+    login(client, staff_setup["recruit"])
+    r = await client.post("/api/member/payout-round/set-amount", json={"amount": 500, "tax_rate": 10, "share": False})
+    assert r.status_code == 200
+    row = (await db.scalars(select(PayoutRound))).one()
+    assert (row.copied_amount, row.tax_rate, row.share, row.closed_at) == (500, 10, False, None)
+
+
+async def test_set_amount_validation(client, db, staff_setup):
+    login(client, staff_setup["recruit"])
+    for bad in ({"amount": 0}, {"amount": 5, "tax_rate": 101}, {"amount": 5, "tax_rate": -1}):
+        assert (await client.post("/api/member/payout-round/set-amount", json=bad)).status_code == 422
+
+
+async def test_request_re_read_opens_round(client, db, staff_setup):
+    login(client, staff_setup["recruit"])
+    assert (await client.post("/api/member/payout-round/request-re-read")).status_code == 200
+    row = (await db.scalars(select(PayoutRound))).one()
+    assert row.re_read_requested_at is not None

@@ -262,6 +262,11 @@ async def console_member(request: Request, db: AsyncSession = Depends(get_sessio
     if not member: raise HTTPException(401, "Invalid or revoked token")
     return member
 
+# bearer_or_member — the tray (Bearer) or the logged-in browser (cookie); for the few routes both use
+async def bearer_or_member(request: Request, db: AsyncSession = Depends(get_session)) -> Member:
+    if request.headers.get("authorization", "").startswith("Bearer "): return await console_member(request, db)
+    return await db.get(Member, (await member_user(request, db))["id"])
+
 # ---------------------------------------------------------------------------
 # Member panel routes — /api/member/*
 # ---------------------------------------------------------------------------
@@ -360,6 +365,13 @@ async def gang_game_names(db: AsyncSession) -> set[str]:
     """Active members' in-game names, casefolded."""
     return {n.casefold() for n in (await db.scalars(select(Member.game_name).where(Member.left_at.is_(None),Member.game_name.is_not(None)))).all() if n}
 
+async def open_round(db: AsyncSession, member_id: int) -> tuple[PayoutRound, bool]:
+    """The member's open payout round, created on the spot when there is none. Returns (round, created)."""
+    row=await db.scalar(select(PayoutRound).where(PayoutRound.member_id==member_id,PayoutRound.closed_at.is_(None)))
+    if row: return row,False
+    row=PayoutRound(member_id=member_id,tax_rate=0,share=True); db.add(row); await db.flush()
+    return row,True
+
 async def store_game_alert(db: AsyncSession, kind: str, info: dict, reporter: int, at: datetime | None=None) -> dict:
     """Save a report, or add the reporter to the same event reported moments ago by someone else.
 
@@ -372,20 +384,19 @@ async def store_game_alert(db: AsyncSession, kind: str, info: dict, reporter: in
     if kind in ("withdrawal", "payment"):
         if at: return {"id":0,"ignored":True}  # history line (re-read): never counted in the open round
         now=at or datetime.now(timezone.utc)
-        round_row=await db.scalar(select(PayoutRound).where(PayoutRound.member_id==reporter,PayoutRound.closed_at.is_(None)))
-        if not round_row:
-            round_row=PayoutRound(member_id=reporter); db.add(round_row); await db.flush()
+        round_row,started=await open_round(db,reporter)
         if kind == "withdrawal":
-            w=PayoutWithdrawal(round_id=round_row.id,source=info["src"],amount=info["amount"],withdrawn_at=now)
-            db.add(w)
-        else:  # payment
-            # Only store payment if it matches the copied amount
-            if round_row.copied_amount and info["amount"] == round_row.copied_amount:
-                p=PayoutPayment(round_id=round_row.id,payer_name=info["name"],amount=info["amount"],matched_at=now)
-                db.add(p)
-                # Reset the copied amount after matching
-                round_row.copied_amount=None
-        await db.commit(); return {"id":0,"duplicate":False}
+            db.add(PayoutWithdrawal(round_id=round_row.id,source=info["src"],amount=info["amount"],withdrawn_at=now))
+        else:  # payment: only counted when it matches the copied amount
+            if not (round_row.copied_amount and info["amount"] == round_row.copied_amount):
+                await db.commit(); return {"id":0,"ignored":True,"reason":"No copied amount matches this payment","round_started":started}
+            tax=round_row.tax_rate or 0; share=round_row.share
+            db.add(PayoutPayment(round_id=round_row.id,payer_name=info["name"],amount=info["amount"],matched_at=now,tax=tax))
+            round_row.copied_amount=None  # reset after matching
+            await db.commit()
+            if share: await store_game_alert(db,"payout",{"name":info["name"],"amount":info["amount"],"tax":tax,"tip":info.get("tip",False)},reporter)
+            return {"id":0,"duplicate":False,"round_started":started}
+        await db.commit(); return {"id":0,"duplicate":False,"round_started":started}
 
     key=game_alerts.dedup_key(kind,info,reporter)
     if db.bind.dialect.name=="postgresql":  # two members reporting the same event at the same moment must not both create it
@@ -548,7 +559,7 @@ async def console_status(user: dict=Depends(member_user), db: AsyncSession=Depen
 @app.get("/api/member/console-filter-rules")
 @limiter.limit("30/minute")
 @limiter.limit("120/minute", key_func=get_remote_address)
-async def console_filter_rules(request: Request, member: Member=Depends(console_member)):
+async def console_filter_rules(request: Request, member: Member=Depends(bearer_or_member)):
     headers={"ETag":f'"{game_alerts.RULES_VERSION}"'}
     if request.headers.get("if-none-match","").strip('"')==game_alerts.RULES_VERSION: return Response(status_code=304,headers=headers)
     return JSONResponse({"version":game_alerts.RULES_VERSION,"contains":game_alerts.CONSOLE_RULES},headers=headers)
@@ -567,25 +578,54 @@ CONSOLE_LIVE_AGE=60  # seconds; older lines are history: saved for stats, never 
 def console_body_limit(request: Request):
     if int(request.headers.get("content-length") or 0)>256*1024: raise HTTPException(413,"Batch too large")  # ponytail: chunked bodies carry no length; web/nginx.conf caps those (256k on console-ingest)
 
-# Batches of console.log lines from the tray app. Ages are measured against sent_at, so a wrong PC clock does not matter.
+def tray_live(member: Member) -> bool:
+    """The tray heartbeat is fresh and connected: it owns storing the lines."""
+    seen=member.last_seen_at
+    if not seen: return False
+    if seen.tzinfo is None: seen=seen.replace(tzinfo=timezone.utc)  # sqlite drops tz
+    return datetime.now(timezone.utc)-seen<timedelta(seconds=90) and member.last_state=="connected"
+
+async def ingest_lines(db: AsyncSession, member: Member, sent_at: int, lines: list[ConsoleLine], store: bool=True) -> dict:
+    """Parse and (when `store`) save console lines. Ages are measured against sent_at, so a wrong PC clock does not matter.
+
+    Returns the totals plus one event per recognised line: {kind,text,status,info,at}, status one of
+    saved|dup|ignored|history|old|tray. Clients render these; none of them parses lines.
+    """
+    now=datetime.now(timezone.utc); saved=dup=ignored=0; by_kind: dict[str,dict]={}; events: list[dict]=[]
+    for line in lines:
+        ev=game_alerts.parse_line(line.text)
+        if not ev: ignored+=1; continue
+        kind,info=ev["kind"],ev["info"]; k=by_kind.setdefault(kind,{"saved":0,"dup":0,"old":0,"ignored":0})
+        age=sent_at-line.at if line.at is not None else 0
+        ts=int(now.timestamp())-max(age,0)
+        def add(status,info=info,kind=kind): events.append({"kind":kind,"text":game_alerts.summary(kind,info),"status":status,"info":info,"at":ts})
+        if age<=CONSOLE_LIVE_AGE: at=None
+        elif age<=game_alerts.HISTORY_MAX_AGE.total_seconds(): at=now-timedelta(seconds=age)
+        else: ignored+=1; k["old"]+=1; add("old"); continue
+        if not store: add("tray"); continue
+        result=await store_event(db,kind,info,member.discord_id,at)
+        if result.get("round_started"): events.append({"kind":"round","text":"Payout round started","status":"saved","info":{},"at":ts})
+        if result.get("ignored"): ignored+=1; k["ignored"]+=1; add("ignored",{**info,"reason":result["reason"]} if result.get("reason") else info)
+        elif result.get("duplicate"): dup+=1; k["dup"]+=1; add("dup")
+        else: saved+=1; k["saved"]+=1; add("history" if at else "saved")
+    await db.commit()
+    return {"saved":saved,"dup":dup,"ignored":ignored,"rules_version":game_alerts.RULES_VERSION,"by_kind":by_kind,"events":events}
+
+# Batches of console.log lines from the tray app.
 @app.post("/api/member/console-ingest")
 @limiter.limit("60/minute")
 @limiter.limit("120/minute", key_func=get_remote_address)
 async def console_ingest(request: Request, data: ConsoleIngest, member: Member=Depends(console_member), db: AsyncSession=Depends(get_session), _=Depends(console_body_limit)):
-    now=datetime.now(timezone.utc); saved=dup=ignored=0
-    for line in data.lines:
-        ev=game_alerts.parse_line(line.text)
-        if not ev: ignored+=1; continue
-        age=data.sent_at-line.at if line.at is not None else 0
-        if age<=CONSOLE_LIVE_AGE: at=None
-        elif age<=game_alerts.HISTORY_MAX_AGE.total_seconds(): at=now-timedelta(seconds=age)
-        else: ignored+=1; continue
-        result=await store_event(db,ev["kind"],ev["info"],member.discord_id,at)
-        if result.get("ignored"): ignored+=1
-        elif result.get("duplicate"): dup+=1
-        else: saved+=1
-    member.last_ingest_at=now; await db.commit()
-    return {"saved":saved,"dup":dup,"ignored":ignored,"rules_version":game_alerts.RULES_VERSION}
+    member.last_ingest_at=datetime.now(timezone.utc)
+    return await ingest_lines(db,member,data.sent_at,data.lines)
+
+# The same batches from the browser picker. While the tray is live it stores them, so the browser only gets the events back.
+# ponytail: if the tray dies without a heartbeat, picker lines go unstored for up to 90s.
+@app.post("/api/member/log-ingest")
+@limiter.limit("120/minute")
+async def log_ingest(request: Request, data: ConsoleIngest, user: dict=Depends(member_user), db: AsyncSession=Depends(get_session), _=Depends(console_body_limit)):
+    member=await db.get(Member,user["id"]); live=tray_live(member)
+    return {**await ingest_lines(db,member,data.sent_at,data.lines,store=not live),"tray":live}
 
 # Server staff press a keybind in game (`echo PO_SIT_TAKEN`) when they take a sit; their own console log reports it.
 # Sits are personal: only the member sees and resets their own count.
@@ -689,7 +729,9 @@ def _is_tray_active(member: Member) -> bool:
     return (datetime.now(timezone.utc) - seen).total_seconds() < 300
 
 class PayoutAmountRequest(BaseModel):
-    amount: int = Field(ge=0)
+    amount: int = Field(ge=1)
+    tax_rate: int = Field(default=0, ge=0, le=100)
+    share: bool = True
 
 @app.post("/api/member/payout-round/open")
 @limiter.limit("10/minute")
@@ -704,11 +746,9 @@ async def open_payout_round(request: Request, user: dict=Depends(member_user), d
 @app.post("/api/member/payout-round/set-amount")
 @limiter.limit("30/minute")
 async def set_copied_amount(request: Request, data: PayoutAmountRequest, user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
-    """Update the copied /give amount."""
-    member_id=user["id"]
-    row=await db.scalar(select(PayoutRound).where(PayoutRound.member_id==member_id,PayoutRound.closed_at.is_(None)))
-    if not row: raise HTTPException(404,"No open payout round")
-    row.copied_amount=data.amount; await db.commit(); return {"copied_amount":row.copied_amount}
+    """Update the copied /give amount, with the round's tax and whether a match is shared to Discord. Opens a round if needed."""
+    row,_=await open_round(db,user["id"])
+    row.copied_amount=data.amount; row.tax_rate=data.tax_rate; row.share=data.share; await db.commit(); return {"copied_amount":row.copied_amount}
 
 @app.get("/api/member/payout-round")
 @limiter.limit("30/minute")
@@ -754,9 +794,7 @@ async def close_payout_round(request: Request, user: dict=Depends(member_user), 
 @limiter.limit("10/minute")
 async def request_re_read(request: Request, user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
     """Request the tray to re-read the entire console.log."""
-    member_id=user["id"]
-    row=await db.scalar(select(PayoutRound).where(PayoutRound.member_id==member_id,PayoutRound.closed_at.is_(None)))
-    if not row: raise HTTPException(404,"No open payout round")
+    row,_=await open_round(db,user["id"])
     row.re_read_requested_at=datetime.now(timezone.utc)
     await db.commit()
     return {"re_read_requested_at":int(row.re_read_requested_at.timestamp()*1000)}

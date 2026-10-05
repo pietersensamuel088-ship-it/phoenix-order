@@ -359,7 +359,27 @@ async def store_game_alert(db: AsyncSession, kind: str, info: dict, reporter: in
 
     `at` is set for events read later from an old console log: their time is only estimated, so they merge with
     the same event within HISTORY_SLACK either side, and they are stored so the bot never posts them.
+
+    For withdrawal and payment kinds, also stores in payout round tables.
     """
+    # Handle withdrawals and payments: store in payout round tables
+    if kind in ("withdrawal", "payment"):
+        now=at or datetime.now(timezone.utc)
+        round_row=await db.scalar(select(PayoutRound).where(PayoutRound.member_id==reporter,PayoutRound.closed_at.is_(None)))
+        if not round_row:
+            round_row=PayoutRound(member_id=reporter); db.add(round_row); await db.flush()
+        if kind == "withdrawal":
+            w=PayoutWithdrawal(round_id=round_row.id,source=info["src"],amount=info["amount"],withdrawn_at=now)
+            db.add(w)
+        else:  # payment
+            # Only store payment if it matches the copied amount
+            if round_row.copied_amount and info["amount"] == round_row.copied_amount:
+                p=PayoutPayment(round_id=round_row.id,payer_name=info["name"],amount=info["amount"],matched_at=now)
+                db.add(p)
+                # Reset the copied amount after matching
+                round_row.copied_amount=None
+        await db.commit(); return {"id":0,"duplicate":False}
+
     key=game_alerts.dedup_key(kind,info,reporter)
     if db.bind.dialect.name=="postgresql":  # two members reporting the same event at the same moment must not both create it
         await db.execute(text("select pg_advisory_xact_lock(hashtext(:key))"),{"key":key})
@@ -620,6 +640,67 @@ async def recent_game_alerts(user: dict=Depends(member_user), db: AsyncSession=D
     names={m.discord_id:m.display_name for m in (await db.scalars(select(Member).where(Member.discord_id.in_(ids)))).all()} if ids else {}
     return [{"id":r.id,"kind":r.kind,"text":game_alerts.summary(r.kind,r.details),"at":r.created_at,"posted":r.posted_at is not None,"from_log":r.error==game_alerts.HISTORY_NOTE,
              "reporters":[names.get(i,"Unknown member") for i in r.reporters]} for r in rows]
+
+
+# Payout rounds: tray collects withdrawals and payments, browser tracks total and tax
+class PayoutAmountRequest(BaseModel):
+    amount: int = Field(ge=0)
+
+@app.post("/api/member/payout-round/open")
+@limiter.limit("10/minute")
+async def open_payout_round(request: Request, user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    """Create or reopen a payout round."""
+    member_id=user["id"]
+    row=await db.scalar(select(PayoutRound).where(PayoutRound.member_id==member_id,PayoutRound.closed_at.is_(None)))
+    if row: return {"id":row.id,"tax_rate":row.tax_rate}
+    row=PayoutRound(member_id=member_id,tax_rate=0)
+    db.add(row); await db.commit(); return {"id":row.id,"tax_rate":row.tax_rate}
+
+@app.post("/api/member/payout-round/set-amount")
+@limiter.limit("30/minute")
+async def set_copied_amount(request: Request, data: PayoutAmountRequest, user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    """Update the copied /give amount."""
+    member_id=user["id"]
+    row=await db.scalar(select(PayoutRound).where(PayoutRound.member_id==member_id,PayoutRound.closed_at.is_(None)))
+    if not row: raise HTTPException(404,"No open payout round")
+    row.copied_amount=data.amount; await db.commit(); return {"copied_amount":row.copied_amount}
+
+@app.get("/api/member/payout-round")
+@limiter.limit("30/minute")
+async def get_payout_round(user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    """Get the current open payout round with all withdrawals and payments."""
+    member_id=user["id"]
+    row=await db.scalar(select(PayoutRound).where(PayoutRound.member_id==member_id,PayoutRound.closed_at.is_(None)))
+    if not row: return {}
+    withdrawals=(await db.scalars(select(PayoutWithdrawal).where(PayoutWithdrawal.round_id==row.id).order_by(PayoutWithdrawal.withdrawn_at))).all()
+    payments=(await db.scalars(select(PayoutPayment).where(PayoutPayment.round_id==row.id).order_by(PayoutPayment.matched_at))).all()
+    return {
+        "id":row.id,
+        "tax_rate":row.tax_rate,
+        "copied_amount":row.copied_amount,
+        "withdrawals":[{"ts":int(w.withdrawn_at.timestamp()*1000),"amount":w.amount,"src":w.source} for w in withdrawals],
+        "payments":[{"ts":int(p.matched_at.timestamp()*1000),"name":p.payer_name,"amount":p.amount} for p in payments]
+    }
+
+@app.post("/api/member/payout-round/close")
+@limiter.limit("10/minute")
+async def close_payout_round(request: Request, user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    """Close the current payout round."""
+    member_id=user["id"]
+    row=await db.scalar(select(PayoutRound).where(PayoutRound.member_id==member_id,PayoutRound.closed_at.is_(None)))
+    if not row: raise HTTPException(404,"No open payout round")
+    row.closed_at=datetime.now(timezone.utc)
+    await db.commit()
+    withdrawals=(await db.scalars(select(PayoutWithdrawal).where(PayoutWithdrawal.round_id==row.id).order_by(PayoutWithdrawal.withdrawn_at))).all()
+    payments=(await db.scalars(select(PayoutPayment).where(PayoutPayment.round_id==row.id).order_by(PayoutPayment.matched_at))).all()
+    return {
+        "id":row.id,
+        "tax_rate":row.tax_rate,
+        "copied_amount":row.copied_amount,
+        "closed_at":row.closed_at,
+        "withdrawals":[{"ts":int(w.withdrawn_at.timestamp()*1000),"amount":w.amount,"src":w.source} for w in withdrawals],
+        "payments":[{"ts":int(p.matched_at.timestamp()*1000),"name":p.payer_name,"amount":p.amount} for p in payments]
+    }
 
 
 @app.get("/api/game-alerts/overview")

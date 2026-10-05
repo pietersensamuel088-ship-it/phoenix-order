@@ -320,7 +320,7 @@ async def member_audits(user: dict=Depends(member_user), db: AsyncSession=Depend
 # Game alerts — reported by members' browsers, posted to Discord once by the bot
 # ---------------------------------------------------------------------------
 class GameAlertReport(BaseModel):
-    kind: Literal["scanner", "territory", "payout"]
+    kind: Literal["scanner", "territory", "payout", "turf_won"]
     num: str | None = Field(default=None, pattern=r"^\d{1,4}$")
     who: str | None = Field(default=None, min_length=1, max_length=100)
     job: str | None = Field(default=None, max_length=100)
@@ -393,7 +393,7 @@ async def report_game_kill(request: Request, data: KillReport, user: dict=Depend
     return await store_kill(db,info,user["id"])
 
 class HistoryEvent(BaseModel):
-    kind: Literal["scanner", "territory", "kill", "sit"]
+    kind: Literal["scanner", "territory", "kill", "sit", "turf_won"]
     at: datetime
     num: str | None = Field(default=None, pattern=r"^\d{1,4}$")
     who: str | None = Field(default=None, min_length=1, max_length=100)  # scanner tripper, or the killer
@@ -432,17 +432,20 @@ async def put_log_cursor(request: Request, data: LogCursor, user: dict=Depends(m
 @app.post("/api/member/game-history")
 @limiter.limit("30/minute")
 async def report_game_history(request: Request, data: LogHistory, user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
-    now=datetime.now(timezone.utc); saved=0
+    now=datetime.now(timezone.utc); saved=0; by_kind:dict[str,dict]={}
     for ev in sorted(data.events,key=lambda e:e.at):
+        c=by_kind.setdefault(ev.kind,{"saved":0,"dup":0,"old":0,"ignored":0})
         at=min(ev.at.astimezone(timezone.utc) if ev.at.tzinfo else ev.at.replace(tzinfo=timezone.utc),now)
-        if at<now-game_alerts.HISTORY_MAX_AGE: continue
+        if at<now-game_alerts.HISTORY_MAX_AGE: c["old"]+=1; continue
         try:
             if ev.kind=="kill": result=await store_kill(db,game_alerts.details("kill",None,ev.who,None,None,None,0,False,ev.victim,ev.weapon),user["id"],at)
             else: result=await store_game_alert(db,ev.kind,game_alerts.details(ev.kind,ev.num,ev.who,ev.job,ev.name,None,0,False),user["id"],at)
-        except ValueError: continue
-        saved+=not result.get("duplicate") and not result.get("ignored")
+        except ValueError: c["ignored"]+=1; continue
+        if result.get("ignored"): c["ignored"]+=1
+        elif result.get("duplicate"): c["dup"]+=1
+        else: c["saved"]+=1; saved+=1
     if data.cursor: await save_log_cursor(db,user["id"],data.cursor)
-    await db.commit(); return {"saved":saved}
+    await db.commit(); return {"saved":saved,"by_kind":by_kind}
 
 # Server staff press a keybind in game (`echo PO_SIT_TAKEN`) when they take a sit; their own console log reports it.
 # Sits are personal: only the member sees and resets their own count.

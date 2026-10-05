@@ -6,6 +6,7 @@ export type AlertModule = 'scanner' | 'territory' | 'payouts';
 export type LineEvent =
   | { kind: 'scanner'; num: string; who: string; job: string }
   | { kind: 'territory'; name: string }
+  | { kind: 'turf_won'; name: string; who: string }
   | { kind: 'withdrawal'; amount: number; src: 'printer' | 'bot' }
   | { kind: 'payment'; name: string; amount: number; tip: boolean }
   | { kind: 'kill'; killer: string; victim: string; weapon: string }
@@ -18,6 +19,8 @@ export const SIT_BIND = `bind F9 "echo ${SIT_MARKER}"`;
 const SCANNER_RX = /Scanner (\d+) was tripped by (.+?) \((.+?)\)\.?/;
 // Our own territory under attack, or the server-wide turf war announcement.
 const TERRITORY_RX = /Your gang territory (.+?) is being captured!|TURF WAR\}?\s+started for\s+(?:\{\w+\s+)?(.+?)(?:\}|[!.]|$)/;
+// `{orange MUTINY Turf} | {red Plinko 1000x} won the turf battle for {yellow Park}`
+const TURF_WON_RX = /\|\s*\{\w+\s+([^}]+)\}\s+won the turf battle for\s+\{\w+\s+([^}]+)\}/;
 const PRINTER_RX = /\[Printer\]\s*You withdrew \$(\d+(?:,\d{3})*(?:\.\d+)?)/;
 const BOT_RX = /\[DarkRP\]\s*\+(\d[\d,]*(?:\.\d+)?)\$/;
 const PAYMENT_RX = /\[DarkRP\]\s*You gave\s+(.+?)\s+\$(\d[\d,]*(?:\.\d+)?)/;
@@ -37,6 +40,8 @@ export function parseLine(line: string): LineEvent | null {
   if (m) return { kind: 'scanner', num: m[1].trim(), who: m[2].trim() || '(unknown)', job: m[3].trim() };
   m = line.match(TERRITORY_RX);
   if (m) return { kind: 'territory', name: (m[1] ?? m[2]).trim() || '(unknown)' };
+  m = line.match(TURF_WON_RX);
+  if (m) return { kind: 'turf_won', name: m[2].trim(), who: m[1].trim() };
   m = line.match(PRINTER_RX);
   if (m) return money(m[1]) > 0 ? { kind: 'withdrawal', amount: money(m[1]), src: 'printer' } : null;
   m = line.match(BOT_RX);
@@ -101,6 +106,7 @@ export function reportBody(ev: LineEvent, tax = 0) {
   switch (ev.kind) {
     case 'scanner': return { kind: 'scanner', num: ev.num, who: ev.who, job: ev.job };
     case 'territory': return { kind: 'territory', name: ev.name };
+    case 'turf_won': return { kind: 'turf_won', name: ev.name, who: ev.who };
     case 'payment': return { kind: 'payout', name: ev.name, amount: ev.amount, tax, tip: ev.tip };
     default: return null;
   }
@@ -135,7 +141,7 @@ export function estimateTimes(lines: string[], end: number, start?: number): num
   return times;
 }
 
-export type HistoryEvent = { kind: 'scanner' | 'territory' | 'kill' | 'sit'; at: string } & Record<string, string>;
+export type HistoryEvent = { kind: 'scanner' | 'territory' | 'turf_won' | 'kill' | 'sit'; at: string } & Record<string, string>;
 
 /** Events worth saving from old lines: sits, scanner trips, territory alerts, and kills in a fight that involve us or the intruder. */
 export function historyEvents(lines: string[], times: number[], gang: Set<string>): HistoryEvent[] {
@@ -155,6 +161,8 @@ export function historyEvents(lines: string[], times: number[], gang: Set<string
     } else if (ev.kind === 'territory') {
       fightAt = t;
       item = { kind: 'territory', at, name: ev.name };
+    } else if (ev.kind === 'turf_won') {
+      item = { kind: 'turf_won', at, name: ev.name, who: ev.who };
     } else if (ev.kind === 'kill' && t - fightAt <= FIGHT_WINDOW_MS
       && [ev.killer, ev.victim].some(n => gang.has(n.toLowerCase()) || t - (trippers.get(n.toLowerCase()) ?? -Infinity) <= FIGHT_WINDOW_MS)) {
       item = { kind: 'kill', at, who: ev.killer, victim: ev.victim, weapon: ev.weapon };

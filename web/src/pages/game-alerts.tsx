@@ -35,6 +35,7 @@ function RaidCard({ raid }: { raid: Row }) {
         <Badge color={OUTCOME_COLOR[raid.outcome]} variant="filled">{raid.outcome_label}</Badge>
         <Text fw={700}>{turf ? raid.territory : raid.intruders.join(', ')}</Text>
         {turf && <Text size="sm" c="dimmed">{raid.alerts} capture alert{raid.alerts === 1 ? '' : 's'}</Text>}
+        {turf && raid.winner && <Badge size="sm" color="ember" variant="light">{raid.winner} won</Badge>}
         {(raid.won > 0 || raid.lost > 0) && <Group gap={4}>
           <Badge size="sm" color="teal" variant="light">{raid.won} kills</Badge>
           <Badge size="sm" color="red" variant="light">{raid.lost} deaths</Badge>

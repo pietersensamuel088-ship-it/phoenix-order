@@ -10,10 +10,10 @@ staff see them grouped into raids and turf fights (Command Center → Game Alert
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-KINDS = ("scanner", "territory", "payout", "kill", "sit", "raid")
+KINDS = ("scanner", "territory", "payout", "kill", "sit", "raid", "turf_won")
 # Seconds during which the same event counts as one alert. A sit is a staff keybind press: a double press is one sit.
 # A raid alert (a scanner tripper killed a member) posts once per raider per raid.
-WINDOWS = {"scanner": 60, "territory": 180, "payout": 15, "kill": 10, "sit": 20, "raid": 300}
+WINDOWS = {"scanner": 60, "territory": 180, "payout": 15, "kill": 10, "sit": 20, "raid": 300, "turf_won": 180}
 # Alerts and kills closer together than this belong to the same raid or turf fight.
 RAID_GAP = timedelta(minutes=5)
 # Events read later from an old console log only have an estimated time (the log has no timestamps), so they merge
@@ -40,6 +40,9 @@ def details(kind: str, num: str | None, who: str | None, job: str | None, name: 
     if kind == "territory":
         if not name: raise ValueError("A territory alert needs the territory name")
         return {"name": name.strip()}
+    if kind == "turf_won":
+        if not name or not who: raise ValueError("A turf result needs the territory and the winner")
+        return {"name": name.strip(), "winner": who.strip()}
     if not name or not amount: raise ValueError("A payout alert needs the player and the amount")
     return {"name": name.strip(), "amount": amount, "tax": tax, "tip": tip}
 
@@ -54,6 +57,8 @@ def dedup_key(kind: str, info: dict, reporter_id: int) -> str:
         return f"scanner:{info['num']}:{info['who'].casefold()}"
     if kind == "territory":
         return f"territory:{info['name'].casefold()}"
+    if kind == "turf_won":
+        return f"turf_won:{info['name'].casefold()}"
     if kind == "kill":
         return f"kill:{info['killer'].casefold()}:{info['victim'].casefold()}:{info['weapon'].casefold()}"
     return f"payout:{reporter_id}:{info['name'].casefold()}:{info['amount']}"
@@ -68,6 +73,8 @@ def summary(kind: str, info: dict) -> str:
         return f"Scanner {info['num']} tripped by {info['who']}" + (f" ({info['job']})" if info.get("job") else "")
     if kind == "territory":
         return f"{info['name']} is being captured"
+    if kind == "turf_won":
+        return f"{info['winner']} won the turf battle for {info['name']}"
     if kind == "kill":
         return f"{info['killer']} killed {info['victim']}" + (f" using {info['weapon']}" if info.get("weapon") else "")
     return f"Payout to {info['name']}: ${info['amount']:,}" + (f" · {info['tax']:g}% tax" if info.get("tax") else "")
@@ -121,6 +128,13 @@ def fights(events: list[dict], members: frozenset[str] | set[str] = frozenset())
                 fight = turfs[key] = {"type": "turf", "territory": info["name"], "start": at, "end": at, "alerts": 0, "kills": [], "reporters": []}
                 result.append(fight)
             fight["alerts"] += 1
+        elif kind == "turf_won":
+            key = info["name"].casefold()
+            fight = turfs.get(key)
+            if not active(fight, at):
+                fight = turfs[key] = {"type": "turf", "territory": info["name"], "start": at, "end": at, "alerts": 0, "kills": [], "reporters": []}
+                result.append(fight)
+            fight["winner"] = info["winner"]
         elif kind == "kill":
             candidates = [f for f in (raid, *turfs.values()) if active(f, at)]
             if not candidates:

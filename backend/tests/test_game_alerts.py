@@ -196,7 +196,7 @@ async def test_overview_summarises_raids_for_staff(client, db, staff_setup):
     await client.post("/api/member/game-kills", json=KILL)  # same kill, merged
     await client.post("/api/member/game-alerts", json={"kind": "territory", "name": "Beach"})
     data = (await client.get("/api/game-alerts/overview", params={"days": 7})).json()
-    assert data["totals"] == {"scanner": 1, "territory": 1, "payout": 0, "kill": 1, "raid": 1}
+    assert data["totals"] == {"scanner": 1, "territory": 1, "payout": 0, "kill": 1, "raid": 1, "turf_won": 0}
     [raid] = data["raids"]
     assert raid["outcome_label"] == "We got killed" and [p["name"] for p in raid["reporters"]] == ["Recruit", "Officer"]
     assert raid["kills"][0]["victim_ours"] is True and raid["kills"][0]["killer_ours"] is False
@@ -377,7 +377,7 @@ async def test_history_is_saved_but_never_posted(client, db, staff_setup):
         {"kind": "territory", "at": at(40), "name": "Town Square"},
     ]
     body = {"events": events, "cursor": {**CURSOR, "at": at(45)}}
-    assert (await client.post("/api/member/game-history", json=body)).json() == {"saved": 5}
+    assert (await client.post("/api/member/game-history", json=body)).json()["saved"] == 5
     rows = await alerts(db)
     assert sorted(r.kind for r in rows) == ["kill", "raid", "scanner", "sit", "sit", "territory"]
     assert all(r.attempts == 3 for r in rows)  # the bot only takes attempts < 3
@@ -385,7 +385,7 @@ async def test_history_is_saved_but_never_posted(client, db, staff_setup):
     assert (await client.get("/api/member/log-cursor")).json()["offset"] == 1234
     # Reading the same lines again (time estimated a little differently) adds nothing.
     shifted = [{**e, "at": (datetime.fromisoformat(e["at"]) + timedelta(seconds=5)).isoformat()} for e in events]
-    assert (await client.post("/api/member/game-history", json={"events": shifted})).json() == {"saved": 0}
+    assert (await client.post("/api/member/game-history", json={"events": shifted})).json()["saved"] == 0
     assert len(await alerts(db)) == 6
 
 
@@ -394,7 +394,7 @@ async def test_history_merges_with_a_live_alert_from_someone_else(client, db, st
     await client.post("/api/member/game-alerts", json={"kind": "territory", "name": "Car Park"})
     login(client, staff_setup["recruit"])
     late = (datetime.now(UTC) - timedelta(minutes=6)).isoformat()  # estimate is off by a few minutes
-    assert (await client.post("/api/member/game-history", json={"events": [{"kind": "territory", "at": late, "name": "Car Park"}]})).json() == {"saved": 0}
+    assert (await client.post("/api/member/game-history", json={"events": [{"kind": "territory", "at": late, "name": "Car Park"}]})).json()["saved"] == 0
     [row] = await alerts(db)
     assert row.reporters == [2, 3]
 
@@ -406,3 +406,22 @@ async def test_log_cursor_is_personal(client, staff_setup):
     assert (await client.put("/api/member/log-cursor", json={**CURSOR, "tail": "nope", "at": datetime.now(UTC).isoformat()})).status_code == 422
     login(client, staff_setup["officer"])
     assert (await client.get("/api/member/log-cursor")).json() == {}
+
+
+async def test_history_turf_win_report_and_counts(client, db, staff_setup):
+    login(client, staff_setup["recruit"])
+    t = datetime.now(UTC) - timedelta(hours=5)
+    at = lambda m: (t + timedelta(minutes=m)).isoformat()
+    events = [
+        {"kind": "territory", "at": at(0), "name": "Park"}, {"kind": "territory", "at": at(1), "name": "Outlands"},
+        {"kind": "territory", "at": at(54), "name": "Park"}, {"kind": "turf_won", "at": at(55), "name": "Park", "who": "Plinko 1000x"},
+        {"kind": "territory", "at": (datetime.now(UTC) - timedelta(days=20)).isoformat(), "name": "Old"},
+    ]
+    r = (await client.post("/api/member/game-history", json={"events": events})).json()
+    assert r["saved"] == 4 and r["by_kind"]["territory"] == {"saved": 3, "dup": 0, "old": 1, "ignored": 0}
+    r2 = (await client.post("/api/member/game-history", json={"events": events})).json()
+    assert r2["saved"] == 0 and r2["by_kind"]["territory"]["dup"] == 3 and r2["by_kind"]["turf_won"]["dup"] == 1
+    login(client, staff_setup["officer"])
+    fights = (await client.get("/api/game-alerts/overview?days=7")).json()["turf_fights"]
+    won = [f for f in fights if f.get("winner")]
+    assert len(fights) == 3 and len(won) == 1 and won[0]["territory"] == "Park" and won[0]["winner"] == "Plinko 1000x"

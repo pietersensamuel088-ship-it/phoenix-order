@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { api } from '../../api';
+import { ApiError, api } from '../../api';
 import {
   AlertModule, FIGHT_WINDOW_MS, LineEvent, Round, applyPayment, clampTax, emptyRound, estimateTimes, giveCommand, historyEvents, parseLine,
   reportBody, roundNet, roundTotal,
@@ -21,6 +21,12 @@ export type Settings = {
 /** A territory under attack, with the kills involving gang members since the alert. */
 export type TurfFight = { name: string; start: number; last: number; kills: number; deaths: number };
 export type FeedItem = { id: number; ts: number; module: AlertModule | 'raid' | 'sit' | 'system'; text: string; muted?: boolean };
+export type ImportReport = {
+  at: string; full: boolean; lines: number; from?: number; to?: number;
+  byKind: Record<string, { found: number; saved: number; dup: number; old: number; ignored: number }>;
+  turf: { name: string; at: string; winner?: string; kind?: string }[];  // kind: territory = alert, turfwar = war, turf_won = result
+  errors: string[]; failed: boolean;
+};
 export type AlertsState = {
   status: 'idle' | 'live' | 'error';
   statusText: string;
@@ -32,9 +38,14 @@ export type AlertsState = {
   last: Partial<Record<AlertModule, FeedItem>>;
   turf: TurfFight[];  // newest first
   sits: number;  // this member's sits since Monday or their own reset (from the server)
+  replaying: boolean;  // older lines are being read and saved
+  report: ImportReport | null;  // last import, kept so it can be opened again
+  reportOpen: boolean;
 };
 
 const STORAGE_KEY = 'po.alerts';
+const REPORT_KEY = 'po.alerts.report';  // apart from settings: a big report must never block saving them
+const REPORT_TURF_MAX = 200;
 // Kills are only interesting right after someone trips a scanner: they show how the raid went.
 const RAID_WINDOW_MS = FIGHT_WINDOW_MS;
 
@@ -47,7 +58,7 @@ const defaultSettings: Settings = {
   taxRate: 0,
 };
 
-function loadSaved(): { settings: Settings; round: Round } {
+function loadSaved(): { settings: Settings; round: Round; report: ImportReport | null } {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
     const s = { ...saved.settings };
@@ -55,19 +66,24 @@ function loadSaved(): { settings: Settings; round: Round } {
     return {
       settings: { ...defaultSettings, ...s, enabled: { ...defaultSettings.enabled, ...s.enabled } },
       round: { ...emptyRound(), ...saved.round },
+      report: JSON.parse(localStorage.getItem(REPORT_KEY) || 'null'),
     };
   } catch {
-    return { settings: defaultSettings, round: emptyRound() };
+    return { settings: defaultSettings, round: emptyRound(), report: null };
   }
 }
 
-let state: AlertsState = { status: 'idle', statusText: 'Not connected', fileName: '', lines: 0, feed: [], last: {}, turf: [], sits: 0, ...loadSaved() };
+let state: AlertsState = { status: 'idle', statusText: 'Not connected', fileName: '', lines: 0, feed: [], last: {}, turf: [], sits: 0, replaying: false, reportOpen: false, ...loadSaved() };
 const listeners = new Set<() => void>();
 
 function set(patch: Partial<AlertsState>) {
   state = { ...state, ...patch };
   if ('settings' in patch || 'round' in patch) {
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ settings: state.settings, round: state.round })); } catch { /* private mode */ }
+  }
+  if ('report' in patch && state.report) {
+    state = { ...state, report: { ...state.report, turf: state.report.turf.slice(-REPORT_TURF_MAX) } };
+    try { localStorage.setItem(REPORT_KEY, JSON.stringify(state.report)); } catch { /* quota or private mode */ }
   }
   listeners.forEach(l => l());
 }
@@ -127,7 +143,7 @@ export function playAlert(module: AlertModule, speech?: string) {
 
 // ─────────── Discord (through the server) ───────────
 
-const kindLabel: Record<LineEvent['kind'], string> = { scanner: 'Scanner', territory: 'Territory', payment: 'Payout', withdrawal: 'Payout', kill: 'Kill', sit: 'Sit' };
+const kindLabel: Record<LineEvent['kind'], string> = { scanner: 'Scanner', territory: 'Territory', turfwar: 'Turf war', turf_won: 'Turf result', payment: 'Payout', withdrawal: 'Payout', kill: 'Kill', sit: 'Sit' };
 
 // Sits that could not be sent, with when they happened; retried with the next cursor save.
 const unsentSits: string[] = [];
@@ -178,38 +194,74 @@ async function saveCursor() {
 }
 
 /** Show older turf alerts in the Territory tab (no sound, not reported: the server already has them). Events are oldest first. */
-function seedTurf(territory: { at: string; name?: string }[]) {
+function seedTurf(territory: { at: string; name?: string; kind?: string }[]) {
   let turf = state.turf, last = state.last.territory;
   for (const e of territory) {
     const ts = Date.parse(e.at), name = e.name ?? '(unknown)';
-    const current = turf.find(f => f.name === name && ts - f.last <= RAID_WINDOW_MS && ts >= f.start);
-    turf = current ? turf.map(f => f === current ? { ...f, last: ts } : f) : [{ name, start: ts, last: ts, kills: 0, deaths: 0 }, ...turf].slice(0, 10);
-    if (!last || ts >= last.ts) last = { id: ++feedId, ts, module: 'territory', text: `${name} is being captured` };
+    const current = turf.find(f => f.name === name && ts >= f.start - RAID_WINDOW_MS && ts <= f.last + RAID_WINDOW_MS);
+    turf = current ? turf.map(f => f === current ? { ...f, start: Math.min(f.start, ts), last: Math.max(f.last, ts) } : f) : [{ name, start: ts, last: ts, kills: 0, deaths: 0 }, ...turf].slice(0, 10);
+    if (!last || ts >= last.ts) last = { id: ++feedId, ts, module: 'territory', text: e.kind === 'turfwar' ? `Turf war started for ${name}` : `${name} is being captured` };
   }
   if (territory.length) set({ turf, last: last ? { ...state.last, territory: last } : state.last });
 }
 
 /** Lines written while the page was closed: saved for the stats, never posted, no sounds. */
-export async function replayHistory(message: Extract<TailMessage, { type: 'history' }>, since: Partial<Cursor>, names: Promise<void>) {
+export async function replayHistory(message: Extract<TailMessage, { type: 'history' }>, since: Partial<Cursor>, names: Promise<void>, full = false) {
   await names;
   const start = message.resumed && since.at ? Date.parse(since.at) : undefined;
-  const events = historyEvents(message.lines, estimateTimes(message.lines, message.modified, start), gangNames);
+  const times = estimateTimes(message.lines, message.modified, start);
+  const all = historyEvents(message.lines, times, gangNames);
+  const events = full ? all.filter(e => e.kind !== 'sit') : all;  // sits are already counted
   const count = (kind: string) => events.filter(e => e.kind === kind).length;
+  let saved = 0;
+  const errors: string[] = [];
+  const byKind: ImportReport['byKind'] = {};
+  for (const e of events) (byKind[e.kind] ??= { found: 0, saved: 0, dup: 0, old: 0, ignored: 0 }).found++;
+  const makeReport = (failed: boolean): ImportReport => ({
+    at: new Date().toISOString(), full, lines: message.lines.length, from: times[0], to: times.at(-1), byKind, errors, failed,
+    turf: events.filter(e => e.kind === 'territory' || e.kind === 'turfwar' || e.kind === 'turf_won').map(e => ({ name: e.name, at: e.at, winner: e.who, kind: e.kind })),
+  });
   try {
+    const parts = Math.max(1, Math.ceil(events.length / 300));
     for (let i = 0; i === 0 || i < events.length; i += 300) {
       const last = i + 300 >= events.length;
-      await api('/member/game-history', { method: 'POST', body: JSON.stringify({ events: events.slice(i, i + 300), ...(last && { cursor: message.cursor }) }) });
+      const body = JSON.stringify({ events: events.slice(i, i + 300), ...(last && { cursor: message.cursor }) });
+      for (let attempt = 1; ; attempt++) {
+        try {
+          const result = await api('/member/game-history', { method: 'POST', body });
+          saved += result?.saved ?? 0;
+          for (const [kind, c] of Object.entries<Record<string, number>>(result?.by_kind ?? {})) {
+            const t = byKind[kind] ??= { found: 0, saved: 0, dup: 0, old: 0, ignored: 0 };
+            t.saved += c.saved; t.dup += c.dup; t.old += c.old; t.ignored += c.ignored;
+          }
+          break;
+        } catch (e) {
+          if (!(e instanceof ApiError) || e.status !== 429 || attempt >= 5) throw e;
+          const wait = `Waiting for the rate limit (part ${i / 300 + 1}/${parts})`;
+          errors.push(wait);
+          log('system', `Re-read whole file: ${wait.toLowerCase()}…`);
+          await new Promise(r => setTimeout(r, 60_000));
+        }
+      }
     }
     cursorSaved = JSON.stringify(message.cursor);
     historyPending = false;
     saveCursor();
   } catch (e) {
     log('system', `Could not save the older lines (${(e as Error).message}) — they are read again next time you connect.`);
+    errors.push((e as Error).message);
+    set({ replaying: false, report: makeReport(true), reportOpen: true });
     return;
   }
-  seedTurf(events.filter(e => e.kind === 'territory'));
+  seedTurf(events.filter(e => e.kind === 'territory' || e.kind === 'turfwar'));
+  if (full || events.length || errors.length) set({ replaying: false, report: makeReport(false), reportOpen: full || saved > 0 || errors.length > 0 });
+  else set({ replaying: false });  // nothing new: keep the last report
+  if (full) {
+    log('system', `Re-read whole file: ${message.lines.length.toLocaleString()} lines — ${count('scanner')} scanner trips, ${count('territory')} turf alerts, ${count('turfwar')} turf wars, ${count('kill')} kills; ${saved} new saved, rest already on record. Sits skipped (already counted).`);
+    return;
+  }
   if (!message.lines.length) return;
-  const found = [[count('sit'), 'sit'], [count('scanner'), 'scanner trip'], [count('territory'), 'turf alert'], [count('kill'), 'kill']]
+  const found = [[count('sit'), 'sit'], [count('scanner'), 'scanner trip'], [count('territory'), 'turf alert'], [count('turfwar'), 'turf war'], [count('kill'), 'kill']]
     .filter(([n]) => n).map(([n, label]) => `${n} ${label}${n === 1 ? '' : 's'}`);
   log('system', `Read ${message.lines.length.toLocaleString()} older lines${message.resumed ? ' since last time' : ''}: `
     + (found.length ? `${found.join(', ')} saved for the stats (not posted).` : 'nothing missed.'));
@@ -224,7 +276,7 @@ async function report(ev: LineEvent, tax = 0) {
       ? await api('/member/game-kills', { method: 'POST', body: JSON.stringify({ killer: ev.killer, victim: ev.victim, weapon: ev.weapon }) })
       : await api('/member/game-alerts', { method: 'POST', body: JSON.stringify(reportBody(ev, tax)) });
     // Kills are merged quietly: they are never posted, only logged for staff.
-    if (result?.duplicate && ev.kind !== 'kill') log('system', `${kindLabel[ev.kind]} alert was already posted to Discord — not posted twice.`);
+    if (result?.duplicate && ev.kind !== 'kill' && ev.kind !== 'turf_won') log('system', `${kindLabel[ev.kind]} alert was already posted to Discord — not posted twice.`);
   } catch (e) {
     log('system', `Could not send the ${kindLabel[ev.kind].toLowerCase()} alert: ${(e as Error).message}`);
   }
@@ -245,6 +297,9 @@ let lastTurfAt = 0;
 // Who tripped a scanner recently, and the gang's in-game names (casefolded): a raid kill must involve one of them.
 const trippers = new Map<string, number>();
 let gangNames = new Set<string>();
+
+export const openReport = () => set({ reportOpen: true });
+export const closeReport = () => set({ reportOpen: false });
 
 export async function loadMySits() {
   try { set({ sits: (await api('/member/game-stats')).sits }); } catch { /* keep the last count */ }
@@ -290,7 +345,7 @@ function countTurfKill(killer: string, victim: string) {
 }
 
 const moduleOf = (ev: LineEvent): AlertModule =>
-  ev.kind === 'scanner' || ev.kind === 'kill' ? 'scanner' : ev.kind === 'territory' ? 'territory' : 'payouts';
+  ev.kind === 'scanner' || ev.kind === 'kill' ? 'scanner' : ev.kind === 'territory' || ev.kind === 'turfwar' || ev.kind === 'turf_won' ? 'territory' : 'payouts';
 
 export function handleLine(line: string) {
   const ev = parseLine(line);
@@ -306,6 +361,11 @@ export function handleLine(line: string) {
     report(ev);
     return;
   }
+  if (ev.kind === 'turf_won') {
+    report(ev);
+    log('territory', `${ev.who} won the turf battle for ${ev.name}`, true);
+    return;
+  }
   const module = moduleOf(ev);
   const muted = !state.settings.enabled[module];
 
@@ -318,14 +378,15 @@ export function handleLine(line: string) {
     if (muted) return log(module, text, true);
     log(module, text);
     playAlert(module, `Scanner ${ev.num} tripped`);
-  } else if (ev.kind === 'territory') {
+  } else if (ev.kind === 'territory' || ev.kind === 'turfwar') {
+    const war = ev.kind === 'turfwar';
     startTurfFight(ev.name);
-    if (!cooledDown(`territory:${ev.name}`)) return;
-    const text = `${ev.name} is being captured`;
+    if (!cooledDown(`${ev.kind}:${ev.name}`)) return;
+    const text = war ? `Turf war started for ${ev.name}` : `${ev.name} is being captured`;
     report(ev);
     if (muted) return log(module, text, true);
     log(module, text);
-    playAlert(module, `${ev.name} is being captured`);
+    playAlert(module, text);
   } else if (ev.kind === 'withdrawal') {
     const label = ev.src === 'bot' ? 'Bot rack' : 'Printer';
     if (muted) return log(module, `${label} withdrawal $${ev.amount.toLocaleString()} ignored (payouts off)`, true);
@@ -357,13 +418,14 @@ export const canWatchFiles = () => typeof window !== 'undefined' && typeof (wind
 let worker: Worker | null = null;
 let namesTimer: ReturnType<typeof setInterval> | null = null;
 
-let historyStart: { since: Partial<Cursor>; names: Promise<void> } = { since: {}, names: Promise.resolve() };
+let handle: FileHandle | null = null;
+let historyStart: { since: Partial<Cursor>; names: Promise<void>; full: boolean } = { since: {}, names: Promise.resolve(), full: false };
 
 function onWorkerMessage(event: MessageEvent<TailMessage>) {
   const message = event.data;
   if (message.type === 'history') {
     cursor = message.cursor;
-    replayHistory(message, historyStart.since, historyStart.names);
+    replayHistory(message, historyStart.since, historyStart.names, historyStart.full);
   } else if (message.type === 'lines') {
     cursor = message.cursor;
     for (const line of message.lines) handleLine(line);
@@ -371,13 +433,16 @@ function onWorkerMessage(event: MessageEvent<TailMessage>) {
   } else if (message.type === 'reset') {
     log('system', 'console.log was reset (game restarted) — still watching.');
   } else if (message.type === 'error') {
-    if (state.status !== 'error') set({ status: 'error', statusText: 'Cannot read the file anymore — open it again' });
+    if (state.status !== 'error') set({ status: 'error', statusText: 'Cannot read the file anymore — open it again', replaying: false });
+    else if (state.replaying) set({ replaying: false });
   } else if (state.status !== 'live') {
     set({ status: 'live', statusText: 'Watching live' });
   }
 }
 
-export async function pickConsoleLog() {
+export const pickConsoleLog = () => pick();
+
+async function pick(full = false) {
   primeAudio();
   const picker = (window as PickerWindow).showOpenFilePicker;
   if (!picker) return;
@@ -387,17 +452,27 @@ export async function pickConsoleLog() {
   } catch {
     return; // closed the picker
   }
+  await startWatching(picked, full);
+}
+
+async function startWatching(h: FileHandle, full = false) {
+  handle = h;
   await stopWatching(false);  // the old position must be saved before it is read back
-  const since: Partial<Cursor> = await api('/member/log-cursor').catch(() => ({}));
-  historyStart = { since, names: loadGangNames() };
+  const since: Partial<Cursor> = full ? {} : await api('/member/log-cursor').catch(() => ({}));
+  historyStart = { since, names: loadGangNames(), full };
   historyPending = true;
   worker ??= new Worker(new URL('./tail.worker.ts', import.meta.url), { type: 'module' });
   worker.onmessage = onWorkerMessage;
-  worker.postMessage({ type: 'start', handle: picked, cursor: since });
+  worker.postMessage({ type: 'start', handle: h, cursor: since });
   namesTimer = setInterval(loadGangNames, 5 * 60 * 1000);
   cursorTimer = setInterval(saveCursor, 30 * 1000);
-  set({ status: 'live', statusText: 'Watching live', fileName: picked.name, lines: 0 });
-  log('system', `Now watching ${picked.name}.`);
+  set({ status: 'live', statusText: 'Watching live', fileName: h.name, lines: 0, replaying: true });
+  log('system', full ? `Re-reading whole file ${h.name}…` : `Now watching ${h.name}.`);
+}
+
+/** Read the whole console.log again (already-saved events are deduped by the server). */
+export function rereadConsoleLog() {
+  return state.status === 'live' && handle ? startWatching(handle, true) : pick(true);
 }
 
 export function stopWatching(announce = true) {
@@ -409,9 +484,9 @@ export function stopWatching(announce = true) {
   const last = cursor;
   const saved = saveCursor().finally(() => { if (cursor === last) cursor = null; });
   if (announce) {
-    set({ status: 'idle', statusText: 'Not connected', fileName: '' });
+    set({ status: 'idle', statusText: 'Not connected', fileName: '', replaying: false });
     log('system', 'Stopped watching.');
-  }
+  } else set({ replaying: false });
   return saved;
 }
 
@@ -445,5 +520,5 @@ export function resetForTests() {
   historyPending = false;
   unsentSits.length = 0;
   gangNames = new Set();
-  state = { status: 'idle', statusText: 'Not connected', fileName: '', lines: 0, feed: [], last: {}, turf: [], sits: 0, settings: defaultSettings, round: emptyRound() };
+  state = { status: 'idle', statusText: 'Not connected', fileName: '', lines: 0, feed: [], last: {}, turf: [], sits: 0, replaying: false, report: null, reportOpen: false, settings: defaultSettings, round: emptyRound() };
 }

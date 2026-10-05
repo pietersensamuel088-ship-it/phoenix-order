@@ -1,9 +1,11 @@
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from './render';
 import { PAYCHECK_SEC, applyPayment, discordReport, emptyRound, estimateTimes, giveCommand, historyEvents, parseLine, reportBody, roundNet } from '../member/alerts/engine';
-import { adjustSits, copyGive, getAlertsState, handleLine, loadGangNames, replayHistory, resetForTests, updateSettings } from '../member/alerts/store';
+import { adjustSits, closeReport, copyGive, getAlertsState, handleLine, loadGangNames, replayHistory, resetForTests, updateSettings } from '../member/alerts/store';
+import { ApiError } from '../api';
 import { AlertsPage } from '../member/alerts';
 import { GameAlertsPage } from '../pages/game-alerts';
 
@@ -21,9 +23,12 @@ describe('parseLine', () => {
   it('reads territory captures', () => {
     expect(parseLine('Your gang territory Car Park is being captured!')).toEqual({ kind: 'territory', name: 'Car Park' });
     expect(parseLine('{orange MUTINY Turf} | {yellow TURF WAR} started for {green Town Square}! Get to the zone!'))
-      .toEqual({ kind: 'territory', name: 'Town Square' });
+      .toEqual({ kind: 'turfwar', name: 'Town Square' });
     expect(parseLine('MUTINY Turf | TURF WAR started for Town Square! Get to the zone!'))
-      .toEqual({ kind: 'territory', name: 'Town Square' });
+      .toEqual({ kind: 'turfwar', name: 'Town Square' });
+    expect(parseLine('[DarkRP] Your gang territory Park is being captured!')).toEqual({ kind: 'territory', name: 'Park' });
+    expect(parseLine('{orange MUTINY Turf} | {yellow TURF WAR} started for {green Park}! Get to the zone!')).toEqual({ kind: 'turfwar', name: 'Park' });
+    expect(parseLine('MUTINY Turf | TURF WAR started for Park!')).toEqual({ kind: 'turfwar', name: 'Park' });
   });
   it('reads printer and bot rack withdrawals', () => {
     expect(parseLine('[Printer] You withdrew $12,500')).toEqual({ kind: 'withdrawal', amount: 12500, src: 'printer' });
@@ -180,6 +185,7 @@ describe('AlertsPage', () => {
 });
 
 describe('GameAlertsPage (staff)', () => {
+  beforeEach(() => localStorage.clear());
   it('shows each raid with its outcome and kills', async () => {
     const at = '2026-10-04T20:00:00Z';
     const overview = {
@@ -201,6 +207,22 @@ describe('GameAlertsPage (staff)', () => {
     expect(api).toHaveBeenCalledWith('/game-alerts/overview?days=7');
     expect(await screen.findByText('Officer')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Reset' })).toBeInTheDocument();
+  });
+
+  it('remembers collapsed cards across mounts', async () => {
+    const overview = {
+      days: 7, totals: { scanner: 0, territory: 0, payout: 0, kill: 0, raid: 0 }, payout_total: 0,
+      outcomes: { lost: 0, defended: 0, fight: 0, no_kills: 0 }, reporters: [], territories: [],
+      turf: { fights: 0, won: 0, lost: 0 }, turf_fights: [], intruders: [], raids: [],
+    };
+    const counters = { since: '2026-10-04T20:00:00Z', next_reset: '2026-10-04T20:00:00Z', people: [] };
+    api.mockImplementation(async (path: string) => path === '/game-alerts/counters' ? counters : overview);
+    const first = renderWithProviders(<GameAlertsPage />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Collapse all' }));
+    expect(JSON.parse(localStorage.getItem('po.gameAlerts.closed')!)).toContain('raids');
+    first.unmount();
+    renderWithProviders(<GameAlertsPage />);
+    expect(await screen.findByRole('button', { name: /Raids/ })).toHaveAttribute('aria-expanded', 'false');
   });
 });
 
@@ -233,6 +255,11 @@ describe('history from an old console log', () => {
     expect(events[0].at).toBe(new Date(END).toISOString());
   });
 
+  it('emits turfwar history events separately from territory', () => {
+    const lines = ['Your gang territory Beach is being captured!', 'TURF WAR started for Park!'];
+    expect(historyEvents(lines, [END, END + 1000], new Set()).map(e => `${e.kind}:${e.name}`)).toEqual(['territory:Beach', 'turfwar:Park']);
+  });
+
   it('shows older turf alerts in the Territory tab without posting them', async () => {
     resetForTests(); api.mockReset(); api.mockResolvedValue({ saved: 1 });
     const cursor = { at: new Date(END).toISOString() } as never;
@@ -241,6 +268,79 @@ describe('history from an old console log', () => {
     expect(s.turf.map(f => f.name)).toEqual(['Car Park']);
     expect(s.last.territory?.text).toBe('Car Park is being captured');
     expect(api.mock.calls.some(c => c[0] === '/member/game-alerts')).toBe(false);
+  });
+
+  it('re-reads the whole file without sits and says so in the feed', async () => {
+    resetForTests(); api.mockReset(); api.mockResolvedValue({ saved: 1 });
+    const cursor = { at: new Date(END).toISOString() } as never;
+    const lines = ['PO_SIT_TAKEN', 'Scanner 2 was tripped by Raider (Thief).'];
+    await replayHistory({ type: 'history', lines, modified: END, cursor, resumed: false } as never, {}, Promise.resolve(), true);
+    const body = JSON.parse(api.mock.calls.find(c => c[0] === '/member/game-history')![1].body);
+    expect(body.events.map((e: { kind: string }) => e.kind)).toEqual(['scanner']);
+    expect(getAlertsState().feed[0].text.startsWith('Re-read whole file')).toBe(true);
+  });
+
+  it('parses the real turf win line and builds an import report', async () => {
+    expect(parseLine('{orange MUTINY Turf} | {red Plinko 1000x} won the turf battle for {yellow Park}')).toEqual({ kind: 'turf_won', name: 'Park', who: 'Plinko 1000x' });
+    resetForTests(); api.mockReset();
+    api.mockResolvedValue({ saved: 1, by_kind: { turf_won: { saved: 1, dup: 0, old: 0, ignored: 0 } } });
+    const cursor = { at: new Date(END).toISOString() } as never;
+    const lines = ['{orange MUTINY Turf} | {red Plinko 1000x} won the turf battle for {yellow Park}'];
+    await replayHistory({ type: 'history', lines, modified: END, cursor, resumed: false } as never, {}, Promise.resolve(), true);
+    const s = getAlertsState();
+    expect(s.report?.byKind.turf_won).toEqual({ found: 1, saved: 1, dup: 0, old: 0, ignored: 0 });
+    expect(s.report?.turf[0]).toMatchObject({ name: 'Park', winner: 'Plinko 1000x' });
+    expect(s.reportOpen).toBe(true);
+  });
+
+  it('keeps the last report when a later read finds nothing new', async () => {
+    resetForTests(); api.mockReset(); api.mockResolvedValue({ saved: 1 });
+    const cursor = { at: new Date(END).toISOString() } as never;
+    const win = '{orange MUTINY Turf} | {red Plinko 1000x} won the turf battle for {yellow Park}';
+    await replayHistory({ type: 'history', lines: [win], modified: END, cursor, resumed: false } as never, {}, Promise.resolve(), true);
+    closeReport();
+    const before = getAlertsState().report;
+    expect(before).not.toBeNull();
+    await replayHistory({ type: 'history', lines: [], modified: END, cursor, resumed: true } as never, { at: new Date(END).toISOString() }, Promise.resolve());
+    expect(getAlertsState().report).toBe(before);
+    expect(getAlertsState().reportOpen).toBe(false);
+  });
+
+  it('caps the report turf list at 200 entries', async () => {
+    resetForTests(); api.mockReset(); api.mockResolvedValue({ saved: 1 });
+    const cursor = { at: new Date(END).toISOString() } as never;
+    const lines = Array.from({ length: 500 }, (_, i) => `{orange MUTINY Turf} | {red Winner} won the turf battle for {yellow Park ${i}}`);
+    await replayHistory({ type: 'history', lines, modified: END, cursor, resumed: false } as never, {}, Promise.resolve(), true);
+    const turf = getAlertsState().report!.turf;
+    expect(turf).toHaveLength(200);
+    expect(turf.at(-1)!.name).toBe('Park 499');
+  });
+
+  it('does not duplicate a turf fight when the same alert is replayed', async () => {
+    resetForTests(); api.mockReset(); api.mockResolvedValue({ saved: 0 });
+    const cursor = { at: new Date(END).toISOString() } as never;
+    const message = { type: 'history', lines: ['Your gang territory Car Park is being captured!'], modified: END, cursor, resumed: false } as never;
+    await replayHistory(message, {}, Promise.resolve(), true);
+    await replayHistory(message, {}, Promise.resolve(), true);
+    expect(getAlertsState().turf).toHaveLength(1);
+  });
+
+  it('waits a minute and retries when the server rate-limits, without an error line', async () => {
+    resetForTests(); api.mockReset();
+    api.mockRejectedValueOnce(new ApiError('Too many requests', 429)).mockResolvedValue({ saved: 1 });
+    vi.useFakeTimers();
+    try {
+      const cursor = { at: new Date(END).toISOString() } as never;
+      const done = replayHistory({ type: 'history', lines: ['Scanner 2 was tripped by Raider (Thief).'], modified: END, cursor, resumed: false } as never, {}, Promise.resolve(), true);
+      await vi.advanceTimersByTimeAsync(60_000);
+      await done;
+      const calls = api.mock.calls.filter(c => c[0] === '/member/game-history');
+      expect(calls).toHaveLength(2);
+      expect(calls[1][1].body).toBe(calls[0][1].body);
+      expect(getAlertsState().feed.some(f => f.text.startsWith('Could not save'))).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

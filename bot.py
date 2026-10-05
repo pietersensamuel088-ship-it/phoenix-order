@@ -1268,6 +1268,7 @@ async def before_deliver_audit_logs() -> None:
 GAME_ALERT_STYLE = {
     "scanner": (discord.Color.from_rgb(95, 212, 208), "📡 Scanner tripped"),
     "territory": (discord.Color.from_rgb(229, 72, 77), "🚨 Territory under attack"),
+    "turfwar": (discord.Color.from_rgb(255, 122, 26), "⚔️ Turf war started"),
     "payout": (discord.Color.from_rgb(245, 183, 62), "💰 Payout recorded"),
     "raid": (discord.Color.from_rgb(229, 72, 77), "🚨 RAID — the base is under attack"),
 }
@@ -1290,6 +1291,9 @@ def game_alert_embed(alert: dict) -> discord.Embed:
         embed.description = f"**Scanner {info['num']}** was tripped by **{info['who']}**" + (f" ({info['job']})" if info.get("job") else "")
     elif alert["kind"] == "territory":
         embed.description = f"**{info['name']}** is being captured!"
+    elif alert["kind"] == "turfwar":
+        embed.title = f"{title}: {alert['details']['name']}"[:256]  # titles don't render markdown
+        embed.description = f"A turf war started for **{info['name']}**. Get to the zone!"
     elif alert["kind"] == "raid":
         embed.description = (f"**{info['killer']}** tripped the base scanner and killed **{info['victim']}**"
                              + (f" ({info['weapon']})" if info.get("weapon") else "") + ". Get to the base!")

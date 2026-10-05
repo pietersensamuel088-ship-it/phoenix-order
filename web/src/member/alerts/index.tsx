@@ -8,7 +8,7 @@ import {
   LuSave, LuTriangleAlert, LuUserRound, LuUsers, LuVolume2,
 } from 'react-icons/lu';
 import { FormModal, PageHeader } from '../../components';
-import { api, isUnauthorized, Row } from '../../api';
+import { api, ApiError, errorMessage, isUnauthorized, Row } from '../../api';
 import { notify, confirmAction } from '../../ui';
 import { AlertModule, SIT_BIND, TERRITORIES, clampTax, discordReport, roundNet, roundTotal, taxCut } from './engine';
 import {
@@ -134,6 +134,20 @@ function TrayTokenCard() {
     await api('/member/console-token', { method: 'DELETE' });
     setToken(null); setHasToken(false); setRevoked(true);
   });
+  const download = () => run(async () => {
+    // Probe first (1 byte) so errors show inline instead of raw JSON, then let the browser do the real download.
+    const res = await fetch('/api/member/download-tray-app', { credentials: 'include', headers: { Range: 'bytes=0-0' } });
+    if (!res.ok) {
+      if (res.status === 404) throw new ApiError("The tray app isn't available on the server yet. Tell a staff member.", 404);
+      if (res.status === 401) throw new ApiError('Session expired — log in again.', 401);
+      throw new ApiError(errorMessage(await res.text(), res.status), res.status);
+    }
+    res.body?.cancel();
+    const link = document.createElement('a');
+    link.href = '/api/member/download-tray-app';
+    link.download = 'tray-app.exe';
+    link.click();
+  });
   return <Paper p="md" radius="md" mb="md">
     <Group justify="space-between" wrap="wrap" gap="sm">
       <Box maw={640}>
@@ -141,7 +155,7 @@ function TrayTokenCard() {
         <Text size="sm" c="dimmed">Pair the Phoenix tray app with your account. The token is shown once — paste it into the app. Generating a new one revokes the old one.</Text>
       </Box>
       <Group gap="xs">
-        <Button component="a" href="/api/member/download-tray-app" download variant="light" color="orange" leftSection={<LuDownload />}>Download tray app</Button>
+        <Button variant="light" color="orange" leftSection={<LuDownload />} loading={busy} onClick={download}>Download tray app</Button>
         <Button color="orange" leftSection={<LuKeyRound />} loading={busy} onClick={generate}>{hasToken ? 'Regenerate token' : 'Generate token'}</Button>
         {hasToken && <Button variant="light" color="red" leftSection={<LuTrash2 />} loading={busy} onClick={revoke}>Revoke</Button>}
       </Group>

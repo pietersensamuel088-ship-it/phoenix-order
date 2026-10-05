@@ -1,5 +1,5 @@
 import React from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from './render';
@@ -414,10 +414,29 @@ describe('tray token card', () => {
 
 describe('TrayTokenCard download button', () => {
   beforeEach(() => { localStorage.clear(); resetForTests(); api.mockReset(); api.mockResolvedValue([]); });
-  it('renders a download link to the tray app', async () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+  it('probes the endpoint, shows 404/401 inline, downloads on success', async () => {
+    const user = userEvent.setup();
     renderWithProviders(<AlertsPage me={{ discord_id: '1', game_name: null }} onChanged={() => {}} />);
-    const link = await screen.findByRole('link', { name: /download tray app/i });
-    expect(link).toHaveAttribute('href', '/api/member/download-tray-app');
-    expect(link).toHaveAttribute('download');
+    const btn = () => screen.getByRole('button', { name: /download tray app/i });
+    const stub = (status: number) => {
+      const f = vi.fn(async () => new Response(null, { status }));
+      vi.stubGlobal('fetch', f);
+      return f;
+    };
+
+    const f404 = stub(404);
+    await user.click(await screen.findByRole('button', { name: /download tray app/i }));
+    expect(await screen.findByText(/isn't available/i)).toBeInTheDocument();
+    expect(f404).toHaveBeenCalledWith('/api/member/download-tray-app', expect.objectContaining({ credentials: 'include' }));
+
+    stub(401);
+    await user.click(btn());
+    expect(await screen.findByText(/session expired/i)).toBeInTheDocument();
+
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    stub(206);
+    await user.click(btn());
+    await vi.waitFor(() => expect(clickSpy).toHaveBeenCalled());
   });
 });

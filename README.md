@@ -30,6 +30,47 @@ docker compose logs -f api bot
 
 The API automatically runs `alembic upgrade head`. The site is then at `http://SERVER:WEB_PORT`.
 
+## Tray Exe Build (Docker/Wine)
+
+The Windows tray application (`tray/dist/phoenix_tray.exe`) is built on Linux during deploy using Wine and PyInstaller in a one-shot Docker container. This avoids needing a Windows machine in the pipeline.
+
+### How It Works
+
+- On `docker compose up -d --build`, the `tray-build` service runs with base image `tobix/pywine:3.12`
+- It installs Python deps from `tray/requirements.txt`, runs PyInstaller, and outputs the exe to `./tray/dist/phoenix_tray.exe`
+- The file is bind-mounted into the `api` container (read-only) so the download endpoint can serve it
+- If the build fails, the api still runs, but `GET /api/member/download-tray-app` returns 404 (exe missing)
+
+### Rebuild Locally
+
+To rebuild just the tray exe without restarting other services:
+
+```bash
+docker compose up --build tray-build
+```
+
+Then check the build output:
+
+```bash
+docker compose logs tray-build
+```
+
+### Files
+
+- `tray/Dockerfile` – Wine+PyInstaller builder image
+- `tray/.dockerignore` – excludes dist/, build/, __pycache__ from build context
+- `tray/requirements.txt` – Python dependencies
+- `tray/dist/` – gitignored; contains the built exe (written on deploy)
+
+### Troubleshooting
+
+If the exe fails to build:
+
+1. Check `docker compose logs tray-build` for the full error
+2. Verify `tray/requirements.txt` is up-to-date
+3. If the base image `tobix/pywine` has issues, see the fallback in the Dockerfile comment or use `batonogov/pyinstaller-windows:v4.14.1`
+4. The api will still serve the previous exe (if any) even if tray-build fails
+
 ## Discord OAuth and permissions
 
 In the Discord Developer Portal, enable Server Members Intent. Create an OAuth redirect exactly matching `DISCORD_REDIRECT_URI`, with `identify` and `guilds.members.read` scopes. The bot needs View Channel, Send Messages, Embed Links, Read Message History, and Manage Roles. Its highest role must be above every rank and the LOA role it manages.

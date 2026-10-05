@@ -139,6 +139,9 @@ The server parses each line and returns `{"kind": "...", "info": {...}}`:
 - **payment**: `[DarkRP] You gave {name} ${amount}` (give) OR `[DarkRP] You have donated ${amount} to {name}` (tip)
 - **kill**: `{killer} killed {victim} using {weapon}`
 - **sit**: `PO_SIT_TAKEN` (exact match after trim; staff keybind)
+- **event_start**, **event_join**, **event_locked**, **event_leave**, **event_end**: in-game event lifecycle tracking
+- **Endpoint**: `GET /api/member/events/recent` (cookie auth) returns events with joined/left arrays and timestamps
+- **Table**: `event_log` (id, kind, event_name, player, at, reporter_id, created_at)
 
 **Response:**
 ```json

@@ -4,7 +4,7 @@ import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from './render';
 import { PAYCHECK_SEC, applyPayment, discordReport, emptyRound, estimateTimes, giveCommand, historyEvents, parseLine, reportBody, roundNet } from '../member/alerts/engine';
-import { adjustSits, closeReport, copyGive, getAlertsState, handleLine, loadGangNames, replayHistory, resetForTests, updateSettings } from '../member/alerts/store';
+import { adjustSits, closeReport, copyGive, getAlertsState, handleLine, loadGangNames, replayHistory, resetForTests, syncPayoutRound, updateSettings } from '../member/alerts/store';
 import { ApiError } from '../api';
 import { AlertsPage } from '../member/alerts';
 import { GameAlertsPage } from '../pages/game-alerts';
@@ -441,5 +441,35 @@ describe('TrayTokenCard download button', () => {
     stub(206);
     await user.click(btn());
     await vi.waitFor(() => expect(clickSpy).toHaveBeenCalled());
+  });
+});
+
+
+describe('payout round sync from the tray', () => {
+  beforeEach(() => { resetForTests(); api.mockReset(); });
+
+  it('shows the server round when the tray is active', async () => {
+    api.mockResolvedValue({ id: 1, tray_active: true, copied_amount: null, withdrawals: [{ ts: 1, amount: 25000, src: 'printer' }], payments: [] });
+    await syncPayoutRound();
+    const round = getAlertsState().round;
+    expect(round.withdrawals).toEqual([{ ts: 1, amount: 25000, src: 'printer' }]);
+    expect(round.tray_active).toBe(true);
+  });
+
+  it('leaves the local file picker round alone when the tray is not active', async () => {
+    handleLine('[Printer] You withdrew $5,000');
+    const before = getAlertsState().round.withdrawals;
+    expect(before).toHaveLength(1);
+    api.mockResolvedValue({ id: null, tray_active: false, withdrawals: [], payments: [] });
+    await syncPayoutRound();
+    expect(getAlertsState().round.withdrawals).toEqual(before);
+  });
+
+  it('keeps the last round when the request fails', async () => {
+    api.mockResolvedValueOnce({ id: 1, tray_active: true, withdrawals: [{ ts: 1, amount: 100, src: 'bot' }], payments: [] });
+    await syncPayoutRound();
+    api.mockRejectedValueOnce(new Error('offline'));
+    await syncPayoutRound();
+    expect(getAlertsState().round.withdrawals).toHaveLength(1);
   });
 });

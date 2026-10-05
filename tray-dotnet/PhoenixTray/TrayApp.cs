@@ -89,6 +89,8 @@ public class TrayApp : ApplicationContext
         Cfg = Store.Load<AppConfig>("config.json", this.dir);
         St = Store.Load<AppState>("state.json", this.dir);
         read = new ReadState { Path = St.Path, Offset = St.Offset, Gmod_pid = St.GmodPid };
+        if (Resume.ShouldSkipBacklog(File.GetLastWriteTimeUtc(System.IO.Path.Combine(this.dir, "state.json")), DateTime.UtcNow))
+            read.Path = null; // first-run behaviour: start at the end of the log, no old lines as live alerts
         try
         {
             // Store.Load doesn't validate; do it now so a bad config shows up at startup
@@ -113,7 +115,7 @@ public class TrayApp : ApplicationContext
             Item("Refresh rules", () => Task.Run(FetchRules)),
             Item("Send test", SendTest),
             Item("Re-read log", ReReadLog),
-            Item("Open log folder", () => Open(this.dir)),
+            Item("Open log folder", () => Open(log != null ? System.IO.Path.GetDirectoryName(log) ?? this.dir : this.dir)),
             Item("Open Member site", () => Open(BaseUrl + "/member")),
             Item("Open Staff site", () => Open(BaseUrl + "/command-center")),
             autostartItem,
@@ -226,7 +228,7 @@ public class TrayApp : ApplicationContext
         var s = sender ??= NewSender();
         if (s.Error != null) { Set("error", ErrText(s.Error)); return; }
         if (pid == null) { Set("waiting", "Waiting for GMod"); return; }
-        if (log == null || !File.Exists(log)) { Set("error", "console.log not found (set log_path in config.json)"); return; }
+        if (log == null || !File.Exists(log)) { Set("error", "console.log not found - start GMod with -condebug (or set log_path in config.json)"); return; }
         if (read.Gmod_pid != null && read.Gmod_pid != pid) s = sender = NewSender(); // new run: old queued lines are stale
 
         if (Rereader.TakeReset()) { s = sender = NewSender(); read.Path = log; read.Offset = 0; read.Gmod_pid = pid; Commit(0); } // queued lines are re-read anyway

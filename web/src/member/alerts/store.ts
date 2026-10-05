@@ -333,6 +333,19 @@ export async function loadPayoutRound() {
   } catch { /* keep the last round */ }
 }
 
+/** Polled while the payout tab is open. When the tray is feeding the server, show the server's round; otherwise leave the
+ *  local (file picker) round alone so the fallback keeps working exactly as before. */
+export async function syncPayoutRound() {
+  try {
+    const data = await api('/member/payout-round');
+    if (data?.tray_active) {
+      set({ round: { withdrawals: data.withdrawals || [], payouts: data.payments || [], copiedAmount: data.copied_amount ?? null, tray_active: true } });
+    } else if (state.round.tray_active) {
+      set({ round: { ...state.round, tray_active: false } });
+    }
+  } catch { /* keep the last round */ }
+}
+
 export async function loadGangNames() {
   try { gangNames = new Set(await api('/member/game-names')); } catch { /* keep the last list */ }
 }

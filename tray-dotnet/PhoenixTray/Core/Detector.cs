@@ -8,16 +8,36 @@ public static class Detector
 {
     static readonly string LogRel = Path.Combine("garrysmod", "console.log");
 
+    /// <summary>The main GMod process. GMod can run several gmod.exe processes (helpers); pick the oldest one so the pid stays
+    /// the same between polls, otherwise a flipping pid looks like a new game run and the whole log gets re-read.</summary>
     public static (int? pid, string? exePath) FindGmod()
     {
+        (int pid, string? exe, DateTime started)? best = null;
         foreach (var name in new[] { "gmod", "hl2" })
+        {
             foreach (var p in Process.GetProcessesByName(name))
             {
-                string? exe = null;
+                string? exe = null; var started = DateTime.MaxValue;
                 try { exe = p.MainModule?.FileName; } catch { }
-                return (p.Id, exe);
+                try { started = p.StartTime; } catch { }
+                if (best == null || started < best.Value.started) best = (p.Id, exe, started);
             }
-        return (null, null);
+            if (best != null) break;
+        }
+        return best == null ? (null, null) : (best.Value.pid, best.Value.exe);
+    }
+
+    /// <summary>log_path from config.json may be the console.log file, the garrysmod folder or the GarrysMod folder.
+    /// Returns an existing file, or null so the caller falls back to auto-detection (a bad override must not block it).</summary>
+    public static string? ResolveOverride(string? configured)
+    {
+        if (string.IsNullOrWhiteSpace(configured)) return null;
+        var p = configured.Trim().Trim('"');
+        if (File.Exists(p)) return p;
+        if (!Directory.Exists(p)) return null;
+        foreach (var c in new[] { Path.Combine(p, "console.log"), Path.Combine(p, LogRel) })
+            if (File.Exists(c)) return c;
+        return null;
     }
 
     public static List<string> VdfLibraries(string text) =>
@@ -49,7 +69,8 @@ public static class Detector
     {
         var (pid, exe) = FindGmod();
         if (pid == null) return (null, null);
-        if (!string.IsNullOrEmpty(configLogPath)) return (pid, configLogPath);
+        var over = ResolveOverride(configLogPath);
+        if (over != null) return (pid, over);
         var p = LogFromExe(exe);
         if (p != null) return (pid, p);
         foreach (var c in SteamLogCandidates())

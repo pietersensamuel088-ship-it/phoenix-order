@@ -12,7 +12,7 @@ import { api, ApiError, errorMessage, isUnauthorized, Row } from '../../api';
 import { notify, confirmAction } from '../../ui';
 import { AlertModule, SIT_BIND, TERRITORIES, clampTax, discordReport, roundNet, roundTotal, taxCut } from './engine';
 import {
-  FeedItem, ImportReport, adjustSits, closeReport, openReport, canWatchFiles, copyGive, loadGangNames, loadMySits, loadPayoutRound, pickConsoleLog, resetMySits, playAlert, primeAudio, resetRound, rereadConsoleLog, requestPayoutReRead, stopWatching, updateSettings,
+  FeedItem, ImportReport, adjustSits, closeReport, openReport, canWatchFiles, copyGive, loadGangNames, loadMySits, loadPayoutRound, syncPayoutRound, pickConsoleLog, resetMySits, playAlert, primeAudio, resetRound, rereadConsoleLog, requestPayoutReRead, stopWatching, updateSettings,
   useAlerts,
 } from './store';
 import { TrayStatus } from './tray-status';
@@ -341,6 +341,13 @@ function PayoutsTab() {
   const paid = round.payouts.reduce((sum, p) => sum + p.amount, 0);
   const presets = ['0', '5', '10', '15', '20'];
   const hasRound = round.withdrawals.length > 0 || round.payouts.length > 0;
+
+  // The tray fills the round on the server; pull it in on open and every few seconds while the page is visible.
+  useEffect(() => {
+    syncPayoutRound();
+    const timer = setInterval(() => { if (!document.hidden) syncPayoutRound(); }, 5000);
+    return () => clearInterval(timer);
+  }, []);
 
   const openRound = async () => {
     try {

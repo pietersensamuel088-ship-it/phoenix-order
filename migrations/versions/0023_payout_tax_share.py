@@ -3,7 +3,7 @@ from alembic import op
 import sqlalchemy as sa
 
 revision = "0023_payout_tax_share"
-down_revision = "0021_add_re_read_flag"
+down_revision = "0022_payout_settled"
 branch_labels = None
 depends_on = None
 

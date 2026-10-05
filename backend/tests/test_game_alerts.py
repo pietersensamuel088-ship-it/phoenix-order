@@ -196,7 +196,7 @@ async def test_overview_summarises_raids_for_staff(client, db, staff_setup):
     await client.post("/api/member/game-kills", json=KILL)  # same kill, merged
     await client.post("/api/member/game-alerts", json={"kind": "territory", "name": "Beach"})
     data = (await client.get("/api/game-alerts/overview", params={"days": 7})).json()
-    assert data["totals"] == {"scanner": 1, "territory": 1, "payout": 0, "kill": 1, "raid": 1, "turf_won": 0}
+    assert data["totals"] == {"scanner": 1, "territory": 1, "turfwar": 0, "payout": 0, "kill": 1, "raid": 1, "turf_won": 0}
     [raid] = data["raids"]
     assert raid["outcome_label"] == "We got killed" and [p["name"] for p in raid["reporters"]] == ["Recruit", "Officer"]
     assert raid["kills"][0]["victim_ours"] is True and raid["kills"][0]["killer_ours"] is False
@@ -255,7 +255,7 @@ async def test_kills_during_a_turf_fight_are_kept_when_they_involve_a_member(cli
     assert (await client.post("/api/member/game-kills", json={"killer": "Our Guy", "victim": "Enemy"})).json()["duplicate"] is False
     login(client, staff_setup["officer"])
     data = (await client.get("/api/game-alerts/overview")).json()
-    assert data["raids"] == [] and data["turf"] == {"fights": 1, "won": 1, "lost": 0}
+    assert data["raids"] == [] and data["turf"] == {"fights": 1, "wars": 0, "won": 1, "lost": 0}
     assert data["turf_fights"][0]["outcome_label"] == "Defended"
 
 
@@ -440,3 +440,25 @@ def test_very_stale_turf_win_is_skipped():
     ev = lambda m, kind, **d: {"kind": kind, "details": d, "at": t + timedelta(minutes=m), "reporters": []}
     out = raid_incidents([ev(0, "territory", name="Park"), ev(24 * 60, "turf_won", name="Park", winner="X")])
     assert len(out) == 1 and not out[0].get("winner")
+
+
+def war(minute, name="Car Park"):
+    return {"kind": "turfwar", "details": {"name": name}, "at": T0 + timedelta(minutes=minute), "reporters": [3]}
+
+
+def test_turfwar_alone_creates_a_war_fight_without_alerts():
+    [turf] = raid_incidents([war(0)])
+    assert turf["type"] == "turf" and turf["war"] is True and turf["alerts"] == 0
+
+
+def test_turfwar_territory_and_win_make_one_fight_with_winner():
+    won = {"kind": "turf_won", "details": {"name": "Car Park", "winner": "X"}, "at": T0 + timedelta(minutes=3), "reporters": [3]}
+    [turf] = raid_incidents([war(0), capture(1), won])
+    assert (turf["war"], turf["alerts"], turf["winner"]) == (True, 1, "X")
+
+
+async def test_kill_after_turfwar_is_stored(client, db, staff_setup):
+    login(client, staff_setup["recruit"])
+    await client.put("/api/member/game-name", json={"game_name": "Our Guy"})
+    await client.post("/api/member/game-alerts", json={"kind": "turfwar", "name": "Park"})
+    assert (await client.post("/api/member/game-kills", json={"killer": "Enemy", "victim": "Our Guy"})).json()["duplicate"] is False

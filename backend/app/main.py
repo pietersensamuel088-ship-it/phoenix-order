@@ -320,7 +320,7 @@ async def member_audits(user: dict=Depends(member_user), db: AsyncSession=Depend
 # Game alerts — reported by members' browsers, posted to Discord once by the bot
 # ---------------------------------------------------------------------------
 class GameAlertReport(BaseModel):
-    kind: Literal["scanner", "territory", "payout", "turf_won"]
+    kind: Literal["scanner", "territory", "turfwar", "payout", "turf_won"]
     num: str | None = Field(default=None, pattern=r"^\d{1,4}$")
     who: str | None = Field(default=None, min_length=1, max_length=100)
     job: str | None = Field(default=None, max_length=100)
@@ -366,7 +366,7 @@ async def store_game_alert(db: AsyncSession, kind: str, info: dict, reporter: in
 async def store_kill(db: AsyncSession, info: dict, reporter: int, at: datetime | None=None) -> dict:
     """Keep a kill only during a raid or turf fight and when it involves whoever tripped a scanner or one of our members."""
     now=at or datetime.now(timezone.utc)
-    recent=(await db.execute(select(GameAlert.kind,GameAlert.details).where(GameAlert.kind.in_(["scanner","territory"]),
+    recent=(await db.execute(select(GameAlert.kind,GameAlert.details).where(GameAlert.kind.in_(["scanner","territory","turfwar"]),
                                                                            GameAlert.created_at>=now-game_alerts.RAID_GAP,GameAlert.created_at<=now))).all()
     trippers={d["who"].casefold() for kind,d in recent if kind=="scanner"}
     names={info["killer"].casefold(),info["victim"].casefold()}
@@ -393,7 +393,7 @@ async def report_game_kill(request: Request, data: KillReport, user: dict=Depend
     return await store_kill(db,info,user["id"])
 
 class HistoryEvent(BaseModel):
-    kind: Literal["scanner", "territory", "kill", "sit", "turf_won"]
+    kind: Literal["scanner", "territory", "turfwar", "kill", "sit", "turf_won"]
     at: datetime
     num: str | None = Field(default=None, pattern=r"^\d{1,4}$")
     who: str | None = Field(default=None, min_length=1, max_length=100)  # scanner tripper, or the killer
@@ -575,7 +575,7 @@ async def game_alerts_overview(days: int=7, user: dict=Depends(require("members.
             "reporters":[{**person(i),"reports":n} for i,n in sorted(reports.items(),key=lambda x:-x[1])[:10]],
             "intruders":sorted(intruders.values(),key=lambda x:(-x["trips"],-x["kills"]))[:15],
             "territories":[{"name":k,"captures":v} for k,v in sorted(territories.items(),key=lambda x:-x[1])],
-            "turf":{"fights":len(turf_fights),"won":sum(f["won"] for f in turf_fights),"lost":sum(f["lost"] for f in turf_fights)},
+            "turf":{"fights":len(turf_fights),"wars":sum(1 for f in turf_fights if f.get("war")),"won":sum(f["won"] for f in turf_fights),"lost":sum(f["lost"] for f in turf_fights)},
             "raids":raids[:50],"turf_fights":turf_fights[:50]}
 
 

@@ -10,10 +10,10 @@ staff see them grouped into raids and turf fights (Command Center → Game Alert
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-KINDS = ("scanner", "territory", "payout", "kill", "sit", "raid", "turf_won")
+KINDS = ("scanner", "territory", "turfwar", "payout", "kill", "sit", "raid", "turf_won")
 # Seconds during which the same event counts as one alert. A sit is a staff keybind press: a double press is one sit.
 # A raid alert (a scanner tripper killed a member) posts once per raider per raid.
-WINDOWS = {"scanner": 60, "territory": 180, "payout": 15, "kill": 10, "sit": 20, "raid": 300, "turf_won": 180}
+WINDOWS = {"scanner": 60, "territory": 180, "turfwar": 180, "payout": 15, "kill": 10, "sit": 20, "raid": 300, "turf_won": 180}
 # Alerts and kills closer together than this belong to the same raid or turf fight.
 RAID_GAP = timedelta(minutes=5)
 # Events read later from an old console log only have an estimated time (the log has no timestamps), so they merge
@@ -22,7 +22,7 @@ HISTORY_SLACK = timedelta(minutes=10)
 HISTORY_MAX_AGE = timedelta(days=14)
 HISTORY_NOTE = "Read later from a console log, not posted"
 # Bot config field / Command Center channel setting each posted kind goes to (kills are not posted).
-CHANNEL_FIELDS = {"scanner": "scanner_alert_channel_id", "territory": "territory_alert_channel_id", "payout": "payout_alert_channel_id",
+CHANNEL_FIELDS = {"scanner": "scanner_alert_channel_id", "territory": "territory_alert_channel_id", "turfwar": "territory_alert_channel_id", "payout": "payout_alert_channel_id",
                   "raid": "raid_alert_channel_id"}
 
 
@@ -37,7 +37,7 @@ def details(kind: str, num: str | None, who: str | None, job: str | None, name: 
     if kind == "scanner":
         if not num or not who: raise ValueError("A scanner alert needs the scanner number and who tripped it")
         return {"num": num, "who": who.strip(), "job": (job or "").strip()}
-    if kind == "territory":
+    if kind in ("territory", "turfwar"):
         if not name: raise ValueError("A territory alert needs the territory name")
         return {"name": name.strip()}
     if kind == "turf_won":
@@ -57,6 +57,8 @@ def dedup_key(kind: str, info: dict, reporter_id: int) -> str:
         return f"scanner:{info['num']}:{info['who'].casefold()}"
     if kind == "territory":
         return f"territory:{info['name'].casefold()}"
+    if kind == "turfwar":
+        return f"turfwar:{info['name'].casefold()}"
     if kind == "turf_won":
         return f"turf_won:{info['name'].casefold()}"
     if kind == "kill":
@@ -73,6 +75,8 @@ def summary(kind: str, info: dict) -> str:
         return f"Scanner {info['num']} tripped by {info['who']}" + (f" ({info['job']})" if info.get("job") else "")
     if kind == "territory":
         return f"{info['name']} is being captured"
+    if kind == "turfwar":
+        return f"Turf war started for {info['name']}"
     if kind == "turf_won":
         return f"{info['winner']} won the turf battle for {info['name']}"
     if kind == "kill":
@@ -121,13 +125,16 @@ def fights(events: list[dict], members: frozenset[str] | set[str] = frozenset())
                 result.append(raid)
             fight = raid
             fight["trips"].append({**info, "at": at})
-        elif kind == "territory":
+        elif kind in ("territory", "turfwar"):
             key = info["name"].casefold()
             fight = turfs.get(key)
             if not active(fight, at):
-                fight = turfs[key] = {"type": "turf", "territory": info["name"], "start": at, "end": at, "alerts": 0, "kills": [], "reporters": []}
+                fight = turfs[key] = {"type": "turf", "territory": info["name"], "start": at, "end": at, "alerts": 0, "war": False, "kills": [], "reporters": []}
                 result.append(fight)
-            fight["alerts"] += 1
+            if kind == "turfwar":
+                fight["war"] = True
+            else:
+                fight["alerts"] += 1
         elif kind == "turf_won":
             key = info["name"].casefold()
             fight = turfs.get(key)

@@ -71,6 +71,113 @@ If the exe fails to build:
 3. If the base image `tobix/pywine` has issues, see the fallback in the Dockerfile comment or use `batonogov/pyinstaller-windows:v4.14.1`
 4. The api will still serve the previous exe (if any) even if tray-build fails
 
+## Tray Protocol
+
+The tray app streams game console output to the server, replacing the browser's console.log file picker as the primary input source. The browser retains a fallback picker for backward compatibility.
+
+### Console Ingestion (`POST /api/member/console-ingest`)
+
+**What the tray sends:**
+
+```json
+{
+  "sent_at": 1730000000,
+  "rules_version": "abc123def456",
+  "lines": [
+    { "at": 1729999980, "text": "Scanner 2 was tripped by Alice (Cop)." },
+    { "at": 1729999990, "text": "[Printer] You withdrew $25,000" },
+    { "at": 1730000000, "text": "[DarkRP] You gave Bob $50,000" }
+  ]
+}
+```
+
+**Fields:**
+- `sent_at` (required, unix seconds): current time when batch is posted (used to measure line age if tray PC clock is wrong)
+- `rules_version` (required, string): last server CONSOLE_RULES version seen; tray polls `/api/member/console-filter-rules` to stay current
+- `lines` (required, array of objects): raw console.log lines, max 500 per batch
+  - `at` (required, unix seconds): when the tray read the line from the file (or PC clock if file has no timestamps)
+  - `text` (required, string): the console line itself, max 1000 chars
+
+**Parser (backend/app/game_alerts.py):**
+The server parses each line and returns `{"kind": "...", "info": {...}}`:
+- **scanner**: `Scanner {num} was tripped by {who} ({job})`
+- **territory**: `Your gang territory {name} is being captured!`
+- **turfwar**: `TURF WAR started for {name}`
+- **turf_won**: `{gang} won the turf battle for {territory}`
+- **withdrawal**: `[Printer] You withdrew ${amount}` (printer) OR `[DarkRP] +{amount}$` (bot rack)
+- **payment**: `[DarkRP] You gave {name} ${amount}` (give) OR `[DarkRP] You have donated ${amount} to {name}` (tip)
+- **kill**: `{killer} killed {victim} using {weapon}`
+- **sit**: `PO_SIT_TAKEN` (exact match after trim; staff keybind)
+
+**Response:**
+```json
+{
+  "saved": 3,
+  "dup": 1,
+  "ignored": 0,
+  "rules_version": "abc123def456"
+}
+```
+- `saved`: lines successfully stored as new events
+- `dup`: lines matching recent events (dedup window prevents double-posting)
+- `ignored`: lines that don't parse or are too old (>14 days)
+- `rules_version`: server's current version; if tray version is older, it should refetch rules
+
+### Payout Round State (server-owned)
+
+Payouts are now tracked server-side, replacing browser localStorage. The tray forwards withdrawal and payment console lines; the server manages payout round state.
+
+**Create/open round:** `POST /api/member/payout-round/open`
+- Response: `{ "id": 123, "tax_rate": 0 }`
+
+**Set copied /give amount:** `POST /api/member/payout-round/set-amount`
+- Body: `{ "amount": 50000 }`
+
+**Get round state:** `GET /api/member/payout-round`
+- Response:
+  ```json
+  {
+    "id": 123,
+    "tax_rate": 0,
+    "copied_amount": 50000,
+    "withdrawals": [
+      { "ts": 1730000000000, "amount": 25000, "src": "printer" }
+    ],
+    "payments": [
+      { "ts": 1730000010000, "name": "Bob", "amount": 50000 }
+    ]
+  }
+  ```
+
+**Close round:** `POST /api/member/payout-round/close`
+- Saves the round to history; next open creates a new round
+
+### CONSOLE_RULES Versioning
+
+If you add new line types (e.g., a new event format from a mod), update `CONSOLE_RULES` in `backend/app/game_alerts.py`. The hash changes automatically; the server sends the new version in every `/api/member/console-ingest` response. Tray clients cache rules and refetch when version changes.
+
+### Legacy Python Tray (`tray/`)
+
+The Python tray already implements:
+- **Tailer**: detects file reset (offset > size), reads new lines, handles UTF-8 boundaries
+- **Sender**: batches lines, includes `at` timestamp per line, retries with exponential backoff (2–60 sec)
+- **Filtering**: downloads rules from server, only sends lines matching patterns (case-sensitive)
+- **Offset commit**: saves file position to server via `/member/log-cursor` after batch succeeds, auto-backfills on reconnect
+
+### .NET Tray (`tray-dotnet/`, being implemented)
+
+The .NET rewrite must implement the same contract:
+1. Poll for new console.log lines (e.g., 400ms intervals)
+2. Detect file reset (offset > size), reset to 0
+3. Fetch CONSOLE_RULES from `GET /api/member/console-filter-rules`
+4. Filter lines by substring match (case-sensitive)
+5. Batch lines and POST to `/api/member/console-ingest`
+6. Include `at` (line read time, unix seconds) and `sent_at` (current time when posting, unix seconds)
+7. Commit file offset to server via `/member/log-cursor` after successful batch
+8. Retry failed batches with exponential backoff
+9. Re-fetch rules when server version changes
+10. Handle 401 (re-pair) and 422 (dropped batch) without retry
+
 ## Discord OAuth and permissions
 
 In the Discord Developer Portal, enable Server Members Intent. Create an OAuth redirect exactly matching `DISCORD_REDIRECT_URI`, with `identify` and `guilds.members.read` scopes. The bot needs View Channel, Send Messages, Embed Links, Read Message History, and Manage Roles. Its highest role must be above every rank and the LOA role it manages.

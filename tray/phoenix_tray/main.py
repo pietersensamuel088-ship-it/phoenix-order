@@ -1,3 +1,4 @@
+import os
 import subprocess
 import sys
 import threading
@@ -139,9 +140,21 @@ class App:
 
     # --- menu ---
     def pair(self, *_):
-        if self.cfg_error:
+        # Own thread: blocking pystray's menu callback with a Tk loop froze both the menu and the dialog.
+        if self.cfg_error or getattr(self, "_pairing", False):
             return
-        from tkinter import Tk, Frame, Label, Button, Entry, END
+        self._pairing = True
+
+        def run():
+            try:
+                self._pair_dialog()
+            finally:
+                self._pairing = False
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def _pair_dialog(self):
+        from tkinter import Tk, Frame, Label, Button, Entry
 
         root = Tk()
         root.title("Phoenix Tray - Pair Token")
@@ -196,7 +209,9 @@ class App:
         Button(btn_frame, text="OK", command=submit, bg="#ff6a00", fg="white").pack(side="left", padx=5)
         Button(btn_frame, text="Cancel", command=cancel).pack(side="left", padx=5)
 
-        root.wait_window()
+        root.lift()
+        root.focus_force()
+        root.mainloop()
 
         token = token_value[0]
         if not token:
@@ -276,5 +291,38 @@ class App:
         self.icon.run()
 
 
+def worker():
+    """The real app. Any crash is logged and exits non-zero so the supervisor relaunches us; Quit exits 0."""
+    import traceback
+
+    def log(*a):
+        with open(config.app_dir() / "crash.log", "a", encoding="utf-8") as f:
+            f.write(f"{time.ctime()}\n{''.join(traceback.format_exception(*a)) if len(a) == 3 else a}\n")
+
+    threading.excepthook = lambda args: log(args.exc_type, args.exc_value, args.exc_traceback)
+    try:
+        App().run()
+    except BaseException:
+        log(*sys.exc_info())
+        sys.exit(1)
+
+
+def supervise(cmd, run=subprocess.run, sleep=time.sleep, now=time.time, max_delay=30):
+    """Run the worker until it exits cleanly (Quit). Crashes restart it; quick repeat crashes back off so a bad
+    config can't spin the CPU."""
+    delay = 2
+    while True:
+        started = now()
+        rc = run(cmd, creationflags=0x08000000, env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"}).returncode  # CREATE_NO_WINDOW
+        if rc == 0:
+            return
+        delay = 2 if now() - started > 60 else min(delay * 2, max_delay)  # ran a while = fresh start, else back off
+        sleep(delay)
+
+
 if __name__ == "__main__":
-    App().run()
+    if "--worker" in sys.argv:
+        worker()
+    else:
+        exe = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "phoenix_tray.main"]
+        supervise(exe + ["--worker"])

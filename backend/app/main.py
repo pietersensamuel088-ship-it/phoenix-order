@@ -257,8 +257,10 @@ async def member_roster(q: str="", user: dict=Depends(member_user), db: AsyncSes
     result=[]
     for m in rows:
         current=max((r for r in ranks if r.discord_role_id in (m.discord_roles or [])),key=lambda r:r.position,default=None)
-        result.append({"discord_id":str(m.discord_id),"display_name":m.display_name,"username":m.username,"avatar_url":m.avatar_url,"status":m.status,"rank":{"name":current.name,"position":current.position,"role_id":str(current.discord_role_id)} if current else None,"on_loa":m.discord_id in loa_ids})
-    return result
+        result.append({"discord_id":str(m.discord_id),"display_name":m.display_name,"username":m.username,"avatar_url":m.avatar_url,"status":m.status or ("online" if m.is_online else "offline"),"rank":{"name":current.name,"position":current.position,"role_id":str(current.discord_role_id)} if current else None,"on_loa":m.discord_id in loa_ids})
+    # Highest rank first; within a rank, who is around first (online, idle, dnd, offline), then by name.
+    activity={"online":0,"idle":1,"dnd":2}
+    return sorted(result,key=lambda r:(-(r["rank"]["position"] if r["rank"] else -1),activity.get(r["status"],3),(r["display_name"] or "").casefold()))
 
 @app.get("/api/member/loa")
 async def member_loa_history(user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):

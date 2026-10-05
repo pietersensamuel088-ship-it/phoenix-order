@@ -99,6 +99,14 @@ async def record_base_info(info: dict, actor_id: int, command: str, operation: s
         await db.commit()
 
 
+async def saved_base_message() -> tuple[int | None, int | None]:
+    """(channel_id, message_id) of the last base embed; survives the bot container losing its JSON state."""
+    async with SessionLocal() as db:
+        setting = await db.get(Setting, "base_info")
+    value = setting.value if setting else {}
+    return value.get("channel_id"), value.get("message_id")
+
+
 async def pending_actions() -> list[ManagedAction]:
     async with SessionLocal() as db:
         rows = (await db.scalars(select(ManagedAction).where(ManagedAction.status == ActionStatus.pending).order_by(ManagedAction.id).with_for_update(skip_locked=True).limit(20))).all()

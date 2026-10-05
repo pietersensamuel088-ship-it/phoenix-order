@@ -640,6 +640,11 @@ async def post_or_update_base_embed(
     if not config.base_information_channel_id:
         raise RuntimeError("BASE_INFORMATION_CHANNEL_ID is not set in the bot .env file.")
 
+    # The bot container has no volume, so base_info_state.json resets on every
+    # rebuild; fall back to the message id the DB recorded after the last post.
+    if not info.message_id:
+        info.channel_id, info.message_id = await bot_sync.saved_base_message()
+
     # The JSON state can survive a server move or be copied between deployments.
     # Only attempt to edit the saved message when it belongs to this configured
     # base channel; otherwise republish in the current guild's configured channel.

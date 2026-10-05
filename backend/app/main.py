@@ -23,7 +23,7 @@ from .db import get_session
 from .permissions import granted_by_discord
 from . import game_alerts, meetings
 from .channels import ANNOUNCEMENT_KEYS, CHANNEL_KEYS, CHANNEL_SETTINGS
-from .models import ActionStatus, Announcement, AuditLog, Blacklist, DiscordRole, GameAlert, Loa, ManagedAction, Member, Rank, MeetingForm, Setting, Ticket, Wheel
+from .models import ActionStatus, Announcement, AuditLog, Blacklist, DiscordRole, GameAlert, Loa, ManagedAction, Member, Rank, MeetingForm, Setting, TempPartyGrant, Ticket, Wheel
 
 cfg = settings(); serializer = URLSafeTimedSerializer(cfg.session_secret, salt="phoenix-session")
 def rate_limit_key(request: Request) -> str:
@@ -76,6 +76,15 @@ class AnnouncementPayload(BaseModel):
 class WinnerPayload(BaseModel):
     name: str = Field(min_length=1, max_length=100)
 class ReasonUpdate(BaseModel):
+    reason: str = Field(min_length=3, max_length=1000)
+TEMP_PARTY_DEFAULT_MAX_HOURS=24
+TEMP_PARTY_CEILING_HOURS=168
+class TempPartyGrantRequest(BaseModel):
+    member_id: int = Field(gt=0)
+    hours: int = Field(ge=1)
+    reason: str = Field(min_length=3, max_length=1000)
+class TempPartyRevoke(BaseModel):
+    member_id: int = Field(gt=0)
     reason: str = Field(min_length=3, max_length=1000)
 class LoaCreate(BaseModel):
     member_id: int = Field(gt=0)
@@ -604,8 +613,44 @@ async def member_profile(discord_id:int,user:dict=Depends(require("members.read"
     steam_blacklists=[] if not m.steam_id64 else (await db.scalars(select(Blacklist).where(Blacklist.steam_id64==m.steam_id64).order_by(Blacklist.created_at.desc()))).all()
     ranks=(await db.scalars(select(Rank).where(Rank.discord_role_id.in_(m.discord_roles or []),Rank.active.is_(True)))).all()
     current=max(ranks,key=lambda r:r.position,default=None)
+    temp=await db.scalar(select(TempPartyGrant).where(TempPartyGrant.member_id==discord_id,TempPartyGrant.active.is_(True)))
     role_rows=(await db.scalars(select(DiscordRole).where(DiscordRole.discord_role_id.in_(m.discord_roles or [])).order_by(DiscordRole.position.desc()))).all()
-    return {"member":{"discord_id":str(m.discord_id),"username":m.username,"display_name":m.display_name,"avatar_url":m.avatar_url,"roles":[{"id":str(r.discord_role_id),"name":r.name,"color":r.color} for r in role_rows],"joined_at":m.joined_at,"steam_id64":m.steam_id64,"rank":{"name":current.name,"role_id":str(current.discord_role_id),"position":current.position} if current else None},"loas":[{"id":x.id,"reason":x.reason,"starts_at":x.starts_at,"ends_at":x.ends_at,"active":x.active} for x in loas],"blacklists":[{"id":x.public_id,"reason":x.reason,"active":x.active,"steam":x.steam_snapshot,"at":x.created_at} for x in steam_blacklists],"history":[{"action":x.action,"reason":x.reason,"at":x.created_at,"old":x.old_value,"new":x.new_value} for x in logs]}
+    # Role changes and temp party entries are shown as the Discord roles themselves (name + colour).
+    def role_ids(v): return {int(r) for r in ((v or {}).get("roles") or [])+([(v or {}).get("role")] if (v or {}).get("role") else [])}
+    temp_role=int(os.environ["TEMP_PARTY_ROLE_ID"]) if os.environ.get("TEMP_PARTY_ROLE_ID","").isdigit() else None
+    wanted=set().union(*(role_ids(x.old_value)|role_ids(x.new_value) for x in logs),{temp_role} if temp_role else set())
+    lookup={str(r.discord_role_id):{"name":r.name,"color":r.color} for r in (await db.scalars(select(DiscordRole).where(DiscordRole.discord_role_id.in_(wanted)))).all()} if wanted else {}
+    def history_row(x):
+        before,after=role_ids(x.old_value) if x.action=="role_change" else set(),role_ids(x.new_value) if x.action=="role_change" else set()
+        return {"action":x.action,"reason":x.reason,"at":x.created_at,"old":x.old_value,"new":x.new_value,"actor_id":str(x.actor_id) if x.actor_id else None,"roles_added":[str(r) for r in sorted(after-before)],"roles_removed":[str(r) for r in sorted(before-after)],"role_id":str(temp_role) if temp_role and x.action.startswith("temp_party") else None}
+    return {"member":{"discord_id":str(m.discord_id),"username":m.username,"display_name":m.display_name,"avatar_url":m.avatar_url,"roles":[{"id":str(r.discord_role_id),"name":r.name,"color":r.color} for r in role_rows],"joined_at":m.joined_at,"steam_id64":m.steam_id64,"rank":{"name":current.name,"role_id":str(current.discord_role_id),"position":current.position} if current else None},"loas":[{"id":x.id,"reason":x.reason,"starts_at":x.starts_at,"ends_at":x.ends_at,"active":x.active} for x in loas],"temp_party":{"id":temp.id,"expires_at":temp.expires_at,"active":temp.active,"granted_by":str(temp.granted_by)} if temp else None,"blacklists":[{"id":x.public_id,"reason":x.reason,"active":x.active,"steam":x.steam_snapshot,"at":x.created_at} for x in steam_blacklists],"history":[history_row(x) for x in logs],"role_lookup":lookup,"temp_party_max_hours":await temp_party_max(db)}
+
+@app.post("/api/temp-party/grant",status_code=202)
+@limiter.limit("12/minute")
+async def temp_party_grant(request:Request,data:TempPartyGrantRequest,user:dict=Depends(require("members.rank")),db:AsyncSession=Depends(get_session)):
+    m=await db.get(Member,data.member_id)
+    if not m or m.left_at is not None: raise HTTPException(404,"Member not found")
+    mx=await temp_party_max(db)
+    if data.hours>mx: raise HTTPException(422,f"Max {mx} hours")
+    if m.steam_id64:
+        blacklist_row=await db.scalar(select(Blacklist).where(Blacklist.steam_id64==m.steam_id64,Blacklist.active.is_(True)))
+        if blacklist_row: raise HTTPException(409,"This member is blacklisted and cannot receive temporary access")
+    if (await db.scalars(select(Rank).where(Rank.discord_role_id.in_(m.discord_roles or []),Rank.active.is_(True)))).first(): raise HTTPException(409,"Member is already a gang member")
+    if await db.scalar(select(TempPartyGrant.id).where(TempPartyGrant.member_id==data.member_id,TempPartyGrant.active.is_(True))): raise HTTPException(409,"Member already has an active temp party grant")
+    if await db.scalar(select(ManagedAction.id).where(ManagedAction.action=="temp_party_grant",ManagedAction.target_id==data.member_id,ManagedAction.status.in_([ActionStatus.pending,ActionStatus.processing]))): raise HTTPException(409,"A temp party grant is already queued for this member")
+    expires_at=datetime.now(timezone.utc)+timedelta(hours=data.hours)
+    action=ManagedAction(action="temp_party_grant",actor_id=user["id"],target_id=data.member_id,payload={"reason":data.reason,"expires_at":expires_at.isoformat()})
+    db.add(action); await db.commit()
+    return {"accepted":True,"action_id":action.id}
+
+@app.post("/api/temp-party/revoke",status_code=202)
+@limiter.limit("8/minute")
+async def temp_party_revoke(request:Request,data:TempPartyRevoke,user:dict=Depends(require("members.rank")),db:AsyncSession=Depends(get_session)):
+    grant=await db.scalar(select(TempPartyGrant).where(TempPartyGrant.member_id==data.member_id,TempPartyGrant.active.is_(True)))
+    if not grant: raise HTTPException(404,"No active temp party grant")
+    action=ManagedAction(action="temp_party_revoke",actor_id=user["id"],target_id=data.member_id,payload={"grant_id":grant.id,"reason":data.reason})
+    db.add(action); await db.commit()
+    return {"accepted":True,"action_id":action.id}
 
 async def rank_action(action:str,target_id:int,data:RankAction,user:dict,db:AsyncSession):
     if target_id==user["id"]: raise HTTPException(400,"You cannot change your own rank")
@@ -1305,3 +1350,22 @@ async def update_channel_settings(data:ChannelSettingsUpdate,user:dict=Depends(r
     changed={k:{"from":old.get(k),"to":new.get(k)} for k in CHANNEL_KEYS if old.get(k)!=new.get(k)}
     if changed: await add_audit(db,"channels_updated",user["id"],None,old={k:v["from"] for k,v in changed.items()},new={k:v["to"] for k,v in changed.items()},reason=f"Discord channels changed: {', '.join(sorted(changed))}")
     await db.commit(); return {"ok":True,"changed":sorted(changed)}
+
+class TempPartySettings(BaseModel):
+    max_hours: int = Field(ge=1, le=TEMP_PARTY_CEILING_HOURS)
+
+async def temp_party_max(db:AsyncSession) -> int:
+    return (await setting_value(db,"temp_party")).get("max_hours",TEMP_PARTY_DEFAULT_MAX_HOURS)
+
+@app.get("/api/temp-party/settings")
+async def temp_party_settings(user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):
+    return {"max_hours":await temp_party_max(db),"ceiling":TEMP_PARTY_CEILING_HOURS}
+
+@app.put("/api/temp-party/settings")
+async def update_temp_party_settings(data:TempPartySettings,user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):
+    old=await temp_party_max(db)
+    row=await db.get(Setting,"temp_party")
+    if row is None: db.add(Setting(key="temp_party",value={"max_hours":data.max_hours}))
+    else: row.value={**(row.value or {}),"max_hours":data.max_hours}
+    if old!=data.max_hours: await add_audit(db,"temp_party_settings_updated",user["id"],None,old={"max_hours":old},new={"max_hours":data.max_hours},reason=f"Temp party max duration changed from {old}h to {data.max_hours}h")
+    await db.commit(); return {"updated":True}

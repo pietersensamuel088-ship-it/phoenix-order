@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Linux-runnable subset: Core/*.cs has no WinForms, so plain net8.0 works in mcr.microsoft.com/dotnet/sdk:8.0 -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>PhoenixTray</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="../PhoenixTray/Core/*.cs" LinkBase="Core" />
+    <Compile Include="../PhoenixTray.Tests/*Tests.cs" Exclude="../PhoenixTray.Tests/TrayAppTests.cs" LinkBase="Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+
+</Project>

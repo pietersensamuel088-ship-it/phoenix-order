@@ -45,8 +45,8 @@ public class TrayApp : ApplicationContext
 
     // seams for tests
     public Func<string?, (int? pid, string? logPath)> Detect = Detector.Detect;
-    public Func<HttpClient, string, string, string, string, bool, bool> Beat =
-        (h, url, tok, ver, st, gmod) => Heartbeat.Send(h, url, tok, ver, st, gmod);
+    public Func<HttpClient, string, string, string, string, bool, bool> Beat; // default set in ctor (needs Rereader)
+    public readonly LogRereader Rereader = new();
     public Func<HttpClient, string, string, (bool ok, string message)> TestFn = (h, url, tok) => Heartbeat.SendTest(h, url, tok);
     public Sender.Post? PostFn;
     public Func<double> Clock = () => Environment.TickCount64 / 1000.0;
@@ -79,6 +79,13 @@ public class TrayApp : ApplicationContext
     {
         this.dir = dir ?? Store.AppDir();
         this.runValue = runValue;
+        Beat = (h, url, tok, ver, st, gmod) =>
+        {
+            var done = Rereader.DoneToSend;
+            var (ok, rr) = Heartbeat.SendRe(h, url, tok, ver, st, gmod, done);
+            Rereader.OnHeartbeat(ok, done, rr);
+            return ok;
+        };
         Cfg = Store.Load<AppConfig>("config.json", this.dir);
         St = Store.Load<AppState>("state.json", this.dir);
         read = new ReadState { Path = St.Path, Offset = St.Offset, Gmod_pid = St.GmodPid };
@@ -105,6 +112,7 @@ public class TrayApp : ApplicationContext
             Wire(pauseItem, TogglePause),
             Item("Refresh rules", () => Task.Run(FetchRules)),
             Item("Send test", SendTest),
+            Item("Re-read log", ReReadLog),
             Item("Open log folder", () => Open(this.dir)),
             Item("Open Member site", () => Open(BaseUrl + "/member")),
             Item("Open Staff site", () => Open(BaseUrl + "/command-center")),
@@ -220,12 +228,16 @@ public class TrayApp : ApplicationContext
         if (log == null || !File.Exists(log)) { Set("error", "console.log not found (set log_path in config.json)"); return; }
         if (read.Gmod_pid != null && read.Gmod_pid != pid) s = sender = NewSender(); // new run: old queued lines are stale
 
-        var (lines, off) = Tailer.Tail(log, read, pid);
+        if (Rereader.TakeReset()) { s = sender = NewSender(); read.Path = log; read.Offset = 0; read.Gmod_pid = pid; Commit(0); } // queued lines are re-read anyway
+        var re = Rereader.Active;
+        var prev = read.Offset;
+        var (lines, off) = re && s.Count > 0 ? (new List<string>(), prev) : Tailer.Tail(log, read, pid); // re-read: drain queue before next chunk (no overflow drops)
         var first = read.Path == null;
         read.Path = log; read.Offset = off; read.Gmod_pid = pid;
         if (first) Commit(off);
-        if (lines.Count > 0) s.Add(Filtering.Apply(lines, St.Rules), off);
+        if (lines.Count > 0) s.Add(Filtering.Apply(lines, St.Rules), off, re);
         s.Flush();
+        if (re && s.Count == 0 && lines.Count == 0 && off == prev) Rereader.Caught();
         if (s.ServerRulesVersion != null && s.ServerRulesVersion != St.LastRulesVersion && Clock() - lastFetch >= RulesRetrySecs)
             FetchRules();
         if (s.Error != null) Set("error", ErrText(s.Error));
@@ -295,6 +307,8 @@ public class TrayApp : ApplicationContext
             Balloon(msg, ok);
         });
     }
+
+    public void ReReadLog() => Rereader.Start(); // heartbeat-driven: next Tick resets offset to 0, no API call
 
     void Balloon(string msg, bool ok)
     {

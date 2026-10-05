@@ -50,6 +50,7 @@ public static class Http
 public class Sender
 {
     public const double FlushSecs = 2, BackoffMin = 2, BackoffMax = 60;
+    public const int HistoryAge = 61; // server CONSOLE_LIVE_AGE is 60
     public const int FlushLines = 200, MaxQueue = 5000, MaxText = 1000;
 
     public delegate (int status, TimeSpan? retryAfter, JsonNode? body) Post(string method, string url, string token, JsonNode? body);
@@ -85,10 +86,11 @@ public class Sender
 
     public void Add(long endOffset) => Push((null, endOffset));
 
-    public void Add(IReadOnlyList<string> lines, long endOffset)
+    /// <summary>history (re-read): stamped older than the server's live window so it is stored, never posted to Discord.</summary>
+    public void Add(IReadOnlyList<string> lines, long endOffset, bool history = false)
     {
         if (lines.Count == 0) { Add(endOffset); return; }
-        var now = (long)clock();
+        var now = (long)clock() - (history ? HistoryAge : 0);
         for (var i = 0; i < lines.Count; i++)
             Push((new Line(now, Trunc(lines[i])), i == lines.Count - 1 ? endOffset : null));
     }

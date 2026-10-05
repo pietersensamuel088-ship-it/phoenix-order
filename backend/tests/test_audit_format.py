@@ -97,3 +97,13 @@ def test_describe_expired_loa_from_bot_sync():
     info = describe({"action": "loa_ended", "old": {"active": True}, "new": {"active": False, "ends_at": "2026-01-01T00:00:00+00:00"}, "reason": "LOA expired"})
     assert info["category"] == "loa"
     assert "**Active:** Yes → No" in info["lines"]
+
+
+def test_party_password_never_shown_in_audit_lines():
+    old = {"party_name": "P", "party_password": "old1", "base_location": "L"}
+    new = {"party_name": "P", "party_password": "new2", "base_location": "L"}
+    lines = change_lines(old, new)
+    assert lines == ["**Party password:** changed"]
+    assert change_lines(old, old) == []
+    assert change_lines(None, new) == ["**Party password:** hidden", "**Party name:** P", "**Base location:** L"]
+    assert "old1" not in str(describe({"action": "base_updated", "old": old, "new": {"info": new}, "reason": None}))

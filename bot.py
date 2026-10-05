@@ -87,6 +87,7 @@ class BotConfig:
     loa_role_id: int | None
     temp_party_role_id: int | None
     temp_party_log_channel_id: int | None
+    daily_password_channel_id: int | None
     phoenix_logo_url: str
     command_prefix: str
     log_level: str
@@ -123,6 +124,7 @@ config = BotConfig(
     loa_role_id=optional_int_env("LOA_ROLE_ID"),
     temp_party_role_id=optional_int_env("TEMP_PARTY_ROLE_ID"),
     temp_party_log_channel_id=optional_int_env("TEMP_PARTY_LOG_CHANNEL_ID"),
+    daily_password_channel_id=optional_int_env("DAILY_PASSWORD_CHANNEL_ID") or 1516016435850252294,
     phoenix_logo_url=os.getenv("PHOENIX_LOGO_URL", ""),
     command_prefix=os.getenv("COMMAND_PREFIX", "!"),
     log_level=os.getenv("LOG_LEVEL", "INFO").upper(),
@@ -305,7 +307,6 @@ def build_base_embed(info: BaseInfo) -> discord.Embed:
     )
     embed.description = (
         f"🎉 **Party Name**\n{info.party_name}\n\n"
-        f"🔐 **Party Password**\n{info.party_password}\n\n"
         f"📍 **Base Location**\n{info.base_location}"
     )
     logo_url = get_phoenix_logo_url()
@@ -314,6 +315,19 @@ def build_base_embed(info: BaseInfo) -> discord.Embed:
     embed.set_footer(
         text=f"Use /updatebase to change this information • Last updated • {info.updated_at}"
     )
+    return embed
+
+
+def build_password_embed(info: BaseInfo, actor_name: str) -> discord.Embed:
+    embed = discord.Embed(
+        title="🔐 New Party Password",
+        description=f"🎉 **Party Name**\n{info.party_name}\n\n🔑 **Party Password**\n{info.party_password}",
+        color=PHOENIX_COLOR,
+    )
+    logo_url = get_phoenix_logo_url()
+    if logo_url:
+        embed.set_thumbnail(url=logo_url)
+    embed.set_footer(text=f"Set by {actor_name} • {info.updated_at}")
     return embed
 
 
@@ -678,6 +692,14 @@ async def post_or_update_base_embed(
     return "posted"
 
 
+async def post_password_embed(guild: discord.Guild, info: BaseInfo, actor_name: str) -> None:
+    try:
+        channel = await get_messageable_channel(guild, config.daily_password_channel_id)
+        await channel.send(embed=build_password_embed(info, actor_name))
+    except Exception:
+        logger.warning("Could not post the party password to channel %s", config.daily_password_channel_id, exc_info=True)
+
+
 async def send_welcome(member: discord.Member) -> None:
     if not config.welcome_channel_id:
         logger.warning("WELCOME_CHANNEL_ID is not set; cannot send welcome message.")
@@ -859,6 +881,8 @@ async def handle_base_update(guild: discord.Guild, actor: discord.Member, action
     save_base_info(info)
     operation = await post_or_update_base_embed(guild, info)
     await bot_sync.record_base_info(asdict(info), actor.id, "/website base-info", operation, previous)
+    if "party_password" in action["payload"] and info.party_password != previous["party_password"]:
+        await post_password_embed(guild, info, actor.display_name)
 
 
 STEAM_ID = re.compile(r"\b\d{17}\b")
@@ -1650,7 +1674,7 @@ async def base(interaction: discord.Interaction) -> None:
 @bot.tree.command(name="updatebase", description="Update the Phoenix Order base information embed.", guild=COMMAND_GUILD)
 @app_commands.describe(
     party_name="New party name to show on the base information embed.",
-    party_password="New party password to show on the base information embed.",
+    party_password="New party password; posted to the daily password channel.",
     base_location="New base location to show on the base information embed.",
 )
 @app_commands.checks.has_permissions(manage_guild=True)
@@ -1693,6 +1717,8 @@ async def updatebase(
 
     if bot_sync:
         await bot_sync.record_base_info(asdict(info), interaction.user.id, "/updatebase", action, previous_info)
+    if party_password is not None and info.party_password != previous_info["party_password"]:
+        await post_password_embed(interaction.guild, info, interaction.user.display_name)
 
     if action == "updated":
         message = "Phoenix Order base information updated."

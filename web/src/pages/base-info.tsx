@@ -93,7 +93,6 @@ export function BaseInfoPage({ canEdit = false }: { canEdit?: boolean }) {
               </Group>
               <Title order={3}>{info.party_name}</Title>
               <SimpleGrid cols={{ base: 1, xs: 2, md: 4 }} spacing="md">
-                <Value label="Party password">{info.party_password}</Value>
                 <Value label="Base location">{info.base_location}</Value>
                 <Value label="Last updated by">{info.updated_by || 'Phoenix Order Bot'}</Value>
                 <Value label="Last update">{info.updated_at ? date(info.updated_at) : 'Unknown'}</Value>
@@ -109,7 +108,7 @@ export function BaseInfoPage({ canEdit = false }: { canEdit?: boolean }) {
                 <Stack gap="sm">
                   <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="sm">
                     <TextInput label="Party name" required value={form.party_name} onChange={field('party_name')} />
-                    <TextInput label="Party password" required value={form.party_password} onChange={field('party_password')} />
+                    <TextInput label="Party password" required description="Posted to the daily password channel when it changes; not shown in the base embed." value={form.party_password} onChange={field('party_password')} />
                     <TextInput label="Base location" required value={form.base_location} onChange={field('base_location')} />
                   </SimpleGrid>
                   <Textarea

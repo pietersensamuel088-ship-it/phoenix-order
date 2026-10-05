@@ -15,6 +15,11 @@ describe('turf scoreboard', () => {
     expect(b.find(p => p.player === 'Foe')).toMatchObject({ kills: 1, deaths: 2, kd: 0.5, wars: 2, ours: false });
     expect(b.find(p => p.player === 'X')).toBeUndefined();
   });
+  it('ranks equal kills by better K/D first', () => {
+    const tie = [{ war: true, territory: 'A', start: '1', won: 0, lost: 0, kills: [
+      { killer: 'P', victim: 'Q' }, { killer: 'Q', victim: 'P' }, { killer: 'Q', victim: 'R' }, { killer: 'P', victim: 'R' }, { killer: 'R', victim: 'Q' }] }];
+    expect(buildLeaderboard(tie).map(p => p.player).slice(0, 2)).toEqual(['P', 'Q']);
+  });
   it('summarises wars', () => {
     expect(turfSummary(fights)).toEqual({ wars: 2, our_kills: 3, our_deaths: 1, kd: 3, wins: 1, losses: 0 });
   });

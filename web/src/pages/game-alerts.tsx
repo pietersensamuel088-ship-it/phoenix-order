@@ -37,7 +37,7 @@ export function buildLeaderboard(fights: Row[], ourNames: string[] = []) {
   }));
   return [...map.values()]
     .map(({ wars, ...p }) => ({ ...p, kd: kd(p.kills, p.deaths), wars: wars.size }))
-    .sort((a, b) => b.kills - a.kills || a.kd - b.kd);
+    .sort((a, b) => b.kills - a.kills || b.kd - a.kd);
 }
 
 export function turfSummary(fights: Row[]) {

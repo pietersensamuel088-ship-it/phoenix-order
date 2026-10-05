@@ -229,6 +229,7 @@ class PayoutRound(Base):
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     tax_rate: Mapped[int] = mapped_column(Integer, default=0)
     copied_amount: Mapped[int | None] = mapped_column(Integer)  # the /give amount copied to clipboard
+    re_read_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # when tray was asked to re-read entire log
 
 
 class PayoutWithdrawal(Base):

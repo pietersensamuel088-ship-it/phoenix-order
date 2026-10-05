@@ -685,6 +685,7 @@ async def get_payout_round(request: Request, user: dict=Depends(member_user), db
         "id":row.id,
         "tax_rate":row.tax_rate,
         "copied_amount":row.copied_amount,
+        "re_read_requested_at":int(row.re_read_requested_at.timestamp()*1000) if row.re_read_requested_at else None,
         "withdrawals":[{"ts":int(w.withdrawn_at.timestamp()*1000),"amount":w.amount,"src":w.source} for w in withdrawals],
         "payments":[{"ts":int(p.matched_at.timestamp()*1000),"name":p.payer_name,"amount":p.amount} for p in payments],
         "tray_active":_is_tray_active(member)
@@ -709,6 +710,17 @@ async def close_payout_round(request: Request, user: dict=Depends(member_user), 
         "withdrawals":[{"ts":int(w.withdrawn_at.timestamp()*1000),"amount":w.amount,"src":w.source} for w in withdrawals],
         "payments":[{"ts":int(p.matched_at.timestamp()*1000),"name":p.payer_name,"amount":p.amount} for p in payments]
     }
+
+@app.post("/api/member/payout-round/request-re-read")
+@limiter.limit("10/minute")
+async def request_re_read(request: Request, user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    """Request the tray to re-read the entire console.log."""
+    member_id=user["id"]
+    row=await db.scalar(select(PayoutRound).where(PayoutRound.member_id==member_id,PayoutRound.closed_at.is_(None)))
+    if not row: raise HTTPException(404,"No open payout round")
+    row.re_read_requested_at=datetime.now(timezone.utc)
+    await db.commit()
+    return {"re_read_requested_at":int(row.re_read_requested_at.timestamp()*1000)}
 
 
 @app.get("/api/game-alerts/overview")

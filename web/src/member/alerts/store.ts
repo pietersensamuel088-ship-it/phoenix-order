@@ -321,14 +321,14 @@ export async function loadPayoutRound() {
     if (trayActive) {
       // Tray is active: use server state
       if (data && data.id) {
-        set({ round: { withdrawals: data.withdrawals || [], payouts: data.payments || [], copiedAmount: data.copied_amount } });
+        set({ round: { withdrawals: data.withdrawals || [], payouts: data.payments || [], copiedAmount: data.copied_amount, tray_active: true } });
       } else {
-        set({ round: emptyRound() });
+        set({ round: { ...emptyRound(), tray_active: true } });
       }
     } else {
       // Tray is inactive: use localStorage fallback
       const saved = loadSaved();
-      set({ round: saved.round });
+      set({ round: { ...saved.round, tray_active: false } });
     }
   } catch { /* keep the last round */ }
 }
@@ -540,6 +540,15 @@ export async function resetRound() {
     log('system', `Could not close the payout round: ${(e as Error).message}`);
   }
   log('system', 'Payout round reset.');
+}
+
+export async function requestPayoutReRead() {
+  try {
+    await api('/member/payout-round/request-re-read', { method: 'POST' });
+    log('system', 'Re-read requested — tray will re-read the entire console.log');
+  } catch (e) {
+    log('system', `Could not request re-read: ${(e as Error).message}`);
+  }
 }
 
 /** Test helper: back to a clean, disconnected state. */

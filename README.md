@@ -152,6 +152,16 @@ Payouts are now tracked server-side, replacing browser localStorage. The tray fo
 **Close round:** `POST /api/member/payout-round/close`
 - Saves the round to history; next open creates a new round
 
+**Request re-read:** `POST /api/member/payout-round/request-re-read`
+- Sets a flag on the current payout round asking the tray to re-read the entire console.log
+- Response: `{ "re_read_requested_at": 1730000000000 }`
+- **Tray contract:**
+  1. Poll `GET /api/member/payout-round` (existing endpoint)
+  2. If `re_read_requested_at` is set and not null, re-read entire `console.log` file from offset 0
+  3. Send all lines to `/api/member/console-ingest` as usual (dedup_key + age check prevent double-counting)
+  4. After re-read completes, call `POST /api/member/payout-round/request-re-read` again to acknowledge (sets timestamp to now, marking completion)
+  5. Server clears flag when acknowledged within a grace period
+
 ### CONSOLE_RULES Versioning
 
 If you add new line types (e.g., a new event format from a mod), update `CONSOLE_RULES` in `backend/app/game_alerts.py`. The hash changes automatically; the server sends the new version in every `/api/member/console-ingest` response. Tray clients cache rules and refetch when version changes.

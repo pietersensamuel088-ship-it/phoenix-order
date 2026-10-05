@@ -41,7 +41,7 @@ async def test_console_heartbeat_rate_limit(client, db, staff_setup):
 async def test_console_heartbeat_success(client, db, staff_setup):
     h = await pair(client)
     r = await client.post(HB, json=OK, headers=h)
-    assert r.status_code == 200 and r.json() == {"ok": True}
+    assert r.status_code == 200 and r.json() == {"ok": True, "re_read": False}
     db.expire_all()
     m = await db.get(Member, 3)
     assert (m.last_state, m.gmod_running, m.app_version) == ("connected", True, "1.0.0")
@@ -104,3 +104,26 @@ async def test_console_revoke_token_clears_has_token(client, db, staff_setup):
     await client.delete("/api/member/console-token")
     s = (await client.get("/api/member/console-status")).json()
     assert s["has_token"] is False and s["state"] == "connected" and s["app_version"] == "1.0.0" and s["last_seen_at"]
+
+
+async def test_heartbeat_re_read_flag(client, db, staff_setup):
+    h = await pair(client)
+    login(client, 3)
+    assert (await client.post("/api/member/payout-round/open")).status_code == 200
+    assert (await client.post("/api/member/payout-round/request-re-read")).status_code == 200
+    assert (await client.post("/api/member/payout-round/close")).status_code == 200  # flag survives round close
+    for _ in range(2):  # stays true until acked (tray restart safe)
+        assert (await client.post(HB, json=OK, headers=h)).json()["re_read"] is True
+    assert (await client.post(HB, json={**OK, "re_read_done": True}, headers=h)).json()["re_read"] is False
+    assert (await client.post(HB, json={**OK, "re_read_done": True}, headers=h)).json()["re_read"] is False  # idempotent
+    assert (await client.post(HB, json=OK, headers=h)).json()["re_read"] is False
+
+
+async def test_history_lines_skip_payout_round(client, db, staff_setup):
+    h = await pair(client)
+    now = int(datetime.now(timezone.utc).timestamp())
+    body = {"sent_at": now, "rules_version": "x", "lines": [{"at": now - 3600, "text": "[Printer] You withdrew $25,000"}]}
+    r = await client.post("/api/member/console-ingest", json=body, headers=h)
+    assert r.json()["saved"] == 0
+    login(client, 3)
+    assert "withdrawals" not in (await client.get("/api/member/payout-round")).json()

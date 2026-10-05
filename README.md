@@ -186,12 +186,11 @@ Payouts are now tracked server-side, replacing browser localStorage. The tray fo
 **Request re-read:** `POST /api/member/payout-round/request-re-read`
 - Sets a flag on the current payout round asking the tray to re-read the entire console.log
 - Response: `{ "re_read_requested_at": 1730000000000 }`
-- **Tray contract:**
-  1. Poll `GET /api/member/payout-round` (existing endpoint)
-  2. If `re_read_requested_at` is set and not null, re-read entire `console.log` file from offset 0
-  3. Send all lines to `/api/member/console-ingest` as usual (dedup_key + age check prevent double-counting)
-  4. After re-read completes, call `POST /api/member/payout-round/request-re-read` again to acknowledge (sets timestamp to now, marking completion)
-  5. Server clears flag when acknowledged within a grace period
+- **Tray contract** (tray holds a Bearer console token, so the flag rides the heartbeat, not the cookie-auth payout-round route):
+  1. `POST /api/member/console-heartbeat` returns `{ "ok": true, "re_read": bool }`
+  2. When `re_read: true`, tray resets its log offset to 0 and re-reads the entire file in 1MB / 500-line chunks, posting to `/api/member/console-ingest` as usual
+  3. When done, tray sends `re_read_done: true` in its next heartbeat body; server clears the flag (idempotent, flag persists until acked so it survives tray restarts and round close)
+- **History lines** (older than the 60s live window) are stored but not posted to Discord, and not counted in the current payout round.
 
 ### CONSOLE_RULES Versioning
 
@@ -203,7 +202,7 @@ The Python tray already implements:
 - **Tailer**: detects file reset (offset > size), reads new lines, handles UTF-8 boundaries
 - **Sender**: batches lines, includes `at` timestamp per line, retries with exponential backoff (2–60 sec)
 - **Filtering**: downloads rules from server, only sends lines matching patterns (case-sensitive)
-- **Offset commit**: saves file position to server via `/member/log-cursor` after batch succeeds, auto-backfills on reconnect
+- **Offset commit**: saves file position to server via `GET/PUT /api/member/log-cursor` after batch succeeds, auto-backfills on reconnect
 
 ### .NET Tray (`tray-dotnet/`, being implemented)
 
@@ -214,7 +213,7 @@ The .NET rewrite must implement the same contract:
 4. Filter lines by substring match (case-sensitive)
 5. Batch lines and POST to `/api/member/console-ingest`
 6. Include `at` (line read time, unix seconds) and `sent_at` (current time when posting, unix seconds)
-7. Commit file offset to server via `/member/log-cursor` after successful batch
+7. Commit file offset to server via `PUT /api/member/log-cursor` after successful batch
 8. Retry failed batches with exponential backoff
 9. Re-fetch rules when server version changes
 10. Handle 401 (re-pair) and 422 (dropped batch) without retry

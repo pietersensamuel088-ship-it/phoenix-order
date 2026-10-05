@@ -370,6 +370,7 @@ async def store_game_alert(db: AsyncSession, kind: str, info: dict, reporter: in
     """
     # Handle withdrawals and payments: store in payout round tables
     if kind in ("withdrawal", "payment"):
+        if at: return {"id":0,"ignored":True}  # history line (re-read): never counted in the open round
         now=at or datetime.now(timezone.utc)
         round_row=await db.scalar(select(PayoutRound).where(PayoutRound.member_id==reporter,PayoutRound.closed_at.is_(None)))
         if not round_row:
@@ -518,13 +519,18 @@ class ConsoleHeartbeat(BaseModel):
     app_version: str = Field(max_length=50)
     state: Literal["waiting","connected","error","paused"]
     gmod_running: StrictBool
+    re_read_done: StrictBool = False  # tray finished a requested re-read: clears the flag
 
 @app.post("/api/member/console-heartbeat")
 @limiter.limit("6/minute")
 async def console_heartbeat(request: Request, data: ConsoleHeartbeat, member: Member=Depends(console_member), db: AsyncSession=Depends(get_session)):
     member.last_seen_at=datetime.now(timezone.utc); member.last_state=data.state; member.gmod_running=data.gmod_running; member.app_version=data.app_version
+    pending=(await db.scalars(select(PayoutRound).where(PayoutRound.member_id==member.discord_id,PayoutRound.re_read_requested_at.is_not(None)))).all()  # open or closed round: the flag survives a round close
+    if data.re_read_done:
+        for r in pending: r.re_read_requested_at=None
+        pending=[]
     await db.commit()
-    return {"ok":True}
+    return {"ok":True,"re_read":bool(pending)}
 
 @app.post("/api/member/console-test")
 @limiter.limit("10/minute")
@@ -679,7 +685,8 @@ async def recent_game_alerts(user: dict=Depends(member_user), db: AsyncSession=D
 def _is_tray_active(member: Member) -> bool:
     """Check if tray was active in the last 5 minutes."""
     if not member.last_ingest_at: return False
-    return (datetime.now(timezone.utc) - member.last_ingest_at).total_seconds() < 300
+    seen=member.last_ingest_at if member.last_ingest_at.tzinfo else member.last_ingest_at.replace(tzinfo=timezone.utc)  # sqlite drops tz
+    return (datetime.now(timezone.utc) - seen).total_seconds() < 300
 
 class PayoutAmountRequest(BaseModel):
     amount: int = Field(ge=0)

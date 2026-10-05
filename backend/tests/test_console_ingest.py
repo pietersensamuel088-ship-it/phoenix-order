@@ -211,3 +211,68 @@ def test_tray_dotnet_built_in_rules_match_the_server_rules():
     src = (Path(__file__).resolve().parents[2] / "tray-dotnet" / "PhoenixTray" / "Core" / "Filtering.cs").read_text(encoding="utf-8")
     missing = [r for r in game_alerts.CONSOLE_RULES if f'"{r}"' not in src]
     assert not missing, f"add these to DefaultContains in Filtering.cs: {missing}"
+
+
+# --- event log ---------------------------------------------------------------------------------
+from backend.app.models import EventLog  # noqa: E402
+from .test_game_alerts import END, LOCK, START, join, leave  # noqa: E402
+
+EVENTS = "/api/member/events/recent"
+
+
+async def event_rows(db):
+    db.expire_all()
+    return [(r.kind, r.event_name, r.player) for r in (await db.scalars(select(EventLog).order_by(EventLog.id))).all()]
+
+
+async def test_bearer_and_cookie_ingest_give_identical_event_rows(client, db, staff_setup):
+    h = await pair(client)
+    lines = [START, join("Hålet"), LOCK, leave("Hålet"), END]
+    assert (await client.post(URL, json=body(*lines), headers=h)).json()["saved"] == 5
+    bearer = await event_rows(db)
+    await db.execute(EventLog.__table__.delete()); await db.commit()
+    login(client, 3)
+    assert (await client.post("/api/member/log-ingest", json=body(*lines))).json()["saved"] == 5
+    assert await event_rows(db) == bearer == [("event_start", "Wall FFA", None), ("event_join", None, "Hålet"), ("event_locked", None, None),
+                                              ("event_leave", None, "Hålet"), ("event_end", "Wall FFA", None)]
+    assert await rows(db) == []  # never in game_alerts
+
+
+async def test_two_reporters_same_event_line_is_one_row(client, db, staff_setup):
+    h = await pair(client, 3)
+    assert (await client.post(URL, json=body(leave("Lung")), headers=h)).json()["dup"] == 0
+    h2 = await pair(client, 2)
+    assert (await client.post(URL, json=body(leave("Lung")), headers=h2)).json()["dup"] == 1
+    assert await event_rows(db) == [("event_leave", None, "Lung")]
+
+
+async def test_history_event_lines_dedup_against_live_rows(client, db, staff_setup):
+    h = await pair(client)
+    await client.post(URL, json=body(leave("Lung")), headers=h)
+    old = (leave("Lung"), int(time.time()) - 300)  # read later: estimated time, merges within HISTORY_SLACK
+    assert (await client.post(URL, json=body(old), headers=h)).json()["dup"] == 1
+    assert len(await event_rows(db)) == 1
+
+
+async def test_events_recent_needs_cookie_and_has_shape(client, db, staff_setup):
+    h = await pair(client)
+    assert (await client.get(EVENTS, headers=h)).status_code == 401
+    assert (await client.get(EVENTS)).status_code == 401
+    login(client, 3)
+    assert (await client.get(EVENTS)).json() == []
+    await client.post("/api/member/log-ingest", json=body(START, join("Lung"), LOCK, leave("Lung")))
+    [e] = (await client.get(EVENTS)).json()
+    assert {"name", "started_at", "locked_at", "ended_at", "joined", "left", "joined_count", "left_after_lock_count"} <= set(e)
+    assert e["name"] == "Wall FFA" and e["ended_at"] is None and e["left"][0]["player"] == "Lung"
+
+
+async def test_replay_real_event_sequence(client, db, staff_setup):
+    h = await pair(client)
+    leavers = ["PopaOG", "CARL G", "Lung", "the wunk", "Hålet", "HewoStoopid", "Nils pyssling", "Spooky Angry Buffguy"]
+    seq = [START] + [join(n) for n in ("Nils pyssling", "the wunk", "nettspend", "Hålet")] + [LOCK] + [leave(n) for n in leavers] + [END]
+    assert (await client.post(URL, json=body(*seq), headers=h)).json()["saved"] == len(seq)
+    login(client, 3)
+    [e] = (await client.get(EVENTS)).json()
+    assert e["name"] == "Wall FFA" and e["locked_at"] and e["ended_at"]
+    assert e["joined_count"] == 4 and [x["player"] for x in e["left"]] == leavers and e["left_after_lock_count"] == 8
+    assert all(x["after_lock"] for x in e["left"])

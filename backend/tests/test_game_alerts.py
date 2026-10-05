@@ -493,3 +493,55 @@ def test_parse_payment():
 def test_parse_tip():
     assert parse_line("[DarkRP] You have donated $5000 to Alice!") == {"kind": "payment", "info": {"name": "Alice", "amount": 5000, "tip": True}}
     assert parse_line("[DarkRP] You have donated $5000 to Alice!!!") == {"kind": "payment", "info": {"name": "Alice", "amount": 5000, "tip": True}}
+
+
+# --- event log (real lines from console.log) ---------------------------------------------------
+EV = "{blue MUTINY Events |} "
+START = EV + "{green Wall FFA} is on! Type {yellow !event} to join."
+LOCK = EV + "Event joins are now {red locked}."
+END = EV + "{green Wall FFA} has ended. Thanks for playing!"
+join = lambda n: EV + "{yellow " + n + "} joined the event!"
+leave = lambda n: EV + "{yellow " + n + "} left the event."
+
+
+def test_event_lines_parse_with_unicode_and_spaces():
+    assert parse_line(START) == {"kind": "event_start", "info": {"name": "Wall FFA"}}
+    assert parse_line(LOCK) == {"kind": "event_locked", "info": {}}
+    assert parse_line(END) == {"kind": "event_end", "info": {"name": "Wall FFA"}}
+    assert parse_line(join("Nils pyssling"))["info"] == {"player": "Nils pyssling"}
+    assert parse_line(leave("Hålet")) == {"kind": "event_leave", "info": {"player": "Hålet"}}
+    assert parse_line(leave("Spooky Angry Buffguy"))["info"] == {"player": "Spooky Angry Buffguy"}
+
+
+def test_uncoloured_event_lines_parse():
+    assert parse_line("MUTINY Events | Wall FFA is on! Type !event to join.")["info"] == {"name": "Wall FFA"}
+    assert parse_line("MUTINY Events | Lung left the event.") == {"kind": "event_leave", "info": {"player": "Lung"}}
+    assert parse_line("MUTINY Events | Event joins are now locked.")["kind"] == "event_locked"
+
+
+def test_event_noise_and_chat_spoofs_are_ignored():
+    assert parse_line(EV + "{yellow Bob Williams} gave everyone {green Middle-Finger}.") is None
+    assert parse_line("{yellow Party Chat |} {yellow Troll}: {blue MUTINY Events |} {yellow Lung} left the event.") is None
+    assert parse_line("{yellow Troll}: Lung left the event.") is None
+
+
+def test_event_dedup_keys_and_summaries():
+    from backend.app.game_alerts import dedup_key, summary
+    assert dedup_key("event_leave", {"player": "Lung"}, 1) == dedup_key("event_leave", {"player": "LUNG"}, 2) != dedup_key("event_join", {"player": "Lung"}, 1)
+    assert dedup_key("event_start", {"name": "Wall FFA"}, 1) != dedup_key("event_end", {"name": "Wall FFA"}, 1)
+    assert [summary("event_start", {"name": "Wall FFA"}), summary("event_join", {"player": "Lung"}), summary("event_leave", {"player": "Lung"}),
+            summary("event_locked", {}), summary("event_end", {"name": "Wall FFA"})] == [
+        "Wall FFA started", "Lung joined the event", "Lung left the event", "Joining is now locked", "Wall FFA ended"]
+
+
+def test_event_sessions_group_and_split_leaves_at_the_lock():
+    from backend.app.game_alerts import event_sessions
+    t = datetime(2026, 1, 1, 12, tzinfo=UTC)
+    r = lambda kind, s, name=None, player=None: {"kind": kind, "event_name": name, "player": player, "at": t + timedelta(seconds=s)}
+    [s] = event_sessions([r("event_start", 0, "Wall FFA"), r("event_start", 20, "Wall FFA"), r("event_join", 5, player="A"), r("event_leave", 10, player="A"),
+                          r("event_locked", 30), r("event_locked", 40), r("event_leave", 90, player="B"), r("event_end", 100, "Wall FFA")])
+    assert s["name"] == "Wall FFA" and s["locked_at"] == t + timedelta(seconds=30) and s["ended_at"] == t + timedelta(seconds=100)
+    assert [(x["player"], x["after_lock"], x["seconds_after_lock"]) for x in s["left"]] == [("A", False, None), ("B", True, 60)]
+    assert (s["joined_count"], s["left_after_lock_count"]) == (1, 1)
+    two = event_sessions([r("event_start", 0, "One"), r("event_end", 10, "One"), r("event_start", 20, "Two")])
+    assert [x["name"] for x in two] == ["Two", "One"] and two[0]["ended_at"] is None

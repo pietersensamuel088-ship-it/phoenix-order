@@ -20,7 +20,7 @@ from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 from slowapi.util import get_remote_address
-from sqlalchemy import func, or_, select, text, update
+from sqlalchemy import delete, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import undefer
@@ -29,7 +29,7 @@ from .db import get_session
 from .permissions import granted_by_discord
 from . import game_alerts, meetings
 from .channels import ANNOUNCEMENT_KEYS, CHANNEL_KEYS, CHANNEL_SETTINGS
-from .models import ActionStatus, Announcement, AuditLog, Blacklist, DiscordRole, GameAlert, Loa, ManagedAction, Member, PayoutRound, PayoutWithdrawal, PayoutPayment, Rank, MeetingForm, Setting, TempPartyGrant, Ticket, Wheel
+from .models import ActionStatus, Announcement, AuditLog, Blacklist, DiscordRole, EventLog, GameAlert, Loa, ManagedAction, Member, PayoutRound, PayoutWithdrawal, PayoutPayment, Rank, MeetingForm, Setting, TempPartyGrant, Ticket, Wheel
 
 cfg = settings(); serializer = URLSafeTimedSerializer(cfg.session_secret, salt="phoenix-session")
 def hash_token(token: str) -> str: return hashlib.sha256(token.encode()).hexdigest()
@@ -436,8 +436,32 @@ async def store_kill(db: AsyncSession, info: dict, reporter: int, at: datetime |
     return result
 
 async def store_event(db: AsyncSession, kind: str, info: dict, reporter: int, at: datetime | None=None) -> dict:
-    """Kills go through the raid filter, everything else is merged by store_game_alert."""
+    """Kills go through the raid filter, event lines go to event_log, everything else is merged by store_game_alert."""
+    if kind.startswith("event_"): return await store_event_log(db,kind,info,reporter,at)
     return await (store_kill(db,info,reporter,at) if kind=="kill" else store_game_alert(db,kind,info,reporter,at))
+
+EVENT_KEEP=timedelta(days=30)
+async def store_event_log(db: AsyncSession, kind: str, info: dict, reporter: int, at: datetime | None=None) -> dict:
+    """Save an event line unless the same one was seen moments ago (any reporter); prunes rows older than EVENT_KEEP."""
+    key=game_alerts.dedup_key(kind,info,reporter)
+    if db.bind.dialect.name=="postgresql": await db.execute(text("select pg_advisory_xact_lock(hashtext(:key))"),{"key":key})
+    now=at or datetime.now(timezone.utc)
+    window=timedelta(seconds=game_alerts.EVENT_WINDOW)
+    if at: window=max(window,game_alerts.HISTORY_SLACK)
+    existing=await db.scalar(select(EventLog.id).where(EventLog.dedup_key==key,EventLog.at>=now-window,EventLog.at<=now+(window if at else timedelta(0))).limit(1))
+    if existing: return {"id":existing,"duplicate":True}
+    await db.execute(delete(EventLog).where(EventLog.at<datetime.now(timezone.utc)-EVENT_KEEP))
+    row=EventLog(kind=kind,event_name=info.get("name"),player=info.get("player"),dedup_key=key,at=now,reporter_id=reporter)
+    db.add(row); await db.commit()
+    return {"id":row.id,"duplicate":False}
+
+@app.get("/api/member/events/recent")
+@limiter.limit("30/minute")
+async def recent_events(request: Request, limit: int=5, user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    rows=(await db.scalars(select(EventLog).where(EventLog.at>=datetime.now(timezone.utc)-EVENT_KEEP).order_by(EventLog.at,EventLog.id))).all()
+    utc=lambda d: d if d.tzinfo else d.replace(tzinfo=timezone.utc)  # sqlite drops tz
+    sessions=game_alerts.event_sessions([{"kind":r.kind,"event_name":r.event_name,"player":r.player,"at":utc(r.at)} for r in rows])[:max(1,min(limit,20))]
+    return sessions
 
 @app.post("/api/member/game-alerts")
 @limiter.limit("60/minute")

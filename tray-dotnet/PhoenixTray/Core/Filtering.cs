@@ -8,6 +8,7 @@ public static class Filtering
     {
         "was tripped by", "Your gang territory", "TURF WAR", "won the turf battle", " killed ", "PO_SIT_TAKEN",
         "[Printer]", "[DarkRP] +", "[DarkRP] You gave", "[DarkRP] You have donated",
+        "joined the event", "left the event", "Event joins are now", "Thanks for playing", " is on! Type",
     };
 
     public static bool Matches(string line, Rules? rules)

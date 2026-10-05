@@ -99,6 +99,16 @@ def flatten(data) -> dict:
 def change_lines(old, new) -> list[str]:
     old, new = flatten(old), flatten(new)
     lines: list[str] = []
+    # The party password is posted to its own channel only; never print it in audit embeds.
+    secret = "party_password"
+    if secret in old or secret in new:
+        if old and new:
+            if old.get(secret) != new.get(secret):
+                lines.append(f"**{label(secret)}:** changed")
+        else:
+            lines.append(f"**{label(secret)}:** hidden")
+        old.pop(secret, None)
+        new.pop(secret, None)
     # Promote / demote: the rank roles that were replaced, and the new rank.
     if isinstance(old.get("roles"), list) and "role" in new:
         previous = " ".join(f"<@&{r}>" for r in old.pop("roles")) or "no rank"

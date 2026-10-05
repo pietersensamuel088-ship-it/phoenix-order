@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
-  ActionIcon, Alert, Badge, Box, Button, Code, Group, List, NumberInput, Paper, ScrollArea, SegmentedControl, SimpleGrid, Slider,
+  Accordion, ActionIcon, Alert, Badge, Box, Button, Code, Group, List, NumberInput, Paper, ScrollArea, SegmentedControl, SimpleGrid, Slider,
   Stack, Stepper, Switch, Tabs, Text, TextInput, Title,
 } from '@mantine/core';
 import {
@@ -213,7 +213,7 @@ function TurfFights() {
     <Stack gap="xs">
       {fights.map(f => {
         const live = Date.now() - f.last <= 5 * 60 * 1000;
-        return <Group key={f.start} justify="space-between" wrap="nowrap">
+        return <Group key={`${f.name}:${f.start}`} justify="space-between" wrap="nowrap">
           <Group gap="sm" wrap="nowrap">
             <Text fw={700}>{f.name}</Text>
             {live && <Badge size="xs" color="red" variant="filled">live</Badge>}
@@ -467,10 +467,22 @@ const feedBadge: Record<FeedItem['module'], { label: string; color: string }> = 
   ...moduleInfo, raid: { label: 'Raid kill', color: 'red' }, sit: { label: 'Sit', color: 'violet' }, system: { label: 'System', color: 'gray' },
 };
 
+const ACTIVITY_KEY = 'po.alerts.activityOpen';
+function activityOpen() {
+  try { return localStorage.getItem(ACTIVITY_KEY) !== '0'; } catch { return true; }
+}
+
 function ActivityFeed() {
   const feed = useAlerts().feed;
-  return <Paper p="md" radius="md" mt="md">
-    <Text size="xs" c="dimmed" tt="uppercase" mb="sm" style={{ letterSpacing: 1 }}>Activity</Text>
+  const [open, setOpen] = useState(activityOpen);
+  const toggle = (v: string | null) => {
+    setOpen(!!v);
+    try { localStorage.setItem(ACTIVITY_KEY, v ? '1' : '0'); } catch { /* storage unavailable */ }
+  };
+  return <Accordion variant="contained" radius="md" mt="md" value={open ? 'activity' : null} onChange={toggle}>
+    <Accordion.Item value="activity">
+      <Accordion.Control>Activity</Accordion.Control>
+      <Accordion.Panel>
     {feed.length
       ? <ScrollArea.Autosize mah={260}>
         <Stack gap={4}>
@@ -482,7 +494,9 @@ function ActivityFeed() {
         </Stack>
       </ScrollArea.Autosize>
       : <Text size="sm" c="dimmed">Nothing yet. Connect your console.log to start.</Text>}
-  </Paper>;
+      </Accordion.Panel>
+    </Accordion.Item>
+  </Accordion>;
 }
 
 export function AlertsPage({ me, onChanged }: { me: Row; onChanged: () => void }) {

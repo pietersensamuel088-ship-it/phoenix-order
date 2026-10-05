@@ -136,3 +136,32 @@ def test_apply_channel_overrides_ignores_bad_values():
     finally:
         for field, value in original.items():
             object.__setattr__(bot.config, field, value)
+
+
+def test_base_embed_hides_password_and_password_embed_shows_it():
+    info = bot.BaseInfo(party_name="Party X", party_password="s3cret", base_location="Loc Y", updated_at="now")
+    base = bot.build_base_embed(info).description
+    assert "Party X" in base and "Loc Y" in base and "s3cret" not in base
+    embed = bot.build_password_embed(info, "Bob")
+    assert "s3cret" in embed.description and "Party X" in embed.description and "Bob" in embed.footer.text
+
+
+def test_daily_password_channel_defaults():
+    assert bot.CHANNEL_DEFAULTS["daily_password_channel_id"] == 1516016435850252294
+
+
+@pytest.mark.asyncio
+async def test_handle_base_update_posts_password_only_when_changed(monkeypatch):
+    sent = []
+    info = bot.BaseInfo(party_name="P", party_password="old", base_location="L")
+    monkeypatch.setattr(bot, "load_base_info", lambda: bot.BaseInfo(**vars(info)))
+    monkeypatch.setattr(bot, "save_base_info", lambda i: None)
+    async def fake_post(guild, i): return "updated"
+    async def fake_pw(guild, i, name): sent.append(i.party_password)
+    monkeypatch.setattr(bot, "post_or_update_base_embed", fake_post)
+    monkeypatch.setattr(bot, "post_password_embed", fake_pw)
+    monkeypatch.setattr(bot, "bot_sync", Recorder())
+    actor = SimpleNamespace(id=1, display_name="Bob")
+    for payload in ({"party_password": "old"}, {"party_name": "Q"}, {"party_password": "new"}):
+        await bot.handle_base_update(None, actor, {"payload": payload})
+    assert sent == ["new"]

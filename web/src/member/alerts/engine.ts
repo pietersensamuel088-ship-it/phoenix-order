@@ -17,7 +17,7 @@ export const SIT_BIND = `bind F9 "echo ${SIT_MARKER}"`;
 
 const SCANNER_RX = /Scanner (\d+) was tripped by (.+?) \((.+?)\)\.?/;
 // Our own territory under attack, or the server-wide turf war announcement.
-const TERRITORY_RX = /Your gang territory (.+?) is being captured!|TURF WAR\} started for \{green (.+?)\}/;
+const TERRITORY_RX = /Your gang territory (.+?) is being captured!|TURF WAR\}?\s+started for\s+(?:\{\w+\s+)?(.+?)(?:\}|[!.]|$)/;
 const PRINTER_RX = /\[Printer\]\s*You withdrew \$(\d+(?:,\d{3})*(?:\.\d+)?)/;
 const BOT_RX = /\[DarkRP\]\s*\+(\d[\d,]*(?:\.\d+)?)\$/;
 const PAYMENT_RX = /\[DarkRP\]\s*You gave\s+(.+?)\s+\$(\d[\d,]*(?:\.\d+)?)/;

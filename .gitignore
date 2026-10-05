@@ -10,3 +10,4 @@ backups/
 *.dump
 .pytest_cache/
 graphify-out/
+.claude/

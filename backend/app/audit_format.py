@@ -20,6 +20,10 @@ ACTIONS: dict[str, tuple[str, str, str]] = {
     "loa_updated": ("🗓️", "LOA updated", "loa"),
     "loa_ended": ("☀️", "LOA ended", "loa"),
     "member_loa_request": ("📨", "LOA requested by member", "loa"),
+    "temp_party_grant": ("⏳", "Temp party grant", "rank"),
+    "temp_party_revoke": ("⏱️", "Temp party revoke", "rank"),
+    "temp_party_granted": ("⏳", "Temp party member added", "rank"),
+    "temp_party_removed": ("⏱️", "Temp party member removed", "rank"),
     "base_updated": ("🏠", "Base information updated", "base"),
     "base_command": ("🏠", "Base information posted", "base"),
     "member_left": ("👋", "Member left the server", "member"),
@@ -39,6 +43,7 @@ ACTIONS: dict[str, tuple[str, str, str]] = {
     "meeting_form_pending": ("↩️", "Meeting form reset to pending", "meeting"),
     "meeting_reminder_sent": ("⏰", "Meeting reminders sent", "meeting"),
     "channels_updated": ("⚙️", "Discord channels changed", "system"),
+    "temp_party_settings_updated": ("⚙️", "Temp party max duration changed", "system"),
     "game_counters_reset": ("🔄", "Game alert counters reset", "system"),
     # queued website actions (used in "<action>_failed" when the bot could not carry them out)
     "blacklist": ("⛔", "Blacklist", "blacklist"), "blacklist_edit": ("✏️", "Blacklist edit", "blacklist"), "blacklist_remove": ("✅", "Blacklist removal", "blacklist"),

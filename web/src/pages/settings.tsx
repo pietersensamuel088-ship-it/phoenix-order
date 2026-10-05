@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { ActionIcon, Avatar, Badge, Box, Button, Code, Group, Paper, SimpleGrid, Stack, Switch, Text, Title, Tooltip } from '@mantine/core';
+import React, { useEffect, useState } from 'react';
+import { ActionIcon, Avatar, Badge, Box, Button, Code, Group, NumberInput, Paper, SimpleGrid, Stack, Switch, Text, Title, Tooltip } from '@mantine/core';
 import { LuSettings, LuShieldCheck } from 'react-icons/lu';
 import { api, Row } from '../api';
 import { confirmAction, notify } from '../ui';
@@ -47,6 +47,37 @@ function Value({ label, children }: { label: string; children: React.ReactNode }
     <Text size="xs" c="dimmed" tt="uppercase" style={{ letterSpacing: 1 }}>{label}</Text>
     <Text fw={700}>{children}</Text>
   </Box>;
+}
+
+function TempPartyCard() {
+  const [saved, setSaved] = useState<number>();
+  const [hours, setHours] = useState<number | string>(24);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api('/temp-party/settings').then((v: Row) => { setSaved(v.max_hours); setHours(v.max_hours); }).catch((e: any) => notify.error(e.message));
+  }, []);
+  const save = async () => {
+    setBusy(true);
+    try {
+      await api('/temp-party/settings', { method: 'PUT', body: JSON.stringify({ max_hours: Number(hours) }) });
+      setSaved(Number(hours));
+      notify.success(`Temp party max set to ${hours}h.`);
+    } catch (e: any) {
+      notify.error(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <Paper p="lg" radius="md">
+    <Stack gap="md">
+      <Eyebrow>Temporary party</Eyebrow>
+      <Text size="sm" c="dimmed">Longest temporary party membership a staff member can grant, in hours.</Text>
+      <Group gap="xs" align="flex-end">
+        <NumberInput label="Max hours" min={1} max={168} allowDecimal={false} w={160} value={hours} onChange={setHours} />
+        <Button color="ember" loading={busy} disabled={saved === undefined || Number(hours) === saved || !Number.isInteger(Number(hours)) || Number(hours) < 1 || Number(hours) > 168} onClick={save}>Save</Button>
+      </Group>
+    </Stack>
+  </Paper>;
 }
 
 export function SettingsPage({ me, stats, reload }: { me?: Row; stats?: Row; reload: () => void }) {
@@ -145,6 +176,7 @@ export function SettingsPage({ me, stats, reload }: { me?: Row; stats?: Row; rel
       </SimpleGrid>
 
       {isAdmin && <ChannelsCard />}
+      {isAdmin && <TempPartyCard />}
     </Stack>
 
     {modal === 'permissions' && <FormModal title="Clearance & permissions" close={() => setModal(undefined)}>

@@ -24,6 +24,7 @@ CHANNEL_SETTINGS: list[dict] = [
     {"key": "purge_log_channel_id", "group": "Logs", "label": "Purges", "description": "Channel purges with /purge."},
     {"key": "member_login_log_channel_id", "group": "Logs", "label": "Logins and LOA requests", "description": "Website logins and member LOA requests."},
     {"key": "ticket_log_channel_id", "group": "Logs", "label": "Tickets", "description": "New tickets, replies and status changes."},
+    {"key": "temp_party_log_channel_id", "group": "Logs", "label": "Temp party members", "description": "Temp party member grants and expirations."},
     {"key": "steam_link_log_channel_id", "group": "Logs", "label": "Steam links", "description": "Members linking their Steam account."},
     {"key": "steam_unlink_log_channel_id", "group": "Logs", "label": "Steam unlinks", "description": "Steam accounts unlinked by the member or by staff."},
 ]

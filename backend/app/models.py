@@ -1,6 +1,6 @@
 import enum
 from datetime import date, datetime
-from sqlalchemy import BigInteger, Boolean, Date, DateTime, ForeignKey, Integer, JSON, LargeBinary, String, Text, UniqueConstraint, func
+from sqlalchemy import BigInteger, Boolean, Date, DateTime, ForeignKey, Integer, JSON, LargeBinary, String, Text, UniqueConstraint, func, true
 from sqlalchemy.orm import DeclarativeBase, Mapped, deferred, mapped_column
 
 
@@ -233,8 +233,10 @@ class PayoutRound(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     tax_rate: Mapped[int] = mapped_column(Integer, default=0)
+    share: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())  # post a matched payment to Discord
     copied_amount: Mapped[int | None] = mapped_column(Integer)  # the /give amount copied to clipboard
     re_read_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # when tray was asked to re-read entire log
+    last_ignored_payment: Mapped[str | None] = mapped_column(String(400))  # JSON: the last payment that was not recorded and why (shown to the member)
 
 
 class PayoutWithdrawal(Base):
@@ -245,6 +247,7 @@ class PayoutWithdrawal(Base):
     source: Mapped[str] = mapped_column(String(16))  # 'printer' or 'bot'
     amount: Mapped[int] = mapped_column(Integer)
     withdrawn_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # set when a matching payment closed this collection
 
 
 class PayoutPayment(Base):
@@ -255,3 +258,4 @@ class PayoutPayment(Base):
     payer_name: Mapped[str] = mapped_column(String(100))
     amount: Mapped[int] = mapped_column(Integer)
     matched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    tax: Mapped[int] = mapped_column(Integer, default=0, server_default="0")  # the round's tax rate when matched

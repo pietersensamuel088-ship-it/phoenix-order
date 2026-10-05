@@ -104,7 +104,7 @@ Existing paired users keep working with no migration needed.
 
 ## Tray Protocol
 
-The tray app streams game console output to the server, replacing the browser's console.log file picker as the primary input source. The browser retains a fallback picker for backward compatibility.
+The tray app streams game console output to the server, replacing the browser's console.log file picker as the primary input source. The browser picker can also ingest; tray and browser feed the same server pipeline.
 
 ### Console Ingestion (`POST /api/member/console-ingest`)
 
@@ -146,23 +146,48 @@ The server parses each line and returns `{"kind": "...", "info": {...}}`:
   "saved": 3,
   "dup": 1,
   "ignored": 0,
-  "rules_version": "abc123def456"
+  "rules_version": "abc123def456",
+  "by_kind": {
+    "withdrawal": {"saved": 2, "dup": 0, "ignored": 0},
+    "payment": {"saved": 1, "dup": 1, "ignored": 0}
+  },
+  "events": [
+    {
+      "kind": "withdrawal",
+      "text": "Withdrew $500 from printer",
+      "status": "saved",
+      "info": {"amount": 500, "src": "printer"},
+      "at": 1730000000
+    }
+  ]
 }
 ```
 - `saved`: lines successfully stored as new events
 - `dup`: lines matching recent events (dedup window prevents double-posting)
 - `ignored`: lines that don't parse or are too old (>14 days)
 - `rules_version`: server's current version; if tray version is older, it should refetch rules
+- `by_kind`: per-kind counters
+- `events[]`: one `{kind, text, status, info, at}` per line. `status` is `saved`, `dup`, `ignored`, `history`, `old`, or `tray`. `text` is human-readable.
+
+**Browser route:** `POST /api/member/log-ingest` (cookie auth, not Bearer) is the browser's equivalent of `console-ingest`. Same request body, same response structure, plus `tray: bool` telling whether the tray is currently active.
+
+**Filter rules:** `GET /api/member/console-filter-rules` accepts both Bearer (tray) and cookie (browser) authentication. The browser uses these rules to filter console lines before sending; if the rules fetch fails, all lines are sent.
+
+#### Tray-wins rule
+
+When the tray is active (heartbeat within 90s and state "connected"), the browser picker can still parse and return events, but does not store them (status `tray`). This prevents double-counting when both are running.
+
+Dedup between the tray and picker is safe: server-side dedup keys ensure the same line is only stored once, even if sent twice.
 
 ### Payout Round State (server-owned)
 
 Payouts are now tracked server-side, replacing browser localStorage. The tray forwards withdrawal and payment console lines; the server manages payout round state.
 
-**Create/open round:** `POST /api/member/payout-round/open`
-- Response: `{ "id": 123, "tax_rate": 0 }`
+**Rounds open implicitly:** the first withdrawal, payment, or `set-amount` call creates a round. There is no separate "start" step. The tray and browser can both trigger withdrawals and payments; all are collected in one round.
 
 **Set copied /give amount:** `POST /api/member/payout-round/set-amount`
-- Body: `{ "amount": 50000 }`
+- Body: `{ "amount": int (>=1), "tax_rate": int (0-100), "share": bool }`
+- If no round is open, the server creates one.
 
 **Get round state:** `GET /api/member/payout-round`
 - Response:
@@ -181,7 +206,7 @@ Payouts are now tracked server-side, replacing browser localStorage. The tray fo
   ```
 
 **Close round:** `POST /api/member/payout-round/close`
-- Saves the round to history; next open creates a new round
+- Saves the round to history; the next withdrawal, payment, or `set-amount` creates a new round
 
 **Request re-read:** `POST /api/member/payout-round/request-re-read`
 - Sets a flag on the current payout round asking the tray to re-read the entire console.log
@@ -217,6 +242,14 @@ The .NET rewrite must implement the same contract:
 8. Retry failed batches with exponential backoff
 9. Re-fetch rules when server version changes
 10. Handle 401 (re-pair) and 422 (dropped batch) without retry
+
+### Voice Window (tray-dotnet only)
+
+- The tray app has a "Voice" context menu item that opens a small non-blocking window.
+- The Voice window shows human-readable events organized by category: Combat (kills), Rounds (payout round status), Withdrawals, Payments, Territory/Turf, Scanners, Sits, Other.
+- No raw logs or debug output, only parsed data from the server's pipeline (the `events[]` of each ingest response).
+- The window holds the latest 200 events and updates live while open.
+- Style: dark Phoenix theme, ember orange accents, single instance (re-opens if closed).
 
 ## Discord OAuth and permissions
 

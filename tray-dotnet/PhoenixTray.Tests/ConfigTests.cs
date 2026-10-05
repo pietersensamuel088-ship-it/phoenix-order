@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Xunit;
 
 namespace PhoenixTray.Tests;
@@ -16,15 +17,25 @@ public class ConfigTests
         var s = Store.Load<AppState>("state.json", d);
         Assert.Equal(42, s.Offset);
         Assert.Equal(123, s.GmodPid);
-        Assert.Equal(3, s.Rules!.Version);
+        Assert.Equal("3", s.Rules!.Version); // old numeric versions still load
         Assert.Equal(new[] { "TURF WAR" }, s.Rules.Contains);
         Assert.True(s.AutostartEnabledOnFirstRun);
         Store.Save(s, "state.json", d);
         var text = File.ReadAllText(Path.Combine(d, "state.json"));
         Assert.Contains("\"size_seen\":99", text);
         Assert.Contains("\"future\":1", text);
-        Assert.Contains("\"last_rules_version\":3", text);
+        Assert.Contains("\"last_rules_version\":\"3\"", text);
         Assert.False(File.Exists(Path.Combine(d, "state.json.tmp")));
+    }
+
+    [Fact]
+    public void Server_rules_response_with_a_hash_version_parses()
+    {
+        // the real production payload: the version is a hex hash string, not a number (a numeric type here dropped every rule fetch)
+        var r = JsonSerializer.Deserialize<Rules>("{\"version\":\"ecd6241516b1\",\"contains\":[\"was tripped by\",\"[Printer]\"]}",
+            new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower })!;
+        Assert.Equal("ecd6241516b1", r.Version);
+        Assert.Equal(new[] { "was tripped by", "[Printer]" }, r.Contains);
     }
 
     [Theory]

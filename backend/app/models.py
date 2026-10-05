@@ -236,6 +236,7 @@ class PayoutRound(Base):
     share: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())  # post a matched payment to Discord
     copied_amount: Mapped[int | None] = mapped_column(Integer)  # the /give amount copied to clipboard
     re_read_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # when tray was asked to re-read entire log
+    last_ignored_payment: Mapped[str | None] = mapped_column(String(400))  # JSON: the last payment that was not recorded and why (shown to the member)
 
 
 class PayoutWithdrawal(Base):
@@ -246,6 +247,7 @@ class PayoutWithdrawal(Base):
     source: Mapped[str] = mapped_column(String(16))  # 'printer' or 'bot'
     amount: Mapped[int] = mapped_column(Integer)
     withdrawn_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # set when a matching payment closed this collection
 
 
 class PayoutPayment(Base):

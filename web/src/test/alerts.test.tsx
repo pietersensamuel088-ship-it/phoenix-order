@@ -494,3 +494,50 @@ describe('TrayTokenCard download button', () => {
     await vi.waitFor(() => expect(clickSpy).toHaveBeenCalled());
   });
 });
+
+
+describe('payout round sync from the tray', () => {
+  beforeEach(() => { resetForTests(); api.mockReset(); });
+
+  it('shows the server round when the tray is active', async () => {
+    api.mockResolvedValue({ id: 1, tray_active: true, copied_amount: null, withdrawals: [{ ts: 1, amount: 25000, src: 'printer' }], payments: [] });
+    await syncPayoutRound();
+    const round = getAlertsState().round;
+    expect(round.withdrawals).toEqual([{ ts: 1, amount: 25000, src: 'printer' }]);
+    expect(round.tray_active).toBe(true);
+  });
+
+  it('shows an empty round when the server has none', async () => {
+    api.mockResolvedValue({ id: null, tray_active: false, withdrawals: [], payments: [] });
+    await syncPayoutRound();
+    expect(getAlertsState().round.withdrawals).toEqual([]);
+    expect(getAlertsState().round.tray_active).toBe(false);
+  });
+
+  it('keeps the last round when the request fails', async () => {
+    api.mockResolvedValueOnce({ id: 1, tray_active: true, withdrawals: [{ ts: 1, amount: 100, src: 'bot' }], payments: [] });
+    await syncPayoutRound();
+    api.mockRejectedValueOnce(new Error('offline'));
+    await syncPayoutRound();
+    expect(getAlertsState().round.withdrawals).toHaveLength(1);
+  });
+});
+
+describe('ignored payment notice', () => {
+  beforeEach(() => { resetForTests(); api.mockReset(); });
+
+  it('keeps the reason a payment was not recorded from the server round', async () => {
+    api.mockResolvedValue({ id: 1, tray_active: true, copied_amount: 2032541, withdrawals: [{ ts: 1, amount: 41228, src: 'printer' }], payments: [],
+      last_ignored_payment: { name: 'Kayn Phoenix', amount: 32983, reason: 'mismatch', expected: 2032541 } });
+    await syncPayoutRound();
+    expect(getAlertsState().round.ignored).toEqual({ name: 'Kayn Phoenix', amount: 32983, reason: 'mismatch', expected: 2032541 });
+  });
+
+  it('clears it when the server has none', async () => {
+    api.mockResolvedValueOnce({ id: 1, tray_active: true, withdrawals: [], payments: [], last_ignored_payment: { name: 'A', amount: 1, reason: 'no-copy', expected: null } });
+    await syncPayoutRound();
+    api.mockResolvedValueOnce({ id: 1, tray_active: true, withdrawals: [], payments: [], last_ignored_payment: null });
+    await syncPayoutRound();
+    expect(getAlertsState().round.ignored).toBeNull();
+  });
+});

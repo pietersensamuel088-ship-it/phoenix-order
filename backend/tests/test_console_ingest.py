@@ -203,3 +203,11 @@ async def test_download_serves_attachment(client, staff_setup, monkeypatch, tmp_
     r = await client.get(DL)
     assert r.status_code == 200 and r.content == b"MZfake"
     assert r.headers["content-disposition"].startswith("attachment")
+
+
+def test_tray_dotnet_built_in_rules_match_the_server_rules():
+    """The .NET tray ships a copy of CONSOLE_RULES as its fallback; keep it in sync (tray-dotnet/PhoenixTray/Core/Filtering.cs)."""
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[2] / "tray-dotnet" / "PhoenixTray" / "Core" / "Filtering.cs").read_text(encoding="utf-8")
+    missing = [r for r in game_alerts.CONSOLE_RULES if f'"{r}"' not in src]
+    assert not missing, f"add these to DefaultContains in Filtering.cs: {missing}"

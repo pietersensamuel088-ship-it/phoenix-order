@@ -121,14 +121,14 @@ public class TrayAppTests
             app.PostFn = (m, u, t, b) => (200, null, JsonNode.Parse("{\"version\":3,\"contains\":[\"A\"]}"));
             app.TestFn = (h, u, t) => { tested.Set(); return (true, "ok"); };
 
-            foreach (var item in app.Menu.Items.OfType<ToolStripMenuItem>().Where(i => i.Enabled && i.Text != "Quit" && i.Text != "Start with Windows" && i.Text != "Open log folder"))
+            foreach (var item in app.Menu.Items.OfType<ToolStripMenuItem>().Where(i => i.Enabled && i.Text != "Quit" && i.Text != "Start with Windows" && i.Text != "Open log folder" && i.Text != "Open debug log"))
                 item.PerformClick();
 
             Assert.True(tested.Wait(5000));
             Assert.Contains("http://localhost:1/member", opened);
             Assert.Contains("http://localhost:1/command-center", opened);
-            SpinWait.SpinUntil(() => app.St.LastRulesVersion == 3, 5000);
-            Assert.Equal(3, app.St.LastRulesVersion);
+            SpinWait.SpinUntil(() => app.St.LastRulesVersion == "3", 5000);
+            Assert.Equal("3", app.St.LastRulesVersion);
             app.PairForm?.Close();
             Assert.NotNull(app.VoiceForm); // "Voice" was clicked above
             app.VoiceForm!.Close();

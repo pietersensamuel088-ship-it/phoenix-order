@@ -2,6 +2,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Literal
 from urllib.parse import urlencode
 import hashlib
+import json
 import os
 import re
 import secrets
@@ -19,7 +20,7 @@ from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 from slowapi.util import get_remote_address
-from sqlalchemy import func, or_, select, text
+from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import undefer
@@ -387,12 +388,16 @@ async def store_game_alert(db: AsyncSession, kind: str, info: dict, reporter: in
         round_row,started=await open_round(db,reporter)
         if kind == "withdrawal":
             db.add(PayoutWithdrawal(round_id=round_row.id,source=info["src"],amount=info["amount"],withdrawn_at=now))
-        else:  # payment: only counted when it matches the copied amount
+        else:  # payment: only counts when it equals the copied /give amount
             if not (round_row.copied_amount and info["amount"] == round_row.copied_amount):
+                reason="mismatch" if round_row.copied_amount else "no-copy"
+                round_row.last_ignored_payment=json.dumps({"name":info["name"],"amount":info["amount"],"reason":reason,"expected":round_row.copied_amount,"ts":int(now.timestamp()*1000)})
                 await db.commit(); return {"id":0,"ignored":True,"reason":"No copied amount matches this payment","round_started":started}
             tax=round_row.tax_rate or 0; share=round_row.share
             db.add(PayoutPayment(round_id=round_row.id,payer_name=info["name"],amount=info["amount"],matched_at=now,tax=tax))
-            round_row.copied_amount=None  # reset after matching
+            # a recorded payment closes this player's collection: withdrawals and the copied amount reset, payouts stay
+            await db.execute(update(PayoutWithdrawal).where(PayoutWithdrawal.round_id==round_row.id,PayoutWithdrawal.settled_at.is_(None)).values(settled_at=now))
+            round_row.copied_amount=None; round_row.last_ignored_payment=None
             await db.commit()
             if share: await store_game_alert(db,"payout",{"name":info["name"],"amount":info["amount"],"tax":tax,"tip":info.get("tip",False)},reporter)
             return {"id":0,"duplicate":False,"round_started":started}
@@ -758,13 +763,14 @@ async def get_payout_round(request: Request, user: dict=Depends(member_user), db
     member=await db.get(Member,member_id)
     row=await db.scalar(select(PayoutRound).where(PayoutRound.member_id==member_id,PayoutRound.closed_at.is_(None)))
     if not row: return {"tray_active":_is_tray_active(member)}
-    withdrawals=(await db.scalars(select(PayoutWithdrawal).where(PayoutWithdrawal.round_id==row.id).order_by(PayoutWithdrawal.withdrawn_at))).all()
+    withdrawals=(await db.scalars(select(PayoutWithdrawal).where(PayoutWithdrawal.round_id==row.id,PayoutWithdrawal.settled_at.is_(None)).order_by(PayoutWithdrawal.withdrawn_at))).all()
     payments=(await db.scalars(select(PayoutPayment).where(PayoutPayment.round_id==row.id).order_by(PayoutPayment.matched_at))).all()
     return {
         "id":row.id,
         "tax_rate":row.tax_rate,
         "copied_amount":row.copied_amount,
         "re_read_requested_at":int(row.re_read_requested_at.timestamp()*1000) if row.re_read_requested_at else None,
+        "last_ignored_payment":json.loads(row.last_ignored_payment) if row.last_ignored_payment else None,
         "withdrawals":[{"ts":int(w.withdrawn_at.timestamp()*1000),"amount":w.amount,"src":w.source} for w in withdrawals],
         "payments":[{"ts":int(p.matched_at.timestamp()*1000),"name":p.payer_name,"amount":p.amount} for p in payments],
         "tray_active":_is_tray_active(member)
@@ -779,7 +785,7 @@ async def close_payout_round(request: Request, user: dict=Depends(member_user), 
     if not row: raise HTTPException(404,"No open payout round")
     row.closed_at=datetime.now(timezone.utc)
     await db.commit()
-    withdrawals=(await db.scalars(select(PayoutWithdrawal).where(PayoutWithdrawal.round_id==row.id).order_by(PayoutWithdrawal.withdrawn_at))).all()
+    withdrawals=(await db.scalars(select(PayoutWithdrawal).where(PayoutWithdrawal.round_id==row.id,PayoutWithdrawal.settled_at.is_(None)).order_by(PayoutWithdrawal.withdrawn_at))).all()
     payments=(await db.scalars(select(PayoutPayment).where(PayoutPayment.round_id==row.id).order_by(PayoutPayment.matched_at))).all()
     return {
         "id":row.id,

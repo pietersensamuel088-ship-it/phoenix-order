@@ -12,7 +12,7 @@ import { api, ApiError, errorMessage, isUnauthorized, Row } from '../../api';
 import { notify, confirmAction } from '../../ui';
 import { AlertModule, SIT_BIND, TERRITORIES, clampTax, discordReport, roundNet, roundTotal, taxCut } from './engine';
 import {
-  FeedItem, ImportReport, adjustSits, closeReport, openReport, canWatchFiles, copyGive, loadGangNames, loadMySits, pickConsoleLog, resetMySits, playAlert, primeAudio, resetRound, rereadConsoleLog, requestPayoutReRead, stopWatching, updateSettings,
+  FeedItem, ImportReport, adjustSits, closeReport, openReport, canWatchFiles, copyGive, loadGangNames, loadMySits, syncPayoutRound, pickConsoleLog, resetMySits, playAlert, primeAudio, resetRound, rereadConsoleLog, requestPayoutReRead, stopWatching, updateSettings,
   useAlerts,
 } from './store';
 import { TrayStatus } from './tray-status';
@@ -340,8 +340,15 @@ function PayoutsTab() {
   const net = roundNet(round, rate);
   const paid = round.payouts.reduce((sum, p) => sum + p.amount, 0);
   const presets = ['0', '5', '10', '15', '20'];
-  const hasRound = round.id != null;
+  const hasRound = round.id != null || round.withdrawals.length > 0 || round.payouts.length > 0;
   const live = s.status === 'live';
+
+  // The tray fills the round on the server; pull it in on open and every few seconds while the page is visible.
+  useEffect(() => {
+    syncPayoutRound();
+    const timer = setInterval(() => { if (!document.hidden) syncPayoutRound(); }, 5000);
+    return () => clearInterval(timer);
+  }, []);
 
   const reset = async () => {
     if (await confirmAction({ title: 'Close the payout round?', message: 'Clears the collected money, the payout list and the copied /give.', danger: true, confirmLabel: 'Close' })) resetRound();
@@ -374,6 +381,12 @@ function PayoutsTab() {
         {round.withdrawals.length ? `${round.withdrawals.length} withdrawal${round.withdrawals.length === 1 ? '' : 's'}` : 'Nothing collected yet — withdraw from a printer or bot rack.'}
         {rate > 0 && total > 0 && ` · ${rate}% tax keeps $${taxCut(total, rate).toLocaleString()} → player gets $${net.toLocaleString()}`}
       </Text>
+      {round.ignored && <Alert color="yellow" variant="light" mt="sm" role="alert">
+        The tray saw you pay <b>${round.ignored.amount.toLocaleString()}</b> to {round.ignored.name} but it was not recorded:{' '}
+        {round.ignored.reason === 'no-copy'
+          ? 'press Copy /give first so the payment can be matched.'
+          : <>it does not match the copied /give <b>${(round.ignored.expected ?? 0).toLocaleString()}</b>. Pay that exact amount, or press Copy /give again.</>}
+      </Alert>}
       {round.copiedAmount && <Alert color="blue" variant="light" mt="sm">
         Waiting for you to pay <b>${round.copiedAmount.toLocaleString()}</b> in game — the payment gets matched automatically.
       </Alert>}

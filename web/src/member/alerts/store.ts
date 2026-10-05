@@ -199,7 +199,10 @@ export async function resetMySits() {
 export async function syncPayoutRound() {
   try {
     const data = await api('/member/payout-round');
-    set({ round: data?.id ? { id: data.id, withdrawals: data.withdrawals || [], payouts: data.payments || [], copiedAmount: data.copied_amount ?? null } : emptyRound() });
+    const tray_active = !!data?.tray_active;
+    set({ round: data?.id
+      ? { id: data.id, withdrawals: data.withdrawals || [], payouts: data.payments || [], copiedAmount: data.copied_amount ?? null, tray_active, ignored: data.last_ignored_payment ?? null }
+      : { ...emptyRound(), tray_active } });
   } catch { /* keep the last round */ }
 }
 

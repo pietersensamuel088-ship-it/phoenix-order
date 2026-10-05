@@ -94,3 +94,12 @@ def test_long_line_truncated_and_bad_api_base(tmp_path):
     (tmp_path / "config.json").write_text('{"api_base": "http://localhost.evil.com"}')
     with pytest.raises(ValueError):
         config.load_config(tmp_path)
+
+
+def test_supervisor_restarts_crashes_with_backoff_and_stops_on_clean_exit():
+    from types import SimpleNamespace as R
+    from phoenix_tray.main import supervise
+
+    codes, sleeps, t = iter([1, 1, 1, 0]), [], [0.0]
+    supervise(["x"], run=lambda *a, **k: R(returncode=next(codes)), sleep=sleeps.append, now=lambda: t[0])
+    assert sleeps == [4, 8, 16]  # quick repeat crashes back off, clean exit (Quit) ends the loop

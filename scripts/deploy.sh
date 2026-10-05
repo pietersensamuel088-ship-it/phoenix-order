@@ -20,6 +20,8 @@ echo "Deploying $(git rev-parse --short HEAD) (was $previous)"
 # rebuild, and recreating it (e.g. when CLOUDFLARE_TUNNEL_TOKEN is not in .env but was exported in a
 # shell when it was started by hand) brings it back without a token and takes the public site down.
 APP_SERVICES=(db redis api bot web backups)
+# Build tray exe on deploy (soft fail; exe missing is non-fatal for api)
+docker compose up -d --build tray-build || echo "::warning::Tray exe build failed; api still serves previous exe. See: docker compose logs tray-build"
 docker compose up -d --build --remove-orphans "${APP_SERVICES[@]}"
 # Start the tunnel only if it is not running; never replace a running one.
 docker compose up -d --no-recreate cloudflared

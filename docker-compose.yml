@@ -72,6 +72,11 @@ services:
     depends_on:
       db: { condition: service_healthy }
     restart: unless-stopped
+  tray-build:
+    build: ./tray
+    volumes:
+      - ./tray/dist:/out
+    restart: "no"
 volumes:
   postgres_data:
   postgres_backups:

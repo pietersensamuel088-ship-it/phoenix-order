@@ -10,6 +10,7 @@ CHANNEL_SETTINGS: list[dict] = [
     {"key": "rules_channel_id", "group": "Community", "label": "Rules", "description": "Linked from the welcome message."},
     {"key": "application_channel_id", "group": "Community", "label": "Applications", "description": "Linked from the welcome message."},
     {"key": "base_information_channel_id", "group": "Operations", "label": "Base information", "description": "Where the base info embed is posted and updated."},
+    {"key": "daily_password_channel_id", "group": "Operations", "label": "Daily password", "description": "Where the new party password is posted when it changes."},
     {"key": "blacklist_channel_id", "group": "Operations", "label": "Blacklist", "description": "Blacklist embeds; also read by Sync from Discord."},
     {"key": "loa_application_channel_id", "group": "Operations", "label": "LOA requests", "description": "Where members post the LOA request form."},
     {"key": "loa_log_channel_id", "group": "Operations", "label": "LOA records", "description": "Active LOA embeds."},

@@ -141,16 +141,69 @@ class App:
     def pair(self, *_):
         if self.cfg_error:
             return
-        from tkinter import Tk, simpledialog
+        from tkinter import Tk, Frame, Label, Button, Entry, END
+
         root = Tk()
-        root.withdraw()
+        root.title("Phoenix Tray - Pair Token")
         root.attributes("-topmost", True)
-        token = simpledialog.askstring("Phoenix Tray", "Paste pairing token:", parent=root)
-        root.destroy()
+        root.geometry("400x300")
+
+        # Instructions frame
+        instr_frame = Frame(root, padx=10, pady=10)
+        instr_frame.pack(fill="both", expand=False)
+
+        Label(instr_frame, text="How to get your pairing token:", font=("Arial", 10, "bold")).pack(anchor="w")
+
+        steps_text = (
+            "1. Open the Phoenix Order Member panel\n"
+            "2. Go to Game Alerts page\n"
+            "3. Find 'Tray app token' card\n"
+            "4. Click 'Generate token'\n"
+            "5. Copy the token\n"
+            "6. Paste it below"
+        )
+        Label(instr_frame, text=steps_text, font=("Arial", 9), justify="left").pack(anchor="w", pady=(5, 10))
+
+        # Open pairing page button
+        def open_pairing():
+            base_url = self.get_base_url()
+            webbrowser.open(f"{base_url}/member/alerts")
+
+        Button(instr_frame, text="Open pairing page →", command=open_pairing, bg="#ff6a00", fg="white").pack(anchor="w", pady=(0, 10))
+
+        # Token input frame
+        input_frame = Frame(root, padx=10, pady=5)
+        input_frame.pack(fill="both", expand=True)
+
+        Label(input_frame, text="Paste token here:", font=("Arial", 9)).pack(anchor="w", pady=(5, 2))
+        token_entry = Entry(input_frame, width=50)
+        token_entry.pack(anchor="w", pady=(0, 10))
+        token_entry.focus()
+
+        # Button frame
+        btn_frame = Frame(root, padx=10, pady=10)
+        btn_frame.pack(fill="x")
+
+        token_value = [None]
+
+        def submit():
+            token_value[0] = token_entry.get().strip()
+            root.destroy()
+
+        def cancel():
+            root.destroy()
+
+        Button(btn_frame, text="OK", command=submit, bg="#ff6a00", fg="white").pack(side="left", padx=5)
+        Button(btn_frame, text="Cancel", command=cancel).pack(side="left", padx=5)
+
+        root.wait_window()
+
+        token = token_value[0]
         if not token:
             return
+
         with self.lock:
-            self.cfg.update(token=token.strip())
+            self.cfg.update(token=token)
             config.save_config(self.cfg)
             self.sender = None
             self.fetch_rules()
@@ -220,7 +273,7 @@ class App:
     def run(self):
         self.fetch_rules()  # cache fallback is already in self.st
         threading.Thread(target=self.loop, daemon=True).start()
-        self.icon.run()  # tray-only app, no window: it already starts minimized
+        self.icon.run()
 
 
 if __name__ == "__main__":

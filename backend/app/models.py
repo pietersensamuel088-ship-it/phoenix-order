@@ -25,6 +25,11 @@ class Member(Base):
     game_name: Mapped[str | None] = mapped_column(String(100))  # in-game (RP) name, set on Member Panel → Game Alerts
     console_token_hash: Mapped[str | None] = mapped_column(String(64), unique=True, index=True)  # sha256 of the tray app's pairing token
     console_token_created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # tray heartbeat; kept after token revoke (history)
+    last_state: Mapped[str | None] = mapped_column(String(20))
+    gmod_running: Mapped[bool | None] = mapped_column(Boolean)
+    app_version: Mapped[str | None] = mapped_column(String(50))
+    last_test_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
 

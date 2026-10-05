@@ -12,7 +12,9 @@ from pathlib import Path
 from fastapi.middleware.cors import CORSMiddleware
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from typing import Annotated
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
@@ -33,7 +35,7 @@ def hash_token(token: str) -> str: return hashlib.sha256(token.encode()).hexdige
 def rate_limit_key(request: Request) -> str:
     """Rate-limit tray apps by token, authenticated staff by Discord ID, public traffic by IP."""
     auth=request.headers.get("authorization","")
-    if auth.startswith("Bearer ") and request.url.path in {"/api/member/console-ingest","/api/member/console-filter-rules"}: return f"console:{hash_token(auth[7:].strip())[:16]}"
+    if auth.startswith("Bearer ") and request.url.path in {"/api/member/console-ingest","/api/member/console-filter-rules","/api/member/console-heartbeat","/api/member/console-test"}: return f"console:{hash_token(auth[7:].strip())[:16]}"
     raw=request.cookies.get("phoenix_session")
     try:
         user=serializer.loads(raw,max_age=28800) if raw else None
@@ -48,7 +50,11 @@ app = FastAPI(title="Phoenix Order API", version="1.0.0", docs_url="/api/docs", 
 app.add_middleware(SlowAPIMiddleware)
 app.add_middleware(CORSMiddleware, allow_origins=[cfg.frontend_origin], allow_credentials=True, allow_methods=["GET","POST","PUT","PATCH","DELETE"], allow_headers=["Content-Type"])
 app.state.limiter = limiter
-app.add_exception_handler(RateLimitExceeded, lambda request, exc: Response("Rate limit exceeded", 429))
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, exc: RequestValidationError):
+    # heartbeat contract says 400; every other route keeps FastAPI's 422
+    return JSONResponse({"detail":"Invalid heartbeat" if request.url.path.endswith("/console-heartbeat") else jsonable_encoder(exc.errors())},400 if request.url.path.endswith("/console-heartbeat") else 422)
+app.add_exception_handler(RateLimitExceeded, lambda request, exc: Response("Rate limit exceeded", 429, headers={"Retry-After":"60"}))
 
 class RankAction(BaseModel):
     new_rank_role_id: int
@@ -486,6 +492,32 @@ async def console_token_create(request: Request, user: dict=Depends(member_user)
 async def console_token_revoke(user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
     m=await db.get(Member,user["id"]); m.console_token_hash=None; m.console_token_created_at=None; await db.commit()
     return {"has_token":False}
+
+class ConsoleHeartbeat(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    app_version: str = Field(max_length=50)
+    state: Literal["waiting","connected","error","paused"]
+    gmod_running: StrictBool
+
+@app.post("/api/member/console-heartbeat")
+@limiter.limit("6/minute")
+async def console_heartbeat(request: Request, data: ConsoleHeartbeat, member: Member=Depends(console_member), db: AsyncSession=Depends(get_session)):
+    member.last_seen_at=datetime.now(timezone.utc); member.last_state=data.state; member.gmod_running=data.gmod_running; member.app_version=data.app_version
+    await db.commit()
+    return {"ok":True}
+
+@app.post("/api/member/console-test")
+@limiter.limit("10/minute")
+async def console_test(request: Request, member: Member=Depends(console_member), db: AsyncSession=Depends(get_session)):
+    now=datetime.now(timezone.utc); member.last_test_at=now; await db.commit()  # records only: no alert, no Discord post, no ingest
+    return {"ok":True,"at":now.isoformat()}
+
+@app.get("/api/member/console-status")
+async def console_status(user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    m=await db.get(Member,user["id"]); seen=m.last_seen_at
+    if seen and seen.tzinfo is None: seen=seen.replace(tzinfo=timezone.utc)  # sqlite drops tz
+    iso=lambda d: (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).isoformat() if d else None
+    return {"has_token":bool(m.console_token_hash),"connected":bool(seen and datetime.now(timezone.utc)-seen<timedelta(seconds=90)),"last_seen_at":iso(seen),"state":m.last_state,"gmod_running":m.gmod_running,"app_version":m.app_version,"last_test_at":iso(m.last_test_at)}
 
 @app.get("/api/member/console-filter-rules")
 @limiter.limit("30/minute")

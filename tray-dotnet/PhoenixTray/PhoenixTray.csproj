@@ -11,6 +11,7 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
 
     <Version>1.0.0</Version>
+    <FileVersion>1.0.0.0</FileVersion>
     <Company>Phoenix Order</Company>
     <Product>Phoenix Tray</Product>
     <Description>Phoenix Order GMod console relay</Description>

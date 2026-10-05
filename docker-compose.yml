@@ -73,7 +73,7 @@ services:
       db: { condition: service_healthy }
     restart: unless-stopped
   tray-build:
-    build: ./tray
+    build: ./tray-dotnet
     volumes:
       - ./tray/dist:/out
     restart: "no"

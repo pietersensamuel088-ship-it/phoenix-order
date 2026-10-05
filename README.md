@@ -30,26 +30,35 @@ docker compose logs -f api bot
 
 The API automatically runs `alembic upgrade head`. The site is then at `http://SERVER:WEB_PORT`.
 
-## Tray Exe Build (Docker/Wine)
+## Tray Exe Build (.NET 8 on Linux)
 
-The Windows tray application (`tray/dist/phoenix_tray.exe`) is built on Linux during deploy using Wine and PyInstaller in a one-shot Docker container. This avoids needing a Windows machine in the pipeline.
+The Windows tray application (`tray/dist/phoenix_tray.exe`) is a native .NET 8 WinForms app, built on Linux during deploy using the .NET SDK in a Docker container. This avoids needing a Windows machine in the pipeline and reduces SmartScreen flagging risk.
 
 ### How It Works
 
-- On `docker compose up -d --build`, the `tray-build` service runs with base image `tobix/pywine:3.12`
-- It installs Python deps from `tray/requirements.txt`, runs PyInstaller, and outputs the exe to `./tray/dist/phoenix_tray.exe`
-- The file is bind-mounted into the `api` container (read-only) so the download endpoint can serve it
-- If the build fails, the api still runs, but `GET /api/member/download-tray-app` returns 404 (exe missing)
+- On `docker compose up -d --build`, the `tray-build` service runs with base image `mcr.microsoft.com/dotnet/sdk:8.0`
+- It restores .NET dependencies, compiles, runs tests, and publishes a self-contained Windows exe
+- Output: `./tray/dist/phoenix_tray.exe` is bind-mounted into the `api` container (read-only) for download
+- Tests must pass; if any test fails, the build fails and the api will serve the previous exe (if any)
 
-### Rebuild Locally
+### Local Build Options
 
-To rebuild just the tray exe without restarting other services:
+**With local .NET SDK (faster):**
 
-```bash
+```powershell
+./tray-dotnet/build.ps1
+# Publishes to ./tray/dist/phoenix_tray.exe
+```
+
+**Via Docker Compose (no .NET required):**
+
+```powershell
+./tray-dotnet/build.ps1 -Docker
+# or
 docker compose up --build tray-build
 ```
 
-Then check the build output:
+Then check logs:
 
 ```bash
 docker compose logs tray-build
@@ -57,19 +66,41 @@ docker compose logs tray-build
 
 ### Files
 
-- `tray/Dockerfile` – Wine+PyInstaller builder image
-- `tray/.dockerignore` – excludes dist/, build/, __pycache__ from build context
-- `tray/requirements.txt` – Python dependencies
+- `tray-dotnet/Dockerfile` – .NET SDK 8.0 builder image
+- `tray-dotnet/PhoenixTray/` – C# WinForms app source
+- `tray-dotnet/PhoenixTray.Tests/` – xUnit test project
+- `tray-dotnet/build.ps1` – Local build script (auto-detects .NET SDK)
 - `tray/dist/` – gitignored; contains the built exe (written on deploy)
+
+### Build Process
+
+1. Restore NuGet packages for Windows (win-x64 runtime)
+2. Run full xUnit test suite (must pass)
+3. Publish as self-contained single-file exe:
+   - `PublishSingleFile=true` (combines all assemblies)
+   - `EnableCompressionInSingleFile=true` (reduces size)
+   - `EnableWindowsTargeting=true` (targets Windows APIs)
+   - `IncludeNativeLibrariesForSelfExtract=false` (avoids self-extracting on first run)
+4. Atomic write: temp file + mv (handles interruption gracefully)
 
 ### Troubleshooting
 
 If the exe fails to build:
 
 1. Check `docker compose logs tray-build` for the full error
-2. Verify `tray/requirements.txt` is up-to-date
-3. If the base image `tobix/pywine` has issues, see the fallback in the Dockerfile comment or use `batonogov/pyinstaller-windows:v4.14.1`
+2. Verify tests pass: run `dotnet test tray-dotnet` locally (requires .NET 8 SDK)
+3. If the base image has issues, verify `mcr.microsoft.com/dotnet/sdk:8.0` is available
 4. The api will still serve the previous exe (if any) even if tray-build fails
+
+### Config & State Files
+
+The tray app keeps config and state in Windows user profile:
+
+- `%APPDATA%\PhoenixTray\config.json` – token, api_base, log_path, paused, base_url
+- `%APPDATA%\PhoenixTray\state.json` – offset, gmod_pid, rules, autostart flag
+- `%APPDATA%\PhoenixTray\crash.log` – exception logs (if any)
+
+Existing paired users keep working with no migration needed.
 
 ## Discord OAuth and permissions
 

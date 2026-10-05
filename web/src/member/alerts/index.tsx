@@ -252,7 +252,7 @@ function TerritoryTab() {
           onClick={() => { primeAudio(); playAlert('territory', `${name} is being captured`); }}>{name}</Button>)}
       </Group>
     </Paper>
-    <Text size="xs" c="dimmed">Reacts to <Code>Your gang territory Car Park is being captured!</Code></Text>
+    <Text size="xs" c="dimmed">Reacts to <Code>Your gang territory Car Park is being captured!</Code> and <Code>TURF WAR started for Car Park!</Code></Text>
     <ModuleFeed module="territory" />
   </Stack>;
 }

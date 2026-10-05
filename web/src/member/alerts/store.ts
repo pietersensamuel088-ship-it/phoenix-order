@@ -143,7 +143,7 @@ export function playAlert(module: AlertModule, speech?: string) {
 
 // ─────────── Discord (through the server) ───────────
 
-const kindLabel: Record<LineEvent['kind'], string> = { scanner: 'Scanner', territory: 'Territory', turf_won: 'Turf result', payment: 'Payout', withdrawal: 'Payout', kill: 'Kill', sit: 'Sit' };
+const kindLabel: Record<LineEvent['kind'], string> = { scanner: 'Scanner', territory: 'Territory', turfwar: 'Turf war', turf_won: 'Turf result', payment: 'Payout', withdrawal: 'Payout', kill: 'Kill', sit: 'Sit' };
 
 // Sits that could not be sent, with when they happened; retried with the next cursor save.
 const unsentSits: string[] = [];
@@ -194,13 +194,13 @@ async function saveCursor() {
 }
 
 /** Show older turf alerts in the Territory tab (no sound, not reported: the server already has them). Events are oldest first. */
-function seedTurf(territory: { at: string; name?: string }[]) {
+function seedTurf(territory: { at: string; name?: string; kind?: string }[]) {
   let turf = state.turf, last = state.last.territory;
   for (const e of territory) {
     const ts = Date.parse(e.at), name = e.name ?? '(unknown)';
     const current = turf.find(f => f.name === name && ts >= f.start - RAID_WINDOW_MS && ts <= f.last + RAID_WINDOW_MS);
     turf = current ? turf.map(f => f === current ? { ...f, start: Math.min(f.start, ts), last: Math.max(f.last, ts) } : f) : [{ name, start: ts, last: ts, kills: 0, deaths: 0 }, ...turf].slice(0, 10);
-    if (!last || ts >= last.ts) last = { id: ++feedId, ts, module: 'territory', text: `${name} is being captured` };
+    if (!last || ts >= last.ts) last = { id: ++feedId, ts, module: 'territory', text: e.kind === 'turfwar' ? `Turf war started for ${name}` : `${name} is being captured` };
   }
   if (territory.length) set({ turf, last: last ? { ...state.last, territory: last } : state.last });
 }
@@ -253,15 +253,15 @@ export async function replayHistory(message: Extract<TailMessage, { type: 'histo
     set({ replaying: false, report: makeReport(true), reportOpen: true });
     return;
   }
-  seedTurf(events.filter(e => e.kind === 'territory'));
+  seedTurf(events.filter(e => e.kind === 'territory' || e.kind === 'turfwar'));
   if (full || events.length || errors.length) set({ replaying: false, report: makeReport(false), reportOpen: full || saved > 0 || errors.length > 0 });
   else set({ replaying: false });  // nothing new: keep the last report
   if (full) {
-    log('system', `Re-read whole file: ${message.lines.length.toLocaleString()} lines — ${count('scanner')} scanner trips, ${count('territory')} turf alerts, ${count('kill')} kills; ${saved} new saved, rest already on record. Sits skipped (already counted).`);
+    log('system', `Re-read whole file: ${message.lines.length.toLocaleString()} lines — ${count('scanner')} scanner trips, ${count('territory')} turf alerts, ${count('turfwar')} turf wars, ${count('kill')} kills; ${saved} new saved, rest already on record. Sits skipped (already counted).`);
     return;
   }
   if (!message.lines.length) return;
-  const found = [[count('sit'), 'sit'], [count('scanner'), 'scanner trip'], [count('territory'), 'turf alert'], [count('kill'), 'kill']]
+  const found = [[count('sit'), 'sit'], [count('scanner'), 'scanner trip'], [count('territory'), 'turf alert'], [count('turfwar'), 'turf war'], [count('kill'), 'kill']]
     .filter(([n]) => n).map(([n, label]) => `${n} ${label}${n === 1 ? '' : 's'}`);
   log('system', `Read ${message.lines.length.toLocaleString()} older lines${message.resumed ? ' since last time' : ''}: `
     + (found.length ? `${found.join(', ')} saved for the stats (not posted).` : 'nothing missed.'));
@@ -345,7 +345,7 @@ function countTurfKill(killer: string, victim: string) {
 }
 
 const moduleOf = (ev: LineEvent): AlertModule =>
-  ev.kind === 'scanner' || ev.kind === 'kill' ? 'scanner' : ev.kind === 'territory' || ev.kind === 'turf_won' ? 'territory' : 'payouts';
+  ev.kind === 'scanner' || ev.kind === 'kill' ? 'scanner' : ev.kind === 'territory' || ev.kind === 'turfwar' || ev.kind === 'turf_won' ? 'territory' : 'payouts';
 
 export function handleLine(line: string) {
   const ev = parseLine(line);
@@ -378,14 +378,15 @@ export function handleLine(line: string) {
     if (muted) return log(module, text, true);
     log(module, text);
     playAlert(module, `Scanner ${ev.num} tripped`);
-  } else if (ev.kind === 'territory') {
+  } else if (ev.kind === 'territory' || ev.kind === 'turfwar') {
+    const war = ev.kind === 'turfwar';
     startTurfFight(ev.name);
-    if (!cooledDown(`territory:${ev.name}`)) return;
-    const text = `${ev.name} is being captured`;
+    if (!cooledDown(`${ev.kind}:${ev.name}`)) return;
+    const text = war ? `Turf war started for ${ev.name}` : `${ev.name} is being captured`;
     report(ev);
     if (muted) return log(module, text, true);
     log(module, text);
-    playAlert(module, `${ev.name} is being captured`);
+    playAlert(module, text);
   } else if (ev.kind === 'withdrawal') {
     const label = ev.src === 'bot' ? 'Bot rack' : 'Printer';
     if (muted) return log(module, `${label} withdrawal $${ev.amount.toLocaleString()} ignored (payouts off)`, true);

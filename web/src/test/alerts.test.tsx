@@ -23,9 +23,12 @@ describe('parseLine', () => {
   it('reads territory captures', () => {
     expect(parseLine('Your gang territory Car Park is being captured!')).toEqual({ kind: 'territory', name: 'Car Park' });
     expect(parseLine('{orange MUTINY Turf} | {yellow TURF WAR} started for {green Town Square}! Get to the zone!'))
-      .toEqual({ kind: 'territory', name: 'Town Square' });
+      .toEqual({ kind: 'turfwar', name: 'Town Square' });
     expect(parseLine('MUTINY Turf | TURF WAR started for Town Square! Get to the zone!'))
-      .toEqual({ kind: 'territory', name: 'Town Square' });
+      .toEqual({ kind: 'turfwar', name: 'Town Square' });
+    expect(parseLine('[DarkRP] Your gang territory Park is being captured!')).toEqual({ kind: 'territory', name: 'Park' });
+    expect(parseLine('{orange MUTINY Turf} | {yellow TURF WAR} started for {green Park}! Get to the zone!')).toEqual({ kind: 'turfwar', name: 'Park' });
+    expect(parseLine('MUTINY Turf | TURF WAR started for Park!')).toEqual({ kind: 'turfwar', name: 'Park' });
   });
   it('reads printer and bot rack withdrawals', () => {
     expect(parseLine('[Printer] You withdrew $12,500')).toEqual({ kind: 'withdrawal', amount: 12500, src: 'printer' });
@@ -250,6 +253,11 @@ describe('history from an old console log', () => {
     const events = historyEvents(lines, lines.map((_, i) => END + i * 1000), new Set(['our guy']));
     expect(events.map(e => e.kind === 'kill' ? `kill:${e.who}` : e.kind)).toEqual(['sit', 'scanner', 'kill:Raider', 'kill:Enemy']);
     expect(events[0].at).toBe(new Date(END).toISOString());
+  });
+
+  it('emits turfwar history events separately from territory', () => {
+    const lines = ['Your gang territory Beach is being captured!', 'TURF WAR started for Park!'];
+    expect(historyEvents(lines, [END, END + 1000], new Set()).map(e => `${e.kind}:${e.name}`)).toEqual(['territory:Beach', 'turfwar:Park']);
   });
 
   it('shows older turf alerts in the Territory tab without posting them', async () => {

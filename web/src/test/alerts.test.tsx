@@ -162,10 +162,10 @@ describe('alerts store', () => {
     expect(getAlertsState().last.territory).toBeUndefined();
   });
 
-  it('runs a full payout round', () => {
+  it('runs a full payout round', async () => {
     updateSettings({ taxRate: 10 });
     handleLine('[Printer] You withdrew $10,000');
-    expect(copyGive()).toBe('/give 9000');
+    expect(await copyGive()).toBe('/give 9000');
     handleLine('[DarkRP] You gave Bob $9000');
     const { round } = getAlertsState();
     expect(round.payouts).toMatchObject([{ name: 'Bob', amount: 9000, tax: 10 }]);
@@ -177,9 +177,12 @@ describe('alerts store', () => {
 describe('AlertsPage', () => {
   beforeEach(() => { localStorage.clear(); resetForTests(); api.mockResolvedValue([]); });
 
-  it('opens on the setup guide and warns about unsupported browsers', () => {
+  it('opens on the setup guide and warns about unsupported browsers', async () => {
     renderWithProviders(<AlertsPage me={{ discord_id: '1', game_name: null }} onChanged={() => {}} />);
-    expect(screen.getByText('Turn on the console log')).toBeInTheDocument();
+    // Guide shows Step 0 (tray setup) by default; navigate to Step 1 to see fallback section
+    const nextButtons = screen.getAllByText('Next step');
+    await userEvent.click(nextButtons[0]);
+    expect(screen.getByText(/Turn on the console log/)).toBeInTheDocument();
     expect(screen.getByText("This browser can't watch files")).toBeInTheDocument();
   });
 });

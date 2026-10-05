@@ -12,7 +12,7 @@ import { api, ApiError, errorMessage, isUnauthorized, Row } from '../../api';
 import { notify, confirmAction } from '../../ui';
 import { AlertModule, SIT_BIND, TERRITORIES, clampTax, discordReport, roundNet, roundTotal, taxCut } from './engine';
 import {
-  FeedItem, ImportReport, adjustSits, closeReport, openReport, canWatchFiles, copyGive, loadGangNames, loadMySits, pickConsoleLog, resetMySits, playAlert, primeAudio, resetRound, rereadConsoleLog, stopWatching, updateSettings,
+  FeedItem, ImportReport, adjustSits, closeReport, openReport, canWatchFiles, copyGive, loadGangNames, loadMySits, loadPayoutRound, pickConsoleLog, resetMySits, playAlert, primeAudio, resetRound, rereadConsoleLog, requestPayoutReRead, stopWatching, updateSettings,
   useAlerts,
 } from './store';
 import { TrayStatus } from './tray-status';
@@ -178,6 +178,7 @@ function TrayTokenCard() {
 function ConnectionCard({ me, onChanged }: { me: Row; onChanged: () => void }) {
   const s = useAlerts();
   const live = s.status === 'live';
+  const [showFallback, setShowFallback] = useState(false);
   return <Paper p="md" radius="md" mb="md">
     <Group justify="space-between" wrap="wrap" gap="sm">
       <Group gap="sm" wrap="nowrap" miw={0}>
@@ -185,9 +186,7 @@ function ConnectionCard({ me, onChanged }: { me: Row; onChanged: () => void }) {
         {s.fileName && <Text size="sm" c="dimmed" truncate>{s.fileName} · {s.lines.toLocaleString()} new lines read</Text>}
       </Group>
       <Group gap="xs">
-        {live
-          ? <Button variant="default" leftSection={<LuSquare />} onClick={() => stopWatching()}>Stop</Button>
-          : <Button leftSection={<LuFileText />} onClick={pickConsoleLog} disabled={!canWatchFiles()}>Open console.log</Button>}
+        {live && <Button variant="default" leftSection={<LuSquare />} onClick={() => stopWatching()}>Stop</Button>}
         {canWatchFiles() && <Button variant="light" leftSection={<LuRefreshCw />} disabled={s.replaying}
           onClick={async () => {
             if (!await confirmAction({ title: 'Re-read the whole console.log?', message: 'Saves every scanner trip, turf alert and kill in the file for the stats — no sounds, nothing posted. Events already saved are not counted twice. Sits are skipped.', confirmLabel: 'Re-read' })) return;
@@ -197,6 +196,21 @@ function ConnectionCard({ me, onChanged }: { me: Row; onChanged: () => void }) {
         <Button variant="light" leftSection={<LuPlay />} onClick={() => { primeAudio(); playAlert('scanner', 'Alerts are working'); }}>Test sound</Button>
       </Group>
     </Group>
+    {!live && <Alert color="blue" variant="light" icon={<LuTriangleAlert />} mt="md">
+      Use the Phoenix tray app to send game events. Download it in the Tray app token section below.
+    </Alert>}
+    {showFallback && !live && <Alert color="yellow" variant="light" icon={<LuTriangleAlert />} mt="md">
+      <Group justify="space-between" wrap="wrap">
+        <Box>
+          <Text size="sm"><b>Advanced: browser console.log fallback</b></Text>
+          <Text size="xs" c="dimmed" mt={4}>Use this only if the tray app isn't working. Both tray and browser active is not recommended — prefer the tray.</Text>
+        </Box>
+        <Button size="xs" leftSection={<LuFileText />} onClick={pickConsoleLog} disabled={!canWatchFiles()}>Open console.log</Button>
+      </Group>
+    </Alert>}
+    {!live && <Button variant="subtle" size="xs" mt="md" onClick={() => setShowFallback(!showFallback)}>
+      {showFallback ? 'Hide fallback' : 'Show fallback'}
+    </Button>}
     {!canWatchFiles() && <Alert color="red" variant="light" icon={<LuTriangleAlert />} mt="md" title="This browser can't watch files">
       Open this page in <b>Google Chrome</b> or <b>Microsoft Edge</b> on your PC. Firefox, Safari and phones are not supported.
     </Alert>}
@@ -326,9 +340,19 @@ function PayoutsTab() {
   const net = roundNet(round, rate);
   const paid = round.payouts.reduce((sum, p) => sum + p.amount, 0);
   const presets = ['0', '5', '10', '15', '20'];
+  const hasRound = round.withdrawals.length > 0 || round.payouts.length > 0;
+
+  const openRound = async () => {
+    try {
+      await loadPayoutRound();
+      notify.success('Payout round opened');
+    } catch (e) {
+      notify.error((e as Error).message);
+    }
+  };
 
   const reset = async () => {
-    if (await confirmAction({ title: 'Reset the payout round?', message: 'Clears the collected money, the payout list and the copied /give.', danger: true, confirmLabel: 'Reset' })) resetRound();
+    if (await confirmAction({ title: 'Close the payout round?', message: 'Clears the collected money, the payout list and the copied /give.', danger: true, confirmLabel: 'Close' })) resetRound();
   };
 
   return <Stack>
@@ -336,7 +360,7 @@ function PayoutsTab() {
       <Text c="dimmed" size="sm" maw={620}>Adds up what you withdraw from printers and bot racks, takes the tax cut and gives you one ready-to-paste <Code>/give</Code>.</Text>
       <ModuleSwitch module="payouts" />
     </Group>
-    <Alert color="yellow" variant="light" icon={<LuTriangleAlert />}>Press <b>Reset round</b> before you start collecting for a new round.</Alert>
+    <Alert color="blue" variant="light" icon={<LuTriangleAlert />}>The tray app watches your withdrawals automatically. Open a round, and it will track withdrawals and match payments for you.</Alert>
 
     <Paper p="md" radius="md" withBorder>
       <Text size="xs" c="dimmed" tt="uppercase" mb="sm" style={{ letterSpacing: 1 }}>Tax cut — what the base keeps</Text>
@@ -363,9 +387,16 @@ function PayoutsTab() {
       </Alert>}
       <Group mt="md" gap="sm">
         <Code fz="md" px="sm" py={6}>/give {net}</Code>
-        <Button leftSection={<LuCopy />} disabled={net <= 0} onClick={() => copy(copyGive(), '/give command copied — now pay the player in game')}>Copy /give</Button>
-        <Button variant="default" leftSection={<LuRotateCcw />} onClick={reset}
-          disabled={!round.withdrawals.length && !round.payouts.length}>Reset round</Button>
+        <Button leftSection={<LuCopy />} disabled={net <= 0} onClick={async () => {
+          const cmd = await copyGive();
+          copy(cmd, '/give command copied — now pay the player in game');
+        }}>Copy /give</Button>
+        {!hasRound && <Button color="blue" leftSection={<LuPlay />} onClick={openRound}>Open payout round</Button>}
+        {hasRound && s.round.tray_active && <Button variant="light" leftSection={<LuRefreshCw />} onClick={async () => {
+          if (!await confirmAction({ title: 'Re-read entire console.log?', message: 'The tray will re-read the entire file for withdrawals and payments. Events already saved are not counted twice.', confirmLabel: 'Re-read' })) return;
+          await requestPayoutReRead();
+        }}>Re-read log</Button>}
+        <Button variant="default" leftSection={<LuRotateCcw />} onClick={reset} disabled={!hasRound}>Close round</Button>
       </Group>
     </Paper>
 
@@ -433,64 +464,28 @@ function TeamTab() {
 function Guide({ me, onDone }: { me: Row; onDone: () => void }) {
   const s = useAlerts();
   const [step, setStep] = useState(0);
-  const supported = canWatchFiles();
   const steps: { label: string; body: React.ReactNode }[] = [
     {
-      label: 'Use Chrome or Edge',
+      label: 'Set up the tray app (recommended)',
       body: <>
-        <Text size="sm">Alerts read your game's log file straight from your PC, which only works in <b>Google Chrome</b> or <b>Microsoft Edge</b> on a computer.</Text>
-        <Badge mt="sm" color={supported ? 'teal' : 'red'} variant="light">{supported ? 'This browser works ✓' : 'This browser is not supported'}</Badge>
+        <Text size="sm">Download the Phoenix tray app from the <b>Tray app token</b> section (below). Generate a token and paste it into the app when it asks.</Text>
+        <Text size="sm" mt="xs">The tray app watches your game's console in the background and sends printer withdrawals and payouts to this page automatically.</Text>
+        <Badge mt="sm" color="blue" variant="light">Works in any browser, on any PC</Badge>
       </>,
     },
     {
-      label: 'Turn on the console log',
-      body: <List size="sm" type="ordered" spacing={4}>
-        <List.Item>Open <b>Steam → Library</b>.</List.Item>
-        <List.Item>Right-click <b>Garry's Mod → Properties…</b></List.Item>
-        <List.Item>In <b>Launch Options</b> type <Code>-condebug</Code> (keep anything already there, separated by a space).</List.Item>
-        <List.Item>Start (or restart) the game and join the server. The game now writes everything from chat and the console to <Code>console.log</Code>.</List.Item>
-      </List>,
-    },
-    {
-      label: 'Find console.log',
+      label: 'Fallback: use your browser instead',
       body: <>
-        <Text size="sm">The file is in your Garry's Mod folder, usually:</Text>
-        <Group gap="xs" mt="xs" wrap="nowrap">
-          <Code block style={{ flex: 1, overflowX: 'auto' }}>{GMOD_LOG}</Code>
-          <Button size="xs" variant="light" leftSection={<LuCopy />} onClick={() => copy(GMOD_LOG, 'Path copied')}>Copy</Button>
-        </Group>
-        <Text size="sm" c="dimmed" mt="xs">Installed somewhere else? In Steam right-click <b>Garry's Mod → Manage → Browse local files</b>, then open the <Code>garrysmod</Code> folder.
-          Tip: in the file picker you can paste the path into the address bar.</Text>
-        <Text size="sm" mt="xs"><b>Browser says "can't open files in this folder because it contains system files"?</b> Chrome blocks
-          everything under <Code>Program Files</Code>. Start the game once with <Code>-condebug</Code> so the file exists, then open
-          <b> Command Prompt</b> (not PowerShell), run this and pick <Code>gmod-console.log</Code> from your Documents instead.
-          It's the same file under a second name, so it updates live.</Text>
-        <Group gap="xs" mt="xs" wrap="nowrap">
-          <Code block style={{ flex: 1, overflowX: 'auto' }}>{LINK_CMD}</Code>
-          <Button size="xs" variant="light" leftSection={<LuCopy />} onClick={() => copy(LINK_CMD, 'Command copied')}>Copy</Button>
-        </Group>
-      </>,
-    },
-    {
-      label: 'Save your in-game name',
-      body: <>
-        <Text size="sm">Type your name exactly as it appears in the kill feed and press <b>Save</b> (the field is in the box at the top).
-          When someone trips a scanner, kills involving you or other members are logged so staff can see how the raid went.
-          Kills between other players are ignored.</Text>
-        <Badge mt="sm" color={me.game_name ? 'teal' : 'yellow'} variant="light">{me.game_name ? `Saved: ${me.game_name}` : 'Not saved yet'}</Badge>
-      </>,
-    },
-    {
-      label: 'Connect the file',
-      body: <>
-        <Text size="sm">Click the button and pick <Code>console.log</Code>. If the browser asks, allow it to <b>view</b> the file.</Text>
-        <Group mt="sm">
-          <Button leftSection={<LuFileText />} onClick={pickConsoleLog} disabled={!supported || s.status === 'live'}>
-            {s.status === 'live' ? 'Connected ✓' : 'Open console.log'}
-          </Button>
-        </Group>
-        <Text size="sm" c="dimmed" mt="xs">Keep this tab open while you play. You can switch to other member pages, but closing or reloading the tab stops the alerts
-          — just open the file again. What happened in the meantime (sits, scanner trips, turf, kills) is then saved for the stats, without pinging anyone.</Text>
+        <Text size="sm" c="dimmed" fw={600} mb="xs">Use this only if the tray app isn't working. This browser-based method is less reliable and can't track withdrawals automatically.</Text>
+        <List size="sm" type="ordered" spacing={4}>
+          <List.Item><b>Turn on the console log:</b> Click the button at the top to open your Garry's Mod console.log file.</List.Item>
+          <List.Item>Your browser will track payouts and territory alerts from the file, but they won't be posted to Discord automatically.</List.Item>
+          <List.Item>Pay players using the Payouts tab — copy the /give command, pay in game, and the amount gets recorded.</List.Item>
+          <List.Item>Withdrawals must be entered manually — the tray app tracks them automatically.</List.Item>
+        </List>
+        <Alert color="yellow" variant="light" mt="sm" icon={<LuTriangleAlert />}>
+          Both tray and browser active at the same time can cause double-counting. Prefer the tray app if possible.
+        </Alert>
       </>,
     },
     {
@@ -503,10 +498,18 @@ function Guide({ me, onDone }: { me: Row; onDone: () => void }) {
       </List>,
     },
     {
+      label: 'Save your in-game name (optional)',
+      body: <>
+        <Text size="sm">Type your name exactly as it appears in the kill feed and press <b>Save</b> (the field is in the box at the top).
+          When someone trips a scanner, kills involving you or other members are logged so staff can see how the raid went.</Text>
+        <Badge mt="sm" color={me.game_name ? 'teal' : 'yellow'} variant="light">{me.game_name ? `Saved: ${me.game_name}` : 'Not saved yet'}</Badge>
+      </>,
+    },
+    {
       label: 'Do a payout round',
       body: <List size="sm" type="ordered" spacing={4}>
-        <List.Item>In the <b>Payouts</b> tab press <b>Reset round</b> and pick the tax cut.</List.Item>
-        <List.Item>Withdraw a player's printers / bot racks in game — the money adds up automatically.</List.Item>
+        <List.Item>In the <b>Payouts</b> tab press <b>Open payout round</b> and pick the tax cut.</List.Item>
+        <List.Item>Withdraw a player's printers / bot racks in game — the money adds up automatically via the tray app.</List.Item>
         <List.Item>Press <b>Copy /give</b>, then pay that player in game with the copied amount.</List.Item>
         <List.Item>The payment is matched and the player lands in the paid list. Repeat for the next player.</List.Item>
         <List.Item>At the end press <b>Copy for Discord</b> and paste the report in the payout channel.</List.Item>

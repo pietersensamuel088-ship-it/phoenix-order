@@ -1,0 +1,325 @@
+using System.Diagnostics;
+using System.Net.Http.Headers;
+using System.Reflection;
+using System.Text.Json;
+using System.Runtime.InteropServices;
+using Microsoft.Win32;
+using PhoenixTray.Core;
+
+namespace PhoenixTray;
+
+public static class CrashLog
+{
+    /// <summary>ISO time, type, message, stack. Never throws.</summary>
+    public static void Write(Exception e, string? dir = null)
+    {
+        try
+        {
+            File.AppendAllText(Path.Combine(dir ?? Store.AppDir(), "crash.log"),
+                $"{DateTime.Now:O} {e.GetType().FullName}: {e.Message}\n{e.StackTrace}\n\n");
+        }
+        catch { }
+    }
+}
+
+public class TrayApp : ApplicationContext
+{
+    public const string DefaultApi = "https://phoenix.sa1nt.xyz";
+    const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    const double DetectSecs = 5, BeatSecs = 30, RulesRetrySecs = 30;
+    static readonly Color Grey = Color.FromArgb(128, 128, 128), Orange = Color.FromArgb(255, 106, 0), Red = Color.FromArgb(210, 30, 30);
+
+    [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
+
+    static readonly HttpClient Hc = MakeHttp();
+    static HttpClient MakeHttp()
+    {
+        var c = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(15) };
+        c.DefaultRequestHeaders.UserAgent.ParseAdd("PhoenixTray/" + Version);
+        return c;
+    }
+    public static string Version
+    {
+        get { var v = Assembly.GetExecutingAssembly().GetName().Version; return v == null ? "1.0.0" : $"{v.Major}.{v.Minor}.{v.Build}"; }
+    }
+
+    // seams for tests
+    public Func<string?, (int? pid, string? logPath)> Detect = Detector.Detect;
+    public Func<HttpClient, string, string, string, string, bool, bool> Beat =
+        (h, url, tok, ver, st, gmod) => Heartbeat.Send(h, url, tok, ver, st, gmod);
+    public Func<HttpClient, string, string, (bool ok, string message)> TestFn = (h, url, tok) => Heartbeat.SendTest(h, url, tok);
+    public Sender.Post? PostFn;
+    public Func<double> Clock = () => Environment.TickCount64 / 1000.0;
+    public Action<string> Open = u => Process.Start(new ProcessStartInfo(u) { UseShellExecute = true });
+
+    readonly string dir, runValue;
+    readonly object gate = new();
+    readonly ManualResetEvent stop = new(false);
+    readonly NotifyIcon icon;
+    readonly Control ui = new();
+    readonly ToolStripMenuItem statusItem = new("Starting") { Enabled = false };
+    readonly ToolStripMenuItem pauseItem = new("Pause");
+    readonly ToolStripMenuItem autostartItem = new("Start with Windows");
+    readonly ReadState read;
+    static readonly Dictionary<Color, Icon> Icons = new();
+
+    public AppConfig Cfg;
+    public AppState St;
+    public string? CfgError { get; private set; }
+    public string State { get; private set; } = "waiting";
+    public string Label { get; private set; } = "Starting";
+    public PairForm? PairForm { get; private set; }
+    public ContextMenuStrip Menu { get; }
+
+    Sender? sender;
+    int? pid; string? log;
+    double lastDetect = double.NegativeInfinity, lastBeat = double.NegativeInfinity, lastFetch = double.NegativeInfinity;
+
+    public TrayApp(string? dir = null, string runValue = "PhoenixTray", bool startWorker = true)
+    {
+        this.dir = dir ?? Store.AppDir();
+        this.runValue = runValue;
+        Cfg = Store.Load<AppConfig>("config.json", this.dir);
+        St = Store.Load<AppState>("state.json", this.dir);
+        read = new ReadState { Path = St.Path, Offset = St.Offset, Gmod_pid = St.GmodPid };
+        try
+        {
+            // Store.Load doesn't validate; do it now so a bad config shows up at startup
+            Store.ValidateUrl(Cfg.ApiBase, "api_base");
+            Store.ValidateUrl(Cfg.BaseUrl, "base_url");
+        }
+        catch (ArgumentException e)
+        {
+            CfgError = e.Message;
+            CrashLog.Write(e, this.dir);
+        }
+
+        _ = ui.Handle; // so worker threads can BeginInvoke onto the UI thread
+        autostartItem.Click += (_, _) => ToggleAutostart();
+        Menu = new ContextMenuStrip();
+        Menu.Items.AddRange(new ToolStripItem[]
+        {
+            statusItem,
+            new ToolStripSeparator(),
+            Item("Pair...", Pair),
+            Wire(pauseItem, TogglePause),
+            Item("Refresh rules", () => Task.Run(FetchRules)),
+            Item("Send test", SendTest),
+            Item("Open log folder", () => Open(this.dir)),
+            Item("Open Member site", () => Open(BaseUrl + "/member")),
+            Item("Open Staff site", () => Open(BaseUrl + "/command-center")),
+            autostartItem,
+            Item("Quit", Quit),
+        });
+        Menu.Opening += (_, _) => { pauseItem.Text = Cfg.Paused ? "Resume" : "Pause"; autostartItem.Checked = AutostartOn(); };
+
+        icon = new NotifyIcon { ContextMenuStrip = Menu, Icon = IconFor(Grey), Text = "PhoenixTray", Visible = true };
+
+        if (!St.AutostartEnabledOnFirstRun) // missing state.json = first run; flag false -> enable once
+        {
+            if (!AutostartOn()) ToggleAutostart();
+            St.AutostartEnabledOnFirstRun = true;
+            Store.Save(St, "state.json", this.dir);
+        }
+        if (CfgError != null) Set("error", "Configuration error: " + CfgError);
+
+        if (startWorker)
+        {
+            if (!string.IsNullOrEmpty(Cfg.Token)) Task.Run(FetchRules);
+            new Thread(() =>
+            {
+                while (!stop.WaitOne(1000))
+                    try { Tick(); } catch (Exception e) { CrashLog.Write(e, this.dir); Set("error", $"{e.GetType().Name}: {e.Message}"); }
+            }) { IsBackground = true }.Start();
+        }
+    }
+
+    static ToolStripMenuItem Item(string text, Action a) => Wire(new ToolStripMenuItem(text), a);
+    static ToolStripMenuItem Wire(ToolStripMenuItem i, Action a) { i.Click += (_, _) => a(); return i; }
+
+    string Api => string.IsNullOrEmpty(Cfg.ApiBase) ? DefaultApi : Cfg.ApiBase.TrimEnd('/');
+    public string BaseUrl
+    {
+        get
+        {
+            if (!string.IsNullOrEmpty(Cfg.BaseUrl)) return Cfg.BaseUrl.TrimEnd('/');
+            return Uri.TryCreate(Api, UriKind.Absolute, out var u) ? u.GetLeftPart(UriPartial.Authority) : DefaultApi;
+        }
+    }
+
+    // --- status / icon ---
+    static Icon IconFor(Color c)
+    {
+        lock (Icons)
+        {
+            if (Icons.TryGetValue(c, out var i)) return i;
+            using var bmp = new Bitmap(32, 32);
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                using var b = new SolidBrush(c);
+                g.FillEllipse(b, 3, 3, 26, 26);
+            }
+            var h = bmp.GetHicon();
+            i = (Icon)Icon.FromHandle(h).Clone(); // clone owns its copy, so the raw handle can go
+            DestroyIcon(h);
+            return Icons[c] = i;
+        }
+    }
+
+    public void Set(string state, string label)
+    {
+        State = state; Label = label;
+        var color = state == "connected" ? Orange : state == "error" ? Red : Grey;
+        try
+        {
+            ui.BeginInvoke(new Action(() =>
+            {
+                statusItem.Text = label;
+                icon.Icon = IconFor(color);
+                icon.Text = ("PhoenixTray - " + label)[..Math.Min(63, 14 + label.Length)]; // NotifyIcon.Text max 63
+            }));
+        }
+        catch (InvalidOperationException) { } // handle gone (quitting)
+    }
+
+    // --- worker ---
+    void Commit(long offset)
+    {
+        St.Path = read.Path; St.Offset = offset; St.GmodPid = read.Gmod_pid;
+        Store.Save(St, "state.json", dir);
+    }
+
+    Sender NewSender() => new(Api, Cfg.Token, Commit, St.LastRulesVersion, PostFn, Clock);
+
+    /// <summary>One worker iteration (called every ~1s): detect (5s), tail, filter, send, heartbeat (30s).</summary>
+    public void Tick()
+    {
+        bool beat = false, gmod;
+        string beatState;
+        lock (gate)
+        {
+            var now = Clock();
+            if (CfgError != null) { Set("error", "Configuration error: " + CfgError); return; }
+            if (now - lastDetect >= DetectSecs) { lastDetect = now; (pid, log) = Detect(Cfg.LogPath); }
+            Step();
+            gmod = pid != null;
+            beatState = Cfg.Paused ? "paused" : State;
+            if (!string.IsNullOrEmpty(Cfg.Token) && now - lastBeat >= BeatSecs) { lastBeat = now; beat = true; }
+        }
+        if (beat) Beat(Hc, Api, Cfg.Token, Version, beatState, gmod); // outside the lock: up to 15s of network
+    }
+
+    void Step()
+    {
+        if (string.IsNullOrEmpty(Cfg.Token)) { Set("waiting", "Not paired"); return; }
+        if (Cfg.Paused) { Set("waiting", "Paused"); return; }
+        var s = sender ??= NewSender();
+        if (s.Error != null) { Set("error", ErrText(s.Error)); return; }
+        if (pid == null) { Set("waiting", "Waiting for GMod"); return; }
+        if (log == null || !File.Exists(log)) { Set("error", "console.log not found (set log_path in config.json)"); return; }
+        if (read.Gmod_pid != null && read.Gmod_pid != pid) s = sender = NewSender(); // new run: old queued lines are stale
+
+        var (lines, off) = Tailer.Tail(log, read, pid);
+        var first = read.Path == null;
+        read.Path = log; read.Offset = off; read.Gmod_pid = pid;
+        if (first) Commit(off);
+        if (lines.Count > 0) s.Add(Filtering.Apply(lines, St.Rules), off);
+        s.Flush();
+        if (s.ServerRulesVersion != null && s.ServerRulesVersion != St.LastRulesVersion && Clock() - lastFetch >= RulesRetrySecs)
+            FetchRules();
+        if (s.Error != null) Set("error", ErrText(s.Error));
+        else if (s.Backoff > Sender.BackoffMin) Set("error", "Backend unreachable, retrying");
+        else Set("connected", "Connected");
+    }
+
+    static string ErrText(string e) => e == "re-pair" ? "Token rejected - re-pair" : "Redirect blocked - check api_base";
+
+    public void FetchRules()
+    {
+        lock (gate)
+        {
+            if (string.IsNullOrEmpty(Cfg.Token) || CfgError != null) return;
+            lastFetch = Clock();
+            var (status, _, body) = (PostFn ?? new Sender.Post(Http.Send))("GET", Api + "/api/member/console-filter-rules", Cfg.Token, null);
+            if (status == 200 && body != null)
+            {
+                try
+                {
+                    St.Rules = body.Deserialize<Rules>(new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                    St.LastRulesVersion = St.Rules?.Version;
+                    Store.Save(St, "state.json", dir);
+                }
+                catch (JsonException) { }
+            }
+            else if (status == 401) Set("error", "Token rejected - re-pair");
+        }
+    }
+
+    // --- menu actions (UI thread) ---
+    public void Pair()
+    {
+        if (CfgError != null) return;
+        if (PairForm != null && !PairForm.IsDisposed) { PairForm.Activate(); return; }
+        var f = PairForm = new PairForm(BaseUrl, OnToken);
+        f.FormClosed += (_, _) => { if (PairForm == f) PairForm = null; };
+        f.Show();
+    }
+
+    void OnToken(string token) => Task.Run(() =>
+    {
+        lock (gate)
+        {
+            Cfg.Token = token;
+            Store.Save(Cfg, "config.json", dir);
+            sender = null;
+            FetchRules();
+            if (State != "error") Set("connected", "Paired");
+        }
+    });
+
+    public void TogglePause()
+    {
+        if (CfgError != null) return;
+        Cfg.Paused = !Cfg.Paused; // plain bool write; no lock so the menu never waits on network
+        Store.Save(Cfg, "config.json", dir);
+    }
+
+    public void SendTest()
+    {
+        if (string.IsNullOrEmpty(Cfg.Token)) { Balloon("Not paired - use Pair... first", false); return; }
+        var (api, tok) = (Api, Cfg.Token);
+        Task.Run(() =>
+        {
+            var (ok, msg) = TestFn(Hc, api, tok);
+            Balloon(msg, ok);
+        });
+    }
+
+    void Balloon(string msg, bool ok)
+    {
+        try { ui.BeginInvoke(new Action(() => icon.ShowBalloonTip(10000, "PhoenixTray Test", msg, ok ? ToolTipIcon.Info : ToolTipIcon.Warning))); }
+        catch (InvalidOperationException) { }
+    }
+
+    public bool AutostartOn()
+    {
+        using var k = Registry.CurrentUser.OpenSubKey(RunKey);
+        return k?.GetValue(runValue) != null;
+    }
+
+    public void ToggleAutostart()
+    {
+        using var k = Registry.CurrentUser.CreateSubKey(RunKey);
+        if (k.GetValue(runValue) != null) k.DeleteValue(runValue, false);
+        else k.SetValue(runValue, $"\"{Environment.ProcessPath}\"");
+    }
+
+    public void Quit()
+    {
+        stop.Set();
+        icon.Visible = false;
+        icon.Dispose();
+        ExitThread();
+    }
+}

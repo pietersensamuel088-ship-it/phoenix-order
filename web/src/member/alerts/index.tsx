@@ -12,7 +12,7 @@ import { api, ApiError, errorMessage, isUnauthorized, Row } from '../../api';
 import { notify, confirmAction } from '../../ui';
 import { AlertModule, SIT_BIND, TERRITORIES, clampTax, discordReport, roundNet, roundTotal, taxCut } from './engine';
 import {
-  FeedItem, ImportReport, adjustSits, closeReport, openReport, canWatchFiles, copyGive, loadGangNames, loadMySits, loadPayoutRound, pickConsoleLog, resetMySits, playAlert, primeAudio, resetRound, rereadConsoleLog, requestPayoutReRead, stopWatching, updateSettings,
+  FeedItem, ImportReport, adjustSits, closeReport, openReport, canWatchFiles, copyGive, loadGangNames, loadMySits, syncPayoutRound, pickConsoleLog, resetMySits, playAlert, primeAudio, resetRound, rereadConsoleLog, requestPayoutReRead, stopWatching, updateSettings,
   useAlerts,
 } from './store';
 import { TrayStatus } from './tray-status';
@@ -344,7 +344,7 @@ function PayoutsTab() {
 
   const openRound = async () => {
     try {
-      await loadPayoutRound();
+      await syncPayoutRound();
       notify.success('Payout round opened');
     } catch (e) {
       notify.error((e as Error).message);
@@ -392,7 +392,7 @@ function PayoutsTab() {
           copy(cmd, '/give command copied — now pay the player in game');
         }}>Copy /give</Button>
         {!hasRound && <Button color="blue" leftSection={<LuPlay />} onClick={openRound}>Open payout round</Button>}
-        {hasRound && s.round.tray_active && <Button variant="light" leftSection={<LuRefreshCw />} onClick={async () => {
+        {hasRound && <Button variant="light" leftSection={<LuRefreshCw />} onClick={async () => {
           if (!await confirmAction({ title: 'Re-read entire console.log?', message: 'The tray will re-read the entire file for withdrawals and payments. Events already saved are not counted twice.', confirmLabel: 'Re-read' })) return;
           await requestPayoutReRead();
         }}>Re-read log</Button>}

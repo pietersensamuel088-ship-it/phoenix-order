@@ -4,11 +4,11 @@ import {
   Stack, Stepper, Switch, Table, Tabs, Text, TextInput, Title,
 } from '@mantine/core';
 import {
-  LuBookOpen, LuCircleDollarSign, LuCopy, LuFileText, LuHistory, LuMapPin, LuMinus, LuPlay, LuPlus, LuRadar, LuRefreshCw, LuRotateCcw, LuSquare,
+  LuBookOpen, LuCircleDollarSign, LuCopy, LuFileText, LuHistory, LuKeyRound, LuTrash2, LuMapPin, LuMinus, LuPlay, LuPlus, LuRadar, LuRefreshCw, LuRotateCcw, LuSquare,
   LuSave, LuTriangleAlert, LuUserRound, LuUsers, LuVolume2,
 } from 'react-icons/lu';
 import { FormModal, PageHeader } from '../../components';
-import { api, Row } from '../../api';
+import { api, isUnauthorized, Row } from '../../api';
 import { notify, confirmAction } from '../../ui';
 import { AlertModule, SIT_BIND, TERRITORIES, clampTax, discordReport, roundNet, roundTotal, taxCut } from './engine';
 import {
@@ -109,6 +109,50 @@ function SitCounter() {
         <Button size="xs" variant="subtle" color="gray" leftSection={<LuRotateCcw />} onClick={reset} disabled={!sits}>Reset</Button>
       </Stack>
     </Group>
+  </Paper>;
+}
+
+// ─────────── Tray app pairing ───────────
+
+function TrayTokenCard() {
+  const [hasToken, setHasToken] = useState(false);
+  const [token, setToken] = useState<string | null>(null); // plaintext, only right after generating
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [revoked, setRevoked] = useState(false);
+  useEffect(() => { api('/member/console-token').then(r => setHasToken(!!r?.has_token)).catch(() => {}); }, []);
+  const fail = (e: unknown) => setError(isUnauthorized(e) ? 'Session expired — log in again.' : (e as Error).message || 'Network error');
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true); setError(null);
+    try { await fn(); } catch (e) { fail(e); } finally { setBusy(false); }
+  };
+  const generate = () => run(async () => {
+    const r = await api('/member/console-token', { method: 'POST' });
+    setToken(r.token); setHasToken(true); setRevoked(false);
+  });
+  const revoke = () => run(async () => {
+    await api('/member/console-token', { method: 'DELETE' });
+    setToken(null); setHasToken(false); setRevoked(true);
+  });
+  return <Paper p="md" radius="md" mb="md">
+    <Group justify="space-between" wrap="wrap" gap="sm">
+      <Box maw={640}>
+        <Text fw={700}>Tray app token</Text>
+        <Text size="sm" c="dimmed">Pair the Phoenix tray app with your account. The token is shown once — paste it into the app. Generating a new one revokes the old one.</Text>
+      </Box>
+      <Group gap="xs">
+        <Button color="orange" leftSection={<LuKeyRound />} loading={busy} onClick={generate}>{hasToken ? 'Regenerate token' : 'Generate token'}</Button>
+        {hasToken && <Button variant="light" color="red" leftSection={<LuTrash2 />} loading={busy} onClick={revoke}>Revoke</Button>}
+      </Group>
+    </Group>
+    {token && <Group gap="xs" mt="xs" wrap="nowrap">
+      <Code>{token}</Code>
+      <Button size="xs" variant="light" leftSection={<LuCopy />} onClick={() => copy(token, 'Token copied')}>Copy</Button>
+    </Group>}
+    {!hasToken && !revoked && <Text size="xs" c="dimmed" mt="xs">No token</Text>}
+    {revoked && <Text size="xs" c="dimmed" mt="xs">Token revoked</Text>}
+    {hasToken && !token && <Text size="xs" c="dimmed" mt="xs">A token is active (it can't be shown again).</Text>}
+    {error && <Text size="sm" c="red" mt="xs" role="alert">{error}</Text>}
   </Paper>;
 }
 
@@ -547,6 +591,7 @@ export function AlertsPage({ me, onChanged }: { me: Row; onChanged: () => void }
     <ConnectionCard me={me} onChanged={onChanged} />
     {s.reportOpen && s.report && <ImportReportModal report={s.report} onClose={closeReport} />}
     <SitCounter />
+    <TrayTokenCard />
     <Tabs value={tab} onChange={setTab} keepMounted={false}>
       <Tabs.List mb="md">
         <Tabs.Tab value="guide" leftSection={<LuBookOpen />}>Setup guide</Tabs.Tab>

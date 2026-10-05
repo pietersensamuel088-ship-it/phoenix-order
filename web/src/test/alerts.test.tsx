@@ -353,3 +353,61 @@ describe('sit counter by hand', () => {
     expect(getAlertsState().sits).toBe(4);
   });
 });
+
+describe('tray token card', () => {
+  const me = { discord_id: '1', game_name: null };
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  beforeEach(() => {
+    localStorage.clear(); resetForTests(); api.mockReset(); writeText.mockClear();
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    api.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path !== '/member/console-token') return [];
+      if (init?.method === 'POST') return { token: 'po_secret' };
+      if (init?.method === 'DELETE') return { has_token: false };
+      return { has_token: false };
+    });
+  });
+  const open = () => renderWithProviders(<AlertsPage me={me} onChanged={() => {}} />);
+
+  it('starts with no token and an ember generate button', async () => {
+    open();
+    expect(await screen.findByText('No token')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /generate token/i })).toHaveStyle('--button-bg: var(--mantine-color-orange-filled)');
+  });
+  it('shows the token once and copies it', async () => {
+    const user = userEvent.setup();
+    const write = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+    open();
+    await user.click(await screen.findByRole('button', { name: /generate token/i }));
+    expect(await screen.findByText('po_secret')).toBeInTheDocument();
+    expect(api).toHaveBeenCalledWith('/member/console-token', { method: 'POST' });
+    await user.click(screen.getByText('po_secret').parentElement!.querySelector('button')!);
+    expect(write).toHaveBeenCalledWith('po_secret');
+  });
+  it('revokes and returns to no token', async () => {
+    const user = userEvent.setup();
+    open();
+    await user.click(await screen.findByRole('button', { name: /generate token/i }));
+    await user.click(await screen.findByRole('button', { name: /revoke/i }));
+    expect(api).toHaveBeenCalledWith('/member/console-token', { method: 'DELETE' });
+    expect(await screen.findByText('Token revoked')).toBeInTheDocument();
+    expect(screen.queryByText('po_secret')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /revoke/i })).not.toBeInTheDocument();
+  });
+  it('shows errors', async () => {
+    const user = userEvent.setup();
+    open();
+    api.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (init?.method === 'POST') throw new ApiError('nope', 401);
+      return [];
+    });
+    await user.click(await screen.findByRole('button', { name: /generate token/i }));
+    expect(await screen.findByText(/session expired/i)).toBeInTheDocument();
+    api.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (init?.method === 'POST') throw new Error('Failed to fetch');
+      return [];
+    });
+    await user.click(screen.getByRole('button', { name: /generate token/i }));
+    expect(await screen.findByText('Failed to fetch')).toBeInTheDocument();
+  });
+});

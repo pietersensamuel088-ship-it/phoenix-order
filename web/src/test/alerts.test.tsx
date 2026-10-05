@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen } from '@testing-library/react';
 import { renderWithProviders } from './render';
 import { PAYCHECK_SEC, applyPayment, discordReport, emptyRound, estimateTimes, giveCommand, historyEvents, parseLine, reportBody, roundNet } from '../member/alerts/engine';
-import { adjustSits, copyGive, getAlertsState, handleLine, loadGangNames, resetForTests, updateSettings } from '../member/alerts/store';
+import { adjustSits, copyGive, getAlertsState, handleLine, loadGangNames, replayHistory, resetForTests, updateSettings } from '../member/alerts/store';
 import { AlertsPage } from '../member/alerts';
 import { GameAlertsPage } from '../pages/game-alerts';
 
@@ -21,6 +21,8 @@ describe('parseLine', () => {
   it('reads territory captures', () => {
     expect(parseLine('Your gang territory Car Park is being captured!')).toEqual({ kind: 'territory', name: 'Car Park' });
     expect(parseLine('{orange MUTINY Turf} | {yellow TURF WAR} started for {green Town Square}! Get to the zone!'))
+      .toEqual({ kind: 'territory', name: 'Town Square' });
+    expect(parseLine('MUTINY Turf | TURF WAR started for Town Square! Get to the zone!'))
       .toEqual({ kind: 'territory', name: 'Town Square' });
   });
   it('reads printer and bot rack withdrawals', () => {
@@ -229,6 +231,16 @@ describe('history from an old console log', () => {
     const events = historyEvents(lines, lines.map((_, i) => END + i * 1000), new Set(['our guy']));
     expect(events.map(e => e.kind === 'kill' ? `kill:${e.who}` : e.kind)).toEqual(['sit', 'scanner', 'kill:Raider', 'kill:Enemy']);
     expect(events[0].at).toBe(new Date(END).toISOString());
+  });
+
+  it('shows older turf alerts in the Territory tab without posting them', async () => {
+    resetForTests(); api.mockReset(); api.mockResolvedValue({ saved: 1 });
+    const cursor = { at: new Date(END).toISOString() } as never;
+    await replayHistory({ type: 'history', lines: ['Your gang territory Car Park is being captured!'], modified: END, cursor, resumed: false } as never, {}, Promise.resolve());
+    const s = getAlertsState();
+    expect(s.turf.map(f => f.name)).toEqual(['Car Park']);
+    expect(s.last.territory?.text).toBe('Car Park is being captured');
+    expect(api.mock.calls.some(c => c[0] === '/member/game-alerts')).toBe(false);
   });
 });
 

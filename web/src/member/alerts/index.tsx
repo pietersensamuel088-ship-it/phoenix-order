@@ -213,7 +213,7 @@ function TurfFights() {
     <Stack gap="xs">
       {fights.map(f => {
         const live = Date.now() - f.last <= 5 * 60 * 1000;
-        return <Group key={f.start} justify="space-between" wrap="nowrap">
+        return <Group key={`${f.name}:${f.start}`} justify="space-between" wrap="nowrap">
           <Group gap="sm" wrap="nowrap">
             <Text fw={700}>{f.name}</Text>
             {live && <Badge size="xs" color="red" variant="filled">live</Badge>}

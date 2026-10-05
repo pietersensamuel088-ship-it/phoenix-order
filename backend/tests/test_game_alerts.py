@@ -252,12 +252,12 @@ def test_turf_fights_are_per_territory_and_kills_join_the_latest_fight():
     assert raid["type"] == "raid" and raid["outcome"] == "lost"
 
 
-async def test_kills_during_a_turf_fight_are_kept_when_they_involve_a_member(client, db, staff_setup):
+async def test_kills_during_a_turf_fight_are_all_kept(client, db, staff_setup):
     login(client, staff_setup["recruit"])
     await client.put("/api/member/game-name", json={"game_name": "Our Guy"})
     assert (await client.post("/api/member/game-kills", json={"killer": "Enemy", "victim": "Our Guy"})).json() == {"ignored": True}
     await client.post("/api/member/game-alerts", json={"kind": "territory", "name": "Car Park"})
-    assert (await client.post("/api/member/game-kills", json={"killer": "Enemy", "victim": "Stranger"})).json() == {"ignored": True}
+    assert (await client.post("/api/member/game-kills", json={"killer": "Enemy", "victim": "Stranger"})).json()["duplicate"] is False  # turf fight keeps every kill
     assert (await client.post("/api/member/game-kills", json={"killer": "Our Guy", "victim": "Enemy"})).json()["duplicate"] is False
     login(client, staff_setup["officer"])
     data = (await client.get("/api/game-alerts/overview")).json()

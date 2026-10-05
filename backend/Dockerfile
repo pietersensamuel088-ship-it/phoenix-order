@@ -5,4 +5,5 @@ RUN pip install --no-cache-dir -r requirements.txt -r requirements-platform.txt
 COPY backend ./backend
 COPY migrations ./migrations
 COPY alembic.ini ./
-CMD ["uvicorn", "backend.app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# ponytail: X-Forwarded-For and --proxy-headers assume nginx is the only proxy; if Cloudflare or another proxy sits in front, use its client-IP header instead.
+CMD ["uvicorn", "backend.app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips=*"]

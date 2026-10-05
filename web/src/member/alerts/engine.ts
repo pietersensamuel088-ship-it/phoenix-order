@@ -153,7 +153,7 @@ export type HistoryEvent = { kind: 'scanner' | 'territory' | 'turfwar' | 'turf_w
 export function historyEvents(lines: string[], times: number[], gang: Set<string>): HistoryEvent[] {
   const out: HistoryEvent[] = [];
   const trippers = new Map<string, number>();
-  let fightAt = -Infinity;
+  let fightAt = -Infinity, turfAt = -Infinity;
   lines.forEach((line, i) => {
     const ev = parseLine(line);
     if (!ev) return;
@@ -165,12 +165,12 @@ export function historyEvents(lines: string[], times: number[], gang: Set<string
       trippers.set(ev.who.toLowerCase(), t);
       item = { kind: 'scanner', at, num: ev.num, who: ev.who, job: ev.job };
     } else if (ev.kind === 'territory' || ev.kind === 'turfwar') {
-      fightAt = t;
+      fightAt = turfAt = t;
       item = { kind: ev.kind, at, name: ev.name };
     } else if (ev.kind === 'turf_won') {
       item = { kind: 'turf_won', at, name: ev.name, who: ev.who };
     } else if (ev.kind === 'kill' && t - fightAt <= FIGHT_WINDOW_MS
-      && [ev.killer, ev.victim].some(n => gang.has(n.toLowerCase()) || t - (trippers.get(n.toLowerCase()) ?? -Infinity) <= FIGHT_WINDOW_MS)) {
+      && (t - turfAt <= FIGHT_WINDOW_MS || [ev.killer, ev.victim].some(n => gang.has(n.toLowerCase()) || t - (trippers.get(n.toLowerCase()) ?? -Infinity) <= FIGHT_WINDOW_MS))) {
       item = { kind: 'kill', at, who: ev.killer, victim: ev.victim, weapon: ev.weapon };
     }
     // The server rejects a whole batch over one bad field, so drop odd lines here.

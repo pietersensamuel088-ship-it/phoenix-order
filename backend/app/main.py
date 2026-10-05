@@ -1,15 +1,18 @@
 from datetime import date, datetime, timedelta, timezone
 from typing import Literal
 from urllib.parse import urlencode
+import hashlib
 import os
 import re
 import secrets
 import httpx
 from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
+from pathlib import Path
 from fastapi.middleware.cors import CORSMiddleware
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from typing import Annotated
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
@@ -26,8 +29,11 @@ from .channels import ANNOUNCEMENT_KEYS, CHANNEL_KEYS, CHANNEL_SETTINGS
 from .models import ActionStatus, Announcement, AuditLog, Blacklist, DiscordRole, GameAlert, Loa, ManagedAction, Member, Rank, MeetingForm, Setting, TempPartyGrant, Ticket, Wheel
 
 cfg = settings(); serializer = URLSafeTimedSerializer(cfg.session_secret, salt="phoenix-session")
+def hash_token(token: str) -> str: return hashlib.sha256(token.encode()).hexdigest()
 def rate_limit_key(request: Request) -> str:
-    """Rate-limit authenticated staff by Discord ID, public traffic by IP."""
+    """Rate-limit tray apps by token, authenticated staff by Discord ID, public traffic by IP."""
+    auth=request.headers.get("authorization","")
+    if auth.startswith("Bearer ") and request.url.path in {"/api/member/console-ingest","/api/member/console-filter-rules"}: return f"console:{hash_token(auth[7:].strip())[:16]}"
     raw=request.cookies.get("phoenix_session")
     try:
         user=serializer.loads(raw,max_age=28800) if raw else None
@@ -243,6 +249,13 @@ async def member_user(request: Request, db: AsyncSession = Depends(get_session))
     is_staff = bool(highest and highest.staff_access)
     return {**user, "is_staff": is_staff, "rank_name": highest.name if highest else None, "rank_position": highest.position if highest else 0, "permissions": set(highest.permissions or []) if highest else set()}
 
+# console_member — the tray app, paired with a token (Authorization: Bearer po_...); only the console-* routes accept it
+async def console_member(request: Request, db: AsyncSession = Depends(get_session)) -> Member:
+    auth = request.headers.get("authorization", "")
+    member = await db.scalar(select(Member).where(Member.console_token_hash == hash_token(auth[7:].strip()), Member.left_at.is_(None))) if auth.startswith("Bearer ") else None
+    if not member: raise HTTPException(401, "Invalid or revoked token")
+    return member
+
 # ---------------------------------------------------------------------------
 # Member panel routes — /api/member/*
 # ---------------------------------------------------------------------------
@@ -368,6 +381,7 @@ async def store_kill(db: AsyncSession, info: dict, reporter: int, at: datetime |
     now=at or datetime.now(timezone.utc)
     recent=(await db.execute(select(GameAlert.kind,GameAlert.details).where(GameAlert.kind.in_(["scanner","territory","turfwar"]),
                                                                            GameAlert.created_at>=now-game_alerts.RAID_GAP,GameAlert.created_at<=now))).all()
+    if any(kind in ("territory","turfwar") for kind,_ in recent): return await store_game_alert(db,"kill",info,reporter,at)  # turf fight: keep every kill
     trippers={d["who"].casefold() for kind,d in recent if kind=="scanner"}
     names={info["killer"].casefold(),info["victim"].casefold()}
     gang=await gang_game_names(db)
@@ -377,6 +391,10 @@ async def store_kill(db: AsyncSession, info: dict, reporter: int, at: datetime |
     if not result["duplicate"] and info["killer"].casefold() in trippers and info["victim"].casefold() in gang and info["killer"].casefold() not in gang:
         await store_game_alert(db,"raid",info,reporter,at)
     return result
+
+async def store_event(db: AsyncSession, kind: str, info: dict, reporter: int, at: datetime | None=None) -> dict:
+    """Kills go through the raid filter, everything else is merged by store_game_alert."""
+    return await (store_kill(db,info,reporter,at) if kind=="kill" else store_game_alert(db,kind,info,reporter,at))
 
 @app.post("/api/member/game-alerts")
 @limiter.limit("60/minute")
@@ -437,15 +455,78 @@ async def report_game_history(request: Request, data: LogHistory, user: dict=Dep
         c=by_kind.setdefault(ev.kind,{"saved":0,"dup":0,"old":0,"ignored":0})
         at=min(ev.at.astimezone(timezone.utc) if ev.at.tzinfo else ev.at.replace(tzinfo=timezone.utc),now)
         if at<now-game_alerts.HISTORY_MAX_AGE: c["old"]+=1; continue
-        try:
-            if ev.kind=="kill": result=await store_kill(db,game_alerts.details("kill",None,ev.who,None,None,None,0,False,ev.victim,ev.weapon),user["id"],at)
-            else: result=await store_game_alert(db,ev.kind,game_alerts.details(ev.kind,ev.num,ev.who,ev.job,ev.name,None,0,False),user["id"],at)
+        try: result=await store_event(db,ev.kind,game_alerts.details(ev.kind,ev.num,ev.who,ev.job,ev.name,None,0,False,ev.victim,ev.weapon),user["id"],at)
         except ValueError: c["ignored"]+=1; continue
         if result.get("ignored"): c["ignored"]+=1
         elif result.get("duplicate"): c["dup"]+=1
         else: c["saved"]+=1; saved+=1
     if data.cursor: await save_log_cursor(db,user["id"],data.cursor)
     await db.commit(); return {"saved":saved,"by_kind":by_kind}
+
+# Tray app pairing: the token is shown once, only its sha256 is kept. A new one replaces (revokes) the old one.
+@app.get("/api/member/download-tray-app")
+async def download_tray_app(user: dict=Depends(member_user)):
+    p = Path(os.environ.get("TRAY_EXE_PATH") or Path(__file__).resolve().parents[2] / "tray" / "dist" / "phoenix_tray.exe")
+    if not p.is_file(): raise HTTPException(404, "Tray app not available")
+    return FileResponse(p, media_type="application/octet-stream", filename="phoenix_tray.exe")  # sets Content-Disposition: attachment
+
+
+@app.get("/api/member/console-token")
+async def console_token_status(user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    return {"has_token": bool((await db.get(Member,user["id"])).console_token_hash)}
+
+@app.post("/api/member/console-token")
+@limiter.limit("10/minute")
+async def console_token_create(request: Request, user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    token="po_"+secrets.token_urlsafe(32); m=await db.get(Member,user["id"])
+    m.console_token_hash=hash_token(token); m.console_token_created_at=datetime.now(timezone.utc); await db.commit()
+    return {"token":token}
+
+@app.delete("/api/member/console-token")
+async def console_token_revoke(user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    m=await db.get(Member,user["id"]); m.console_token_hash=None; m.console_token_created_at=None; await db.commit()
+    return {"has_token":False}
+
+@app.get("/api/member/console-filter-rules")
+@limiter.limit("30/minute")
+@limiter.limit("120/minute", key_func=get_remote_address)
+async def console_filter_rules(request: Request, member: Member=Depends(console_member)):
+    headers={"ETag":f'"{game_alerts.RULES_VERSION}"'}
+    if request.headers.get("if-none-match","").strip('"')==game_alerts.RULES_VERSION: return Response(status_code=304,headers=headers)
+    return JSONResponse({"version":game_alerts.RULES_VERSION,"contains":game_alerts.CONSOLE_RULES},headers=headers)
+
+class ConsoleLine(BaseModel):
+    at: int | None = None  # unix seconds the tray read the line (None = just now)
+    text: str = Field(max_length=1000)
+
+class ConsoleIngest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    sent_at: int
+    rules_version: str = Field(max_length=64)
+    lines: list[ConsoleLine] = Field(max_length=500)
+
+CONSOLE_LIVE_AGE=60  # seconds; older lines are history: saved for stats, never posted
+def console_body_limit(request: Request):
+    if int(request.headers.get("content-length") or 0)>256*1024: raise HTTPException(413,"Batch too large")  # ponytail: chunked bodies carry no length; web/nginx.conf caps those (256k on console-ingest)
+
+# Batches of console.log lines from the tray app. Ages are measured against sent_at, so a wrong PC clock does not matter.
+@app.post("/api/member/console-ingest")
+@limiter.limit("60/minute")
+@limiter.limit("120/minute", key_func=get_remote_address)
+async def console_ingest(request: Request, data: ConsoleIngest, member: Member=Depends(console_member), db: AsyncSession=Depends(get_session), _=Depends(console_body_limit)):
+    now=datetime.now(timezone.utc); saved=dup=ignored=0
+    for line in data.lines:
+        ev=game_alerts.parse_line(line.text)
+        if not ev: ignored+=1; continue
+        age=data.sent_at-line.at if line.at is not None else 0
+        if age<=CONSOLE_LIVE_AGE: at=None
+        elif age<=game_alerts.HISTORY_MAX_AGE.total_seconds(): at=now-timedelta(seconds=age)
+        else: ignored+=1; continue
+        result=await store_event(db,ev["kind"],ev["info"],member.discord_id,at)
+        if result.get("ignored"): ignored+=1
+        elif result.get("duplicate"): dup+=1
+        else: saved+=1
+    return {"saved":saved,"dup":dup,"ignored":ignored,"rules_version":game_alerts.RULES_VERSION}
 
 # Server staff press a keybind in game (`echo PO_SIT_TAKEN`) when they take a sit; their own console log reports it.
 # Sits are personal: only the member sees and resets their own count.

@@ -7,6 +7,8 @@ Kills are only kept when they happen in the minutes after a scanner trip or a te
 involve someone who tripped a scanner or a gang member (by in-game name). They are never posted;
 staff see them grouped into raids and turf fights (Command Center → Game Alerts).
 """
+import hashlib
+import re
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -24,6 +26,34 @@ HISTORY_NOTE = "Read later from a console log, not posted"
 # Bot config field / Command Center channel setting each posted kind goes to (kills are not posted).
 CHANNEL_FIELDS = {"scanner": "scanner_alert_channel_id", "territory": "territory_alert_channel_id", "turfwar": "territory_alert_channel_id", "payout": "payout_alert_channel_id",
                   "raid": "raid_alert_channel_id"}
+
+# Substrings the tray app prefilters console.log lines with (case-sensitive); change them and RULES_VERSION changes.
+CONSOLE_RULES = ["was tripped by", "Your gang territory", "TURF WAR", "won the turf battle", " killed ", "PO_SIT_TAKEN"]
+RULES_VERSION = hashlib.sha256("|".join(CONSOLE_RULES).encode()).hexdigest()[:12]
+
+# Port of parseLine in web/src/member/alerts/engine.ts (payouts and withdrawals stay browser-only).
+SCANNER_RX = re.compile(r"Scanner (\d+) was tripped by (.+?) \((.+?)\)\.?")
+TERRITORY_RX = re.compile(r"Your gang territory (.+?) is being captured!")
+TURFWAR_RX = re.compile(r"TURF WAR\}?\s+started for\s+(?:\{\w+\s+)?(.+?)(?:\}|[!.]|$)")
+TURF_WON_RX = re.compile(r"\|\s*\{\w+\s+([^}]+)\}\s+won the turf battle for\s+\{\w+\s+([^}]+)\}")
+KILL_RX = re.compile(r"^(?:\^\d)?(.+) killed (.+) using (\S+)$")
+
+
+def parse_line(line: str) -> dict | None:
+    """One console.log line -> {"kind", "info"} (info as `details` stores it), or None when it is not an event we keep."""
+    if line.strip() == "PO_SIT_TAKEN":
+        return {"kind": "sit", "info": {}}
+    if m := SCANNER_RX.search(line):
+        return {"kind": "scanner", "info": details("scanner", m[1].strip(), m[2].strip() or "(unknown)", m[3].strip(), None, None, 0, False)}
+    if m := TERRITORY_RX.search(line):
+        return {"kind": "territory", "info": details("territory", None, None, None, m[1].strip() or "(unknown)", None, 0, False)}
+    if m := TURFWAR_RX.search(line):
+        return {"kind": "turfwar", "info": details("turfwar", None, None, None, m[1].strip() or "(unknown)", None, 0, False)}
+    if m := TURF_WON_RX.search(line):
+        return {"kind": "turf_won", "info": details("turf_won", None, m[1].strip(), None, m[2].strip(), None, 0, False)}
+    if m := KILL_RX.match(line.strip()):
+        return {"kind": "kill", "info": details("kill", None, m[1].strip(), None, None, None, 0, False, m[2].strip(), m[3])}
+    return None
 
 
 def details(kind: str, num: str | None, who: str | None, job: str | None, name: str | None, amount: int | None, tax: float, tip: bool,

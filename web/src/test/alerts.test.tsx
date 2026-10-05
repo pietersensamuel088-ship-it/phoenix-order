@@ -126,10 +126,10 @@ describe('alerts store', () => {
     handleLine('Your gang territory Car Park is being captured!');
     handleLine('Our Guy killed Enemy using m9k_ak47');
     handleLine('Enemy killed Our Guy using m9k_ak47');
-    handleLine('Enemy killed Stranger using m9k_ak47');  // not about us: ignored
+    handleLine('Enemy killed Stranger using m9k_ak47');  // not about us: still reported
     handleLine('Your gang territory Car Park is being captured!');  // same fight continues
     expect(getAlertsState().turf).toMatchObject([{ name: 'Car Park', kills: 1, deaths: 1 }]);
-    expect(api.mock.calls.filter(c => c[0] === '/member/game-kills')).toHaveLength(2);
+    expect(api.mock.calls.filter(c => c[0] === '/member/game-kills')).toHaveLength(3);
   });
 
   it('counts a sit when the staff keybind marker shows up', async () => {
@@ -351,5 +351,73 @@ describe('sit counter by hand', () => {
     await adjustSits(1);
     expect(api).toHaveBeenCalledWith('/member/sits/adjust', { method: 'POST', body: JSON.stringify({ delta: 1 }) });
     expect(getAlertsState().sits).toBe(4);
+  });
+});
+
+describe('tray token card', () => {
+  const me = { discord_id: '1', game_name: null };
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  beforeEach(() => {
+    localStorage.clear(); resetForTests(); api.mockReset(); writeText.mockClear();
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    api.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path !== '/member/console-token') return [];
+      if (init?.method === 'POST') return { token: 'po_secret' };
+      if (init?.method === 'DELETE') return { has_token: false };
+      return { has_token: false };
+    });
+  });
+  const open = () => renderWithProviders(<AlertsPage me={me} onChanged={() => {}} />);
+
+  it('starts with no token and an ember generate button', async () => {
+    open();
+    expect(await screen.findByText('No token')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /generate token/i })).toHaveStyle('--button-bg: var(--mantine-color-orange-filled)');
+  });
+  it('shows the token once and copies it', async () => {
+    const user = userEvent.setup();
+    const write = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+    open();
+    await user.click(await screen.findByRole('button', { name: /generate token/i }));
+    expect(await screen.findByText('po_secret')).toBeInTheDocument();
+    expect(api).toHaveBeenCalledWith('/member/console-token', { method: 'POST' });
+    await user.click(screen.getByText('po_secret').parentElement!.querySelector('button')!);
+    expect(write).toHaveBeenCalledWith('po_secret');
+  });
+  it('revokes and returns to no token', async () => {
+    const user = userEvent.setup();
+    open();
+    await user.click(await screen.findByRole('button', { name: /generate token/i }));
+    await user.click(await screen.findByRole('button', { name: /revoke/i }));
+    expect(api).toHaveBeenCalledWith('/member/console-token', { method: 'DELETE' });
+    expect(await screen.findByText('Token revoked')).toBeInTheDocument();
+    expect(screen.queryByText('po_secret')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /revoke/i })).not.toBeInTheDocument();
+  });
+  it('shows errors', async () => {
+    const user = userEvent.setup();
+    open();
+    api.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (init?.method === 'POST') throw new ApiError('nope', 401);
+      return [];
+    });
+    await user.click(await screen.findByRole('button', { name: /generate token/i }));
+    expect(await screen.findByText(/session expired/i)).toBeInTheDocument();
+    api.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (init?.method === 'POST') throw new Error('Failed to fetch');
+      return [];
+    });
+    await user.click(screen.getByRole('button', { name: /generate token/i }));
+    expect(await screen.findByText('Failed to fetch')).toBeInTheDocument();
+  });
+});
+
+describe('TrayTokenCard download button', () => {
+  beforeEach(() => { localStorage.clear(); resetForTests(); api.mockReset(); api.mockResolvedValue([]); });
+  it('renders a download link to the tray app', async () => {
+    renderWithProviders(<AlertsPage me={{ discord_id: '1', game_name: null }} onChanged={() => {}} />);
+    const link = await screen.findByRole('link', { name: /download tray app/i });
+    expect(link).toHaveAttribute('href', '/api/member/download-tray-app');
+    expect(link).toHaveAttribute('download');
   });
 });

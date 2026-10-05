@@ -322,6 +322,7 @@ function fightKill(killer: string, victim: string) {
   const now = Date.now();
   const raid = now - lastTripAt <= RAID_WINDOW_MS, turf = now - lastTurfAt <= RAID_WINDOW_MS;
   if (!raid && !turf) return false;
+  if (turf) return true; // turf fight: keep every kill
   return [killer, victim].some(name => isOurs(name) || (raid && now - (trippers.get(name.toLowerCase()) ?? 0) <= RAID_WINDOW_MS));
 }
 

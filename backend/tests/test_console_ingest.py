@@ -135,3 +135,13 @@ def test_parse_line_parity():
     assert p(" PO_SIT_TAKEN ") == {"kind": "sit", "info": {}}
     assert p("[DarkRP] +500$") is None and p("hello") is None
     assert len(game_alerts.RULES_VERSION) == 12
+
+
+def test_bearer_keys_only_console_routes():
+    from starlette.requests import Request
+    from backend.app.main import rate_limit_key
+
+    def key(path):
+        return rate_limit_key(Request({"type": "http", "path": path, "headers": [(b"authorization", b"Bearer po_rand")], "client": ("1.2.3.4", 1)}))
+    assert key("/api/member/console-ingest").startswith("console:")
+    assert key("/api/member/me") == "ip:1.2.3.4"

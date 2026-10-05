@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from typing import Annotated
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
@@ -32,7 +32,7 @@ def hash_token(token: str) -> str: return hashlib.sha256(token.encode()).hexdige
 def rate_limit_key(request: Request) -> str:
     """Rate-limit tray apps by token, authenticated staff by Discord ID, public traffic by IP."""
     auth=request.headers.get("authorization","")
-    if auth.startswith("Bearer "): return f"console:{hash_token(auth[7:].strip())[:16]}"
+    if auth.startswith("Bearer ") and request.url.path.startswith("/api/member/console-"): return f"console:{hash_token(auth[7:].strip())[:16]}"
     raw=request.cookies.get("phoenix_session")
     try:
         user=serializer.loads(raw,max_age=28800) if raw else None
@@ -480,6 +480,7 @@ async def console_token_revoke(user: dict=Depends(member_user), db: AsyncSession
 
 @app.get("/api/member/console-filter-rules")
 @limiter.limit("30/minute")
+@limiter.limit("120/minute", key_func=get_remote_address)
 async def console_filter_rules(request: Request, member: Member=Depends(console_member)):
     headers={"ETag":f'"{game_alerts.RULES_VERSION}"'}
     if request.headers.get("if-none-match","").strip('"')==game_alerts.RULES_VERSION: return Response(status_code=304,headers=headers)
@@ -490,17 +491,19 @@ class ConsoleLine(BaseModel):
     text: str = Field(max_length=1000)
 
 class ConsoleIngest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     sent_at: int
     rules_version: str = Field(max_length=64)
     lines: list[ConsoleLine] = Field(max_length=500)
 
 CONSOLE_LIVE_AGE=60  # seconds; older lines are history: saved for stats, never posted
 def console_body_limit(request: Request):
-    if int(request.headers.get("content-length") or 0)>256*1024: raise HTTPException(413,"Batch too large")  # ponytail: chunked bodies carry no length; the proxy caps those
+    if int(request.headers.get("content-length") or 0)>256*1024: raise HTTPException(413,"Batch too large")  # ponytail: chunked bodies carry no length; web/nginx.conf caps those (256k on console-ingest)
 
 # Batches of console.log lines from the tray app. Ages are measured against sent_at, so a wrong PC clock does not matter.
 @app.post("/api/member/console-ingest")
 @limiter.limit("60/minute")
+@limiter.limit("120/minute", key_func=get_remote_address)
 async def console_ingest(request: Request, data: ConsoleIngest, member: Member=Depends(console_member), db: AsyncSession=Depends(get_session), _=Depends(console_body_limit)):
     now=datetime.now(timezone.utc); saved=dup=ignored=0
     for line in data.lines:

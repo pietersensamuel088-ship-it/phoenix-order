@@ -411,3 +411,13 @@ describe('tray token card', () => {
     expect(await screen.findByText('Failed to fetch')).toBeInTheDocument();
   });
 });
+
+describe('TrayTokenCard download button', () => {
+  beforeEach(() => { localStorage.clear(); resetForTests(); api.mockReset(); api.mockResolvedValue([]); });
+  it('renders a download link to the tray app', async () => {
+    renderWithProviders(<AlertsPage me={{ discord_id: '1', game_name: null }} onChanged={() => {}} />);
+    const link = await screen.findByRole('link', { name: /download tray app/i });
+    expect(link).toHaveAttribute('href', '/api/member/download-tray-app');
+    expect(link).toHaveAttribute('download');
+  });
+});

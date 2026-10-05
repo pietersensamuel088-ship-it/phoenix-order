@@ -145,3 +145,26 @@ def test_bearer_keys_only_console_routes():
         return rate_limit_key(Request({"type": "http", "path": path, "headers": [(b"authorization", b"Bearer po_rand")], "client": ("1.2.3.4", 1)}))
     assert key("/api/member/console-ingest").startswith("console:")
     assert key("/api/member/me") == "ip:1.2.3.4"
+
+
+DL = "/api/member/download-tray-app"
+
+
+async def test_download_requires_member(client, staff_setup):
+    assert (await client.get(DL)).status_code == 401
+
+
+async def test_download_404_when_missing(client, staff_setup, monkeypatch, tmp_path):
+    monkeypatch.setenv("TRAY_EXE_PATH", str(tmp_path / "nope.exe"))
+    login(client, 3)
+    assert (await client.get(DL)).status_code == 404
+
+
+async def test_download_serves_attachment(client, staff_setup, monkeypatch, tmp_path):
+    exe = tmp_path / "phoenix_tray.exe"
+    exe.write_bytes(b"MZfake")
+    monkeypatch.setenv("TRAY_EXE_PATH", str(exe))
+    login(client, 3)
+    r = await client.get(DL)
+    assert r.status_code == 200 and r.content == b"MZfake"
+    assert r.headers["content-disposition"].startswith("attachment")

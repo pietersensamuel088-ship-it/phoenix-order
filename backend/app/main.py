@@ -7,7 +7,8 @@ import re
 import secrets
 import httpx
 from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from pathlib import Path
 from fastapi.middleware.cors import CORSMiddleware
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from typing import Annotated
@@ -462,6 +463,13 @@ async def report_game_history(request: Request, data: LogHistory, user: dict=Dep
     await db.commit(); return {"saved":saved,"by_kind":by_kind}
 
 # Tray app pairing: the token is shown once, only its sha256 is kept. A new one replaces (revokes) the old one.
+@app.get("/api/member/download-tray-app")
+async def download_tray_app(user: dict=Depends(member_user)):
+    p = Path(os.environ.get("TRAY_EXE_PATH") or Path(__file__).resolve().parents[2] / "tray" / "dist" / "phoenix_tray.exe")
+    if not p.is_file(): raise HTTPException(404, "Tray app not available")
+    return FileResponse(p, media_type="application/octet-stream", filename="phoenix_tray.exe")  # sets Content-Disposition: attachment
+
+
 @app.get("/api/member/console-token")
 async def console_token_status(user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
     return {"has_token": bool((await db.get(Member,user["id"])).console_token_hash)}

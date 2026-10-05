@@ -28,6 +28,10 @@ services:
       dockerfile: backend/Dockerfile
     command: ["/bin/sh", "-c", "alembic upgrade head && uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips=*"]  # ponytail: assumes nginx is the only proxy; if Cloudflare or another proxy sits in front, use its client-IP header instead.
     env_file: .env
+    environment:
+      TRAY_EXE_PATH: ${TRAY_EXE_PATH:-/tray_dist/phoenix_tray.exe}
+    volumes:
+      - ./tray/dist:/tray_dist:ro  # exe built by tray/build.ps1; override TRAY_EXE_PATH to serve elsewhere
     depends_on:
       db: { condition: service_healthy }
       redis: { condition: service_healthy }

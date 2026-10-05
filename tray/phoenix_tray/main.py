@@ -2,6 +2,7 @@ import subprocess
 import sys
 import threading
 import time
+import webbrowser
 
 import pystray
 from PIL import Image, ImageDraw
@@ -35,10 +36,34 @@ class App:
         self.icon = pystray.Icon("phoenix_tray", make_icon("waiting"), "Phoenix Tray", self.menu())
         if self.cfg_error:
             self.set("error", f"Configuration error: {self.cfg_error}")
+        # Auto-enable autostart on first run
+        if not self.st.get("autostart_enabled_on_first_run"):
+            self._enable_autostart_first_run()
+
+    def _enable_autostart_first_run(self):
+        """On first run, automatically enable autostart without user interaction."""
+        if not self.autostart_on():
+            self.toggle_autostart()
+        self.st["autostart_enabled_on_first_run"] = True
+        config.save_state(self.st)
 
     # --- backend ---
     def api(self, path):
         return (self.cfg["api_base"] or DEFAULT_API).rstrip("/") + path
+
+    def get_base_url(self) -> str:
+        """Get the website base URL for opening member/staff sites."""
+        if self.cfg.get("base_url"):
+            return self.cfg["base_url"].rstrip("/")
+        # Fallback: infer from api_base if not set
+        api_base = self.cfg.get("api_base") or DEFAULT_API
+        # Extract protocol and host from api_base
+        if "://" in api_base:
+            parts = api_base.split("://", 1)
+            proto = parts[0]
+            host_path = parts[1].split("/", 1)[0]
+            return f"{proto}://{host_path}"
+        return DEFAULT_API
 
     def fetch_rules(self):
         if not self.cfg["token"]:
@@ -146,6 +171,16 @@ class App:
         target = self.log.parent if self.log else config.app_dir()
         subprocess.Popen(["explorer.exe", str(target)])
 
+    def open_member_site(self, *_):
+        """Open the member site in the default browser."""
+        base_url = self.get_base_url()
+        webbrowser.open(f"{base_url}/member")
+
+    def open_staff_site(self, *_):
+        """Open the staff site (command center) in the default browser."""
+        base_url = self.get_base_url()
+        webbrowser.open(f"{base_url}/command-center")
+
     def autostart_on(self):
         import winreg
         try:
@@ -176,6 +211,8 @@ class App:
             I(lambda _: "Resume" if self.cfg["paused"] else "Pause", self.toggle_pause),
             I("Refresh rules", self.refresh_rules),
             I("Open log folder", self.open_folder),
+            I("Open Member site", self.open_member_site),
+            I("Open Staff site", self.open_staff_site),
             I("Start with Windows", self.toggle_autostart, checked=lambda _: self.autostart_on()),
             I("Quit", self.quit),
         )
@@ -183,7 +220,7 @@ class App:
     def run(self):
         self.fetch_rules()  # cache fallback is already in self.st
         threading.Thread(target=self.loop, daemon=True).start()
-        self.icon.run()
+        self.icon.run()  # tray-only app, no window: it already starts minimized
 
 
 if __name__ == "__main__":

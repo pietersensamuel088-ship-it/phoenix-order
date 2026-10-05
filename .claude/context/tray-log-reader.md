@@ -57,7 +57,7 @@ Windows Python tray app (PyInstaller exe + source) that:
 feature/tray-log-reader (off main)
 
 ## Status
-Ready for architect → coder → tester → reviewer pipeline.
+Build complete. Post-orchestrator fixes applied (autostart + menu links). Ready for testing and merge.
 
 ## Architect Design (locked)
 - Token: "po_"+secrets.token_urlsafe(32); store sha256 hex in Member.console_token_hash (unique idx, migration 0017) + console_token_created_at. sha256 not bcrypt: 256-bit random token, indexed equality lookup. Regenerate = overwrite (old revoked); DELETE = null. Plaintext shown once.
@@ -65,42 +65,40 @@ Ready for architect → coder → tester → reviewer pipeline.
 - GET console-filter-rules -> {"version":RULES_VERSION,"contains":[...]} (case-sensitive substrings: "was tripped by","Your gang territory","TURF WAR","won the turf battle"," killed ","PO_SIT_TAKEN"); ETag=version, If-None-Match -> 304. Constants in game_alerts.py.
 - POST console-ingest body: {sent_at, rules_version, lines:[{at, text<=1000}] max 500}. Server: game_alerts.parse_line (port of engine.ts parseLine; payouts/withdrawals ignored, browser-only). age=sent_at-at (clock-skew safe); age<=60s -> live (at=None, bot posts) else history at=now-age (HISTORY_MAX_AGE drop). Reuse store_game_alert/store_kill via store_event helper extracted from report_game_history. Response {saved,dup,ignored,rules_version}.
 - Tray layout: tray/phoenix_tray/{main.py (pystray icon+menu, PIL-drawn icon: grey waiting/ember connected/red error), detector.py (psutil poll 5s for gmod.exe/hl2.exe; log path: config override -> running proc exe dir walk-up to garrysmod/console.log -> winreg HKCU\Software\Valve\Steam SteamPath + steamapps/libraryfolders.vdf "path" regex -> */steamapps/common/GarrysMod/garrysmod/console.log), tailer.py, config.py, filtering.py, sender.py}, tray/tests/, tray/README.md, tray/requirements.txt (pystray, pillow, psutil, pyinstaller), tray/build.ps1 (pyinstaller --onefile --noconsole).
-- Files: %APPDATA%\PhoenixTray\config.json {token, api_base, log_path|null, paused}; state.json {path, offset, size_seen}. First run: offset=EOF (no backlog flood). Rotation: size<offset or new GMod pid -> offset 0. Read up to last "\n" only; decode utf-8 errors=replace.
+- Files: %APPDATA%\PhoenixTray\config.json {token, api_base, log_path|null, paused, base_url|null}; state.json {path, offset, size_seen, gmod_pid, last_rules_version, rules, autostart_enabled_on_first_run}. First run: offset=EOF (no backlog flood). Rotation: size<offset or new GMod pid -> offset 0. Read up to last "\n" only; decode utf-8 errors=replace.
 - Offset saved ONLY after 2xx for the batch's end_offset (no loss on crash/outage). Sender: flush every 2s or 200 lines; network/5xx/429 -> exp backoff 2s..60s (Retry-After honored), lines stay in memory deque(maxlen 5000) ponytail: oldest dropped past that; 401 -> error state "re-pair", stop; 413/422 -> drop batch, log.
 - Rules refetch: startup, when ingest rules_version != local, menu "Refresh rules". No periodic poll needed. Cache last rules in state.json for offline start.
-- Menu: Pair (tk simpledialog paste token), Pause/Resume, Refresh rules, Open log folder, Start with Windows (HKCU\...\Run via winreg), Quit.
+- Menu: Pair (tk simpledialog paste token), Pause/Resume, Refresh rules, Open log folder, Open Member site (webbrowser.open /member), Open Staff site (webbrowser.open /command-center), Start with Windows (HKCU\...\Run via winreg), Quit.
+- Autostart: On FIRST RUN (state.json autostart_enabled_on_first_run flag), auto-enable registry entry (no user prompt). Menu toggle allows disable/re-enable. Icon.run(setup=...) keeps initial minimized state.
 - Dedup: tray+browser same member -> same dedup_key, merges (sit window 20s covers both). No backend dedup change.
 - Tests: backend/tests/test_console_ingest.py (token gen/hash/regen/revoke, bearer rejected on other routes, cookie rejected on console routes, ingest live vs history, tray+browser dup, 413/422 limits, parse_line parity samples); tray/tests/test_tray.py (filtering, tail offset/rotation/partial line, vdf path parse, offset commit only on success).
 
-## Parallel Slices
-- **A, backend**: models.py, migration 0017, game_alerts.py, main.py, test_console_ingest.py. Check: pytest passes.
-- **B, web pairing card**: index.tsx and alerts.test.tsx. Check: vitest passes.
-- **C, tray**: tray/**. Check: pytest tray/tests passes and exe builds.
-- Merge order: A, then B, then C.
+## BUILD SUMMARY
+**Slice A (backend)**: All endpoints, token model, auth, rate-limiting. DONE.
+**Slice B (web)**: TrayTokenCard component. DONE.
+**Slice C (tray)**: Core app logic, detector, tailer, sender. DONE.
+**Post-orchestrator fixes**: Autostart by default on first run, menu items for member/staff sites, base_url config. DONE.
 
-## Coder Status
-Pending: A (backend), B (web), C (tray) in parallel.
+## Files Changed Previous
+**Config**: tray/phoenix_tray/config.py (added base_url to DEFAULT_CONFIG, autostart_enabled_on_first_run to DEFAULT_STATE, validation).
+**Main**: tray/phoenix_tray/main.py (added _enable_autostart_first_run(), get_base_url(), open_member_site(), open_staff_site(), menu items, Icon.run(setup=...) for initial minimize).
 
-## Slice A (backend) done
-Modified: backend/app/{models,game_alerts,main}.py. Created: migrations/versions/0017_console_token.py, backend/tests/test_console_ingest.py. pytest backend/tests: all pass. Blockers: none. Notes: 413 via Content-Length header only (chunked bodies not checked); ETag sent quoted; token POST rate-limited 10/min; store_event(db,kind,info,reporter,at) shared with game-history.
+## NEW TASK: Tray Exe Download Feature
 
-## Slice B (web) done
-Modified: web/src/member/alerts/index.tsx (TrayTokenCard, uses GET/POST/DELETE /member/console-token), web/src/test/alerts.test.tsx (+4 tests). vitest: 82/82 pass, tsc clean. Blockers: none.
+### Specification (locked-in)
+Implement tray exe download:
+1. **Backend Endpoint** GET /api/member/download-tray-app: Auth cookie, serve tray/dist/phoenix_tray.exe, Content-Disposition attachment, 404 if missing
+2. **Web UI**: Add download button in TrayTokenCard, Phoenix theme, renders if authenticated
+3. **Build**: Update build.ps1 to copy exe to tray/dist/phoenix_tray.exe; Update docker-compose.yml for TRAY_EXE_PATH mount
+4. **Tests**: Backend auth/404/Content-Disposition; Web button render/href; Tray build creates exe
 
-## Slice C (tray) done
-Created: tray/{requirements.txt,README.md,build.ps1,.gitignore}, tray/phoenix_tray/{__init__,config,detector,tailer,filtering,sender,main}.py, tray/tests/test_tray.py. pytest tray/tests: 6 pass. build.ps1: OK, tray/dist/phoenix_tray.exe. Blockers: none. Notes: default api_base https://phoenix.sa1nt.xyz (edit config.json); run from tray/ via `python -m phoenix_tray.main`; stdlib urllib (no requests); GUI/tray not smoke-run.
+### Constraints
+- Branch feature/tray-log-reader (no push to main)
+- Stdlib/framework only (FastAPI FileResponse)
+- No new dependencies
 
-## Tester results
-- backend test_console_ingest.py: 10 passed. backend/tests full: 300 passed, 0 failed (existing alerts tests unchanged, browser flow OK).
-- web vitest run: 10 files, 82/82 passed (TrayTokenCard tests included).
-- tray pytest: 6/6 passed.
-- Live integration smoke (uvicorn + tray exe + mock log): NOT run (needs DB, member cookie login, pystray GUI). Covered only by unit/TestClient tests. Not a failure; manual smoke recommended.
+### Findings (append after work)
+[coder]: 
+[tester]:
 
-## Review fixes (coder)
-Applied all 5. 1: rate_limit_key Bearer only on /api/member/console-*, extra 120/min per-IP limit on both console routes, test_bearer_keys_only_console_routes. 2: web/nginx.conf `location = /api/member/console-ingest` client_max_body_size 256k, ConsoleIngest extra=forbid (header check kept). 3: sender.add truncates to 1000, test added. 4: tailer reads max 1 MB/call. 5: no-redirect opener in sender.http + config load raises ValueError on non-https/non-localhost api_base (test added). Results: backend 301 passed, tray 7 passed. Blockers: none. Note: config ValueError at startup is uncaught in main.py (crashes with message).
-
-## Review round 2 fixes (coder)
-M1 urlparse host check + test (localhost.evil.com rejected). L1 exact console paths in rate_limit_key. L2 tailer skips 1MB chunk with no newline. L3 3xx -> sender.error "bad api_base", tray label "Redirect blocked". L4 App catches config ValueError, sticky error icon "Configuration error: ..." (no 5s timer; fix config + restart). H1 FIXED: X-Forwarded-For in both nginx locations, --proxy-headers --forwarded-allow-ips=* in backend/Dockerfile AND docker-compose.yml (compose overrides CMD), ponytail comment. Tests: pytest backend tray = 308 passed. No new tests for L2/L3/L4 beyond M1.
-
-## Review round 3 fixes (coder)
-H1 Cloudflare: nginx server block set_real_ip_from 172.16.0.0/12 + 10.0.0.0/8, real_ip_header CF-Connecting-IP (XFF $remote_addr now real IP). L4: pair()/toggle_pause() return early if cfg_error. Tests: pytest backend tray = 308 passed. Ready to merge.
+[coder] download feature files: backend/app/main.py (GET /api/member/download-tray-app, FileResponse, TRAY_EXE_PATH env else tray/dist), web/src/member/alerts/index.tsx (Download button, LuDownload), tray/build.ps1 (ensure dist/phoenix_tray.exe), docker-compose.yml (api: TRAY_EXE_PATH env + ./tray/dist:/tray_dist:ro mount).

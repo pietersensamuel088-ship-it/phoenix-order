@@ -4,7 +4,7 @@ import {
   Stack, Stepper, Switch, Table, Tabs, Text, TextInput, Title,
 } from '@mantine/core';
 import {
-  LuBookOpen, LuCircleDollarSign, LuCopy, LuFileText, LuHistory, LuKeyRound, LuTrash2, LuMapPin, LuMinus, LuPlay, LuPlus, LuRadar, LuRefreshCw, LuRotateCcw, LuSquare,
+  LuBookOpen, LuCircleDollarSign, LuCopy, LuDownload, LuFileText, LuHistory, LuKeyRound, LuTrash2, LuMapPin, LuMinus, LuPlay, LuPlus, LuRadar, LuRefreshCw, LuRotateCcw, LuSquare,
   LuSave, LuTriangleAlert, LuUserRound, LuUsers, LuVolume2,
 } from 'react-icons/lu';
 import { FormModal, PageHeader } from '../../components';
@@ -141,6 +141,7 @@ function TrayTokenCard() {
         <Text size="sm" c="dimmed">Pair the Phoenix tray app with your account. The token is shown once — paste it into the app. Generating a new one revokes the old one.</Text>
       </Box>
       <Group gap="xs">
+        <Button component="a" href="/api/member/download-tray-app" download variant="light" color="orange" leftSection={<LuDownload />}>Download tray app</Button>
         <Button color="orange" leftSection={<LuKeyRound />} loading={busy} onClick={generate}>{hasToken ? 'Regenerate token' : 'Generate token'}</Button>
         {hasToken && <Button variant="light" color="red" leftSection={<LuTrash2 />} loading={busy} onClick={revoke}>Revoke</Button>}
       </Group>

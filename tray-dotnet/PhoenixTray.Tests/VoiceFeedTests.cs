@@ -26,7 +26,9 @@ public class VoiceFeedTests
     [Theory]
     [InlineData("kill", "Combat"), InlineData("raid", "Combat"), InlineData("round", "Rounds"), InlineData("withdrawal", "Withdrawals"),
      InlineData("payment", "Payments"), InlineData("territory", "Territory"), InlineData("turfwar", "Territory"), InlineData("turf_won", "Territory"),
-     InlineData("scanner", "Scanners"), InlineData("sit", "Sits"), InlineData("zzz", "Other")]
+     InlineData("scanner", "Scanners"), InlineData("sit", "Sits"), InlineData("zzz", "Other"),
+     InlineData("event_start", "Events"), InlineData("event_join", "Events"), InlineData("event_locked", "Events"),
+     InlineData("event_leave", "Events"), InlineData("event_end", "Events")]
     public void Maps_kind_to_category(string kind, string cat)
     {
         var f = new VoiceFeed();

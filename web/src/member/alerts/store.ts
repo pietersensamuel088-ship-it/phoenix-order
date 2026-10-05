@@ -321,7 +321,7 @@ export async function loadPayoutRound() {
     if (trayActive) {
       // Tray is active: use server state
       if (data && data.id) {
-        set({ round: { withdrawals: data.withdrawals || [], payouts: data.payments || [], copiedAmount: data.copied_amount, tray_active: true } });
+        set({ round: { withdrawals: data.withdrawals || [], payouts: data.payments || [], copiedAmount: data.copied_amount, tray_active: true, ignored: data.last_ignored_payment ?? null } });
       } else {
         set({ round: { ...emptyRound(), tray_active: true } });
       }
@@ -339,7 +339,7 @@ export async function syncPayoutRound() {
   try {
     const data = await api('/member/payout-round');
     if (data?.tray_active) {
-      set({ round: { withdrawals: data.withdrawals || [], payouts: data.payments || [], copiedAmount: data.copied_amount ?? null, tray_active: true } });
+      set({ round: { withdrawals: data.withdrawals || [], payouts: data.payments || [], copiedAmount: data.copied_amount ?? null, tray_active: true, ignored: data.last_ignored_payment ?? null } });
     } else if (state.round.tray_active) {
       set({ round: { ...state.round, tray_active: false } });
     }

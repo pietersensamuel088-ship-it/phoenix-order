@@ -389,6 +389,12 @@ function PayoutsTab() {
         {round.withdrawals.length ? `${round.withdrawals.length} withdrawal${round.withdrawals.length === 1 ? '' : 's'}` : 'Nothing collected yet — withdraw from a printer or bot rack.'}
         {rate > 0 && total > 0 && ` · ${rate}% tax keeps $${taxCut(total, rate).toLocaleString()} → player gets $${net.toLocaleString()}`}
       </Text>
+      {round.ignored && <Alert color="yellow" variant="light" mt="sm" role="alert">
+        The tray saw you pay <b>${round.ignored.amount.toLocaleString()}</b> to {round.ignored.name} but it was not recorded:{' '}
+        {round.ignored.reason === 'no-copy'
+          ? 'press Copy /give first so the payment can be matched.'
+          : <>it does not match the copied /give <b>${(round.ignored.expected ?? 0).toLocaleString()}</b>. Pay that exact amount, or press Copy /give again.</>}
+      </Alert>}
       {round.copiedAmount && <Alert color="blue" variant="light" mt="sm">
         Waiting for you to pay <b>${round.copiedAmount.toLocaleString()}</b> in game — the payment gets matched automatically.
       </Alert>}

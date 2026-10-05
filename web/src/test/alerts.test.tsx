@@ -473,3 +473,22 @@ describe('payout round sync from the tray', () => {
     expect(getAlertsState().round.withdrawals).toHaveLength(1);
   });
 });
+
+describe('ignored payment notice', () => {
+  beforeEach(() => { resetForTests(); api.mockReset(); });
+
+  it('keeps the reason a payment was not recorded from the server round', async () => {
+    api.mockResolvedValue({ id: 1, tray_active: true, copied_amount: 2032541, withdrawals: [{ ts: 1, amount: 41228, src: 'printer' }], payments: [],
+      last_ignored_payment: { name: 'Kayn Phoenix', amount: 32983, reason: 'mismatch', expected: 2032541 } });
+    await syncPayoutRound();
+    expect(getAlertsState().round.ignored).toEqual({ name: 'Kayn Phoenix', amount: 32983, reason: 'mismatch', expected: 2032541 });
+  });
+
+  it('clears it when the server has none', async () => {
+    api.mockResolvedValueOnce({ id: 1, tray_active: true, withdrawals: [], payments: [], last_ignored_payment: { name: 'A', amount: 1, reason: 'no-copy', expected: null } });
+    await syncPayoutRound();
+    api.mockResolvedValueOnce({ id: 1, tray_active: true, withdrawals: [], payments: [], last_ignored_payment: null });
+    await syncPayoutRound();
+    expect(getAlertsState().round.ignored).toBeNull();
+  });
+});

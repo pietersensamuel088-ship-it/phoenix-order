@@ -64,7 +64,8 @@ export function parseLine(line: string): LineEvent | null {
 
 export type Withdrawal = { ts: number; amount: number; src: 'printer' | 'bot' };
 export type Payout = { ts: number; name: string; amount: number; tax: number };
-export type Round = { withdrawals: Withdrawal[]; payouts: Payout[]; copiedAmount: number | null; tray_active?: boolean };
+export type IgnoredPayment = { name: string; amount: number; reason: 'no-copy' | 'mismatch'; expected: number | null };
+export type Round = { withdrawals: Withdrawal[]; payouts: Payout[]; copiedAmount: number | null; tray_active?: boolean; ignored?: IgnoredPayment | null };
 
 export const emptyRound = (): Round => ({ withdrawals: [], payouts: [], copiedAmount: null, tray_active: false });
 

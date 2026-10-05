@@ -71,7 +71,11 @@ public class TrayApp : ApplicationContext
     public PairForm? PairForm { get; private set; }
     public ContextMenuStrip Menu { get; }
 
+    public readonly VoiceFeed Feed = new();
+    public VoiceForm? VoiceForm { get; private set; }
     Sender? sender;
+    bool rereading, rejectLogged;
+    int rereadLines;
     int? pid; string? log;
     double lastDetect = double.NegativeInfinity, lastBeat = double.NegativeInfinity, lastFetch = double.NegativeInfinity;
 
@@ -108,6 +112,7 @@ public class TrayApp : ApplicationContext
         {
             statusItem,
             new ToolStripSeparator(),
+            Item("Voice", ShowVoice),
             Item("Pair...", Pair),
             Wire(pauseItem, TogglePause),
             Item("Refresh rules", () => Task.Run(FetchRules)),
@@ -199,7 +204,7 @@ public class TrayApp : ApplicationContext
         Store.Save(St, "state.json", dir);
     }
 
-    Sender NewSender() => new(Api, Cfg.Token, Commit, St.LastRulesVersion, PostFn, Clock);
+    Sender NewSender() => new(Api, Cfg.Token, Commit, St.LastRulesVersion, PostFn, Clock, Feed.AddServer);
 
     /// <summary>One worker iteration (called every ~1s): detect (5s), tail, filter, send, heartbeat (30s).</summary>
     public void Tick()
@@ -224,26 +229,49 @@ public class TrayApp : ApplicationContext
         if (string.IsNullOrEmpty(Cfg.Token)) { Set("waiting", "Not paired"); return; }
         if (Cfg.Paused) { Set("waiting", "Paused"); return; }
         var s = sender ??= NewSender();
-        if (s.Error != null) { Set("error", ErrText(s.Error)); return; }
+        if (s.Error != null) { RejectNote(s.Error); Set("error", ErrText(s.Error)); return; }
         if (pid == null) { Set("waiting", "Waiting for GMod"); return; }
         if (log == null || !File.Exists(log)) { Set("error", "console.log not found (set log_path in config.json)"); return; }
         if (read.Gmod_pid != null && read.Gmod_pid != pid) s = sender = NewSender(); // new run: old queued lines are stale
 
-        if (Rereader.TakeReset()) { s = sender = NewSender(); read.Path = log; read.Offset = 0; read.Gmod_pid = pid; Commit(0); } // queued lines are re-read anyway
+        if (Rereader.TakeReset())
+        {
+            s = sender = NewSender(); read.Path = log; read.Offset = 0; read.Gmod_pid = pid; Commit(0); // queued lines are re-read anyway
+            rereadLines = 0; rereading = true;
+            Feed.Add("Other", "Re-read started");
+        }
         var re = Rereader.Active;
         var prev = read.Offset;
         var (lines, off) = re && s.Count > 0 ? (new List<string>(), prev) : Tailer.Tail(log, read, pid); // re-read: drain queue before next chunk (no overflow drops)
         var first = read.Path == null;
         read.Path = log; read.Offset = off; read.Gmod_pid = pid;
         if (first) Commit(off);
-        if (lines.Count > 0) s.Add(Filtering.Apply(lines, St.Rules), off, re);
+        if (lines.Count > 0)
+        {
+            var send = Filtering.Apply(lines, St.Rules);
+            // the server merges sits within 20s of each other; a re-sent history of them would double-count
+            if (re) send = send.Where(l => l.Trim() != "PO_SIT_TAKEN").ToList();
+            rereadLines += lines.Count;
+            s.Add(send, off, re);
+        }
         s.Flush();
-        if (re && s.Count == 0 && lines.Count == 0 && off == prev) Rereader.Caught();
+        if (re && s.Count == 0 && lines.Count == 0 && off == prev)
+        {
+            Rereader.Caught();
+            if (rereading) { rereading = false; Feed.Add("Other", $"Re-read finished: {rereadLines} lines"); }
+        }
         if (s.ServerRulesVersion != null && s.ServerRulesVersion != St.LastRulesVersion && Clock() - lastFetch >= RulesRetrySecs)
             FetchRules();
-        if (s.Error != null) Set("error", ErrText(s.Error));
+        if (s.Error != null) { RejectNote(s.Error); Set("error", ErrText(s.Error)); }
         else if (s.Backoff > Sender.BackoffMin) Set("error", "Backend unreachable, retrying");
         else Set("connected", "Connected");
+    }
+
+    void RejectNote(string e)
+    {
+        if (e != "re-pair" || rejectLogged) return;
+        rejectLogged = true;
+        Feed.Add("Pairing", "Token rejected - re-pair");
     }
 
     static string ErrText(string e) => e == "re-pair" ? "Token rejected - re-pair" : "Redirect blocked - check api_base";
@@ -285,11 +313,20 @@ public class TrayApp : ApplicationContext
         {
             Cfg.Token = token;
             Store.Save(Cfg, "config.json", dir);
-            sender = null;
+            sender = null; rejectLogged = false;
+            Feed.Add("Pairing", "Paired");
             FetchRules();
             if (State != "error") Set("connected", "Paired");
         }
     });
+
+    public void ShowVoice()
+    {
+        if (VoiceForm != null && !VoiceForm.IsDisposed) { VoiceForm.Activate(); return; }
+        var f = VoiceForm = new VoiceForm(Feed);
+        f.FormClosed += (_, _) => { if (VoiceForm == f) VoiceForm = null; };
+        f.Show();
+    }
 
     public void TogglePause()
     {
@@ -346,6 +383,12 @@ public class TrayApp : ApplicationContext
     public void Quit()
     {
         stop.Set();
+        if (!string.IsNullOrEmpty(Cfg.Token) && CfgError == null)
+        {
+            // last heartbeat "paused": the browser picker takes over at once instead of waiting out the 90s
+            var (api, tok, gmod) = (Api, Cfg.Token, pid != null);
+            try { Task.Run(() => Beat(Hc, api, tok, Version, "paused", gmod)).Wait(2000); } catch { }
+        }
         icon.Visible = false;
         icon.Dispose();
         ExitThread();

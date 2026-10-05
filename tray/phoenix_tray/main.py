@@ -1,0 +1,179 @@
+import subprocess
+import sys
+import threading
+import time
+
+import pystray
+from PIL import Image, ImageDraw
+
+from phoenix_tray import config, detector, filtering, sender, tailer
+
+COLORS = {"waiting": (128, 128, 128), "connected": (255, 106, 0), "error": (210, 30, 30)}
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+DEFAULT_API = "https://phoenix.sa1nt.xyz"  # ponytail: hardcoded default, user can edit config.json
+
+
+def make_icon(state: str) -> Image.Image:
+    img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    ImageDraw.Draw(img).ellipse((6, 6, 58, 58), fill=COLORS[state])
+    return img
+
+
+class App:
+    def __init__(self):
+        self.cfg = config.load_config()
+        self.st = config.load_state()
+        self.read = {"path": self.st["path"], "offset": self.st["offset"], "gmod_pid": self.st["gmod_pid"]}
+        self.state, self.label = "waiting", "Starting"
+        self.sender = None
+        self.pid = self.log = None
+        self.stop = threading.Event()
+        self.lock = threading.Lock()
+        self.icon = pystray.Icon("phoenix_tray", make_icon("waiting"), "Phoenix Tray", self.menu())
+
+    # --- backend ---
+    def api(self, path):
+        return (self.cfg["api_base"] or DEFAULT_API).rstrip("/") + path
+
+    def fetch_rules(self):
+        if not self.cfg["token"]:
+            return
+        status, _, body = sender.http("GET", self.api("/api/member/console-filter-rules"), self.cfg["token"])
+        if status == 200 and body:
+            self.st["rules"], self.st["last_rules_version"] = body, body.get("version")
+            config.save_state(self.st)
+            if self.sender:
+                self.sender.rules_version = body.get("version")
+        elif status == 401:
+            self.set("error", "Token rejected - re-pair")
+
+    def commit(self, offset):
+        self.st.update(path=self.read["path"], offset=offset, gmod_pid=self.read["gmod_pid"])
+        config.save_state(self.st)
+
+    def new_sender(self):
+        self.sender = sender.Sender(self.cfg["api_base"] or DEFAULT_API, self.cfg["token"], self.commit, self.st["last_rules_version"])
+
+    # --- status ---
+    def set(self, state, label):
+        self.state, self.label = state, label
+        self.icon.icon, self.icon.title = make_icon(state), f"Phoenix Tray: {label}"
+
+    # --- worker ---
+    def loop(self):
+        last_detect = 0.0
+        while not self.stop.wait(1):
+            try:
+                with self.lock:
+                    if time.time() - last_detect >= 5:
+                        last_detect = time.time()
+                        self.pid, self.log = detector.detect(self.cfg)
+                    self.tick()
+            except Exception as e:  # keep the worker alive
+                self.set("error", f"{type(e).__name__}: {e}")
+
+    def tick(self):
+        if not self.cfg["token"]:
+            return self.set("waiting", "Not paired")
+        if self.cfg["paused"]:
+            return self.set("waiting", "Paused")
+        if self.sender is None:
+            self.new_sender()
+        s = self.sender
+        if s.error:
+            return self.set("error", "Token rejected - re-pair")
+        if self.pid is None:
+            return self.set("waiting", "Waiting for GMod")
+        if self.log is None or not self.log.exists():
+            return self.set("error", "console.log not found (set log_path in config.json)")
+        if self.read["gmod_pid"] not in (None, self.pid):
+            s.q.clear()  # new GMod run: old queued lines belong to the previous log
+        lines, off = tailer.tail(self.log, self.read, self.pid)
+        first = self.read["path"] is None
+        self.read.update(path=str(self.log), offset=off, gmod_pid=self.pid)
+        if first:
+            self.commit(off)
+        if lines:
+            s.add(filtering.apply_rules(lines, self.st["rules"]), off)
+        s.flush()
+        if s.server_rules_version not in (None, self.st["last_rules_version"]):
+            self.fetch_rules()
+        if s.error:
+            self.set("error", "Token rejected - re-pair")
+        elif s.retry_at > time.time():
+            self.set("error", "Backend unreachable, retrying")
+        else:
+            self.set("connected", "Connected")
+
+    # --- menu ---
+    def pair(self, *_):
+        from tkinter import Tk, simpledialog
+        root = Tk()
+        root.withdraw()
+        root.attributes("-topmost", True)
+        token = simpledialog.askstring("Phoenix Tray", "Paste pairing token:", parent=root)
+        root.destroy()
+        if not token:
+            return
+        with self.lock:
+            self.cfg.update(token=token.strip())
+            config.save_config(self.cfg)
+            self.sender = None
+            self.fetch_rules()
+            if self.state != "error":
+                self.set("connected", "Paired")
+
+    def toggle_pause(self, *_):
+        self.cfg["paused"] = not self.cfg["paused"]
+        config.save_config(self.cfg)
+
+    def refresh_rules(self, *_):
+        with self.lock:
+            self.fetch_rules()
+
+    def open_folder(self, *_):
+        target = self.log.parent if self.log else config.app_dir()
+        subprocess.Popen(["explorer.exe", str(target)])
+
+    def autostart_on(self):
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
+                winreg.QueryValueEx(k, "PhoenixTray")
+                return True
+        except OSError:
+            return False
+
+    def toggle_autostart(self, *_):
+        import winreg
+        cmd = f'"{sys.executable}"' if getattr(sys, "frozen", False) else f'"{sys.executable}" -m phoenix_tray.main'
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
+            if self.autostart_on():
+                winreg.DeleteValue(k, "PhoenixTray")
+            else:
+                winreg.SetValueEx(k, "PhoenixTray", 0, winreg.REG_SZ, cmd)
+
+    def quit(self, *_):
+        self.stop.set()
+        self.icon.stop()
+
+    def menu(self):
+        I = pystray.MenuItem
+        return pystray.Menu(
+            I(lambda _: self.label, None, enabled=False),
+            I("Pair...", self.pair),
+            I(lambda _: "Resume" if self.cfg["paused"] else "Pause", self.toggle_pause),
+            I("Refresh rules", self.refresh_rules),
+            I("Open log folder", self.open_folder),
+            I("Start with Windows", self.toggle_autostart, checked=lambda _: self.autostart_on()),
+            I("Quit", self.quit),
+        )
+
+    def run(self):
+        self.fetch_rules()  # cache fallback is already in self.st
+        threading.Thread(target=self.loop, daemon=True).start()
+        self.icon.run()
+
+
+if __name__ == "__main__":
+    App().run()

@@ -44,6 +44,8 @@ export type AlertsState = {
 };
 
 const STORAGE_KEY = 'po.alerts';
+const REPORT_KEY = 'po.alerts.report';  // apart from settings: a big report must never block saving them
+const REPORT_TURF_MAX = 200;
 // Kills are only interesting right after someone trips a scanner: they show how the raid went.
 const RAID_WINDOW_MS = FIGHT_WINDOW_MS;
 
@@ -64,7 +66,7 @@ function loadSaved(): { settings: Settings; round: Round; report: ImportReport |
     return {
       settings: { ...defaultSettings, ...s, enabled: { ...defaultSettings.enabled, ...s.enabled } },
       round: { ...emptyRound(), ...saved.round },
-      report: saved.report ?? null,
+      report: JSON.parse(localStorage.getItem(REPORT_KEY) || 'null'),
     };
   } catch {
     return { settings: defaultSettings, round: emptyRound(), report: null };
@@ -76,8 +78,12 @@ const listeners = new Set<() => void>();
 
 function set(patch: Partial<AlertsState>) {
   state = { ...state, ...patch };
-  if ('settings' in patch || 'round' in patch || 'report' in patch) {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ settings: state.settings, round: state.round, report: state.report })); } catch { /* private mode */ }
+  if ('settings' in patch || 'round' in patch) {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ settings: state.settings, round: state.round })); } catch { /* private mode */ }
+  }
+  if ('report' in patch && state.report) {
+    state = { ...state, report: { ...state.report, turf: state.report.turf.slice(-REPORT_TURF_MAX) } };
+    try { localStorage.setItem(REPORT_KEY, JSON.stringify(state.report)); } catch { /* quota or private mode */ }
   }
   listeners.forEach(l => l());
 }
@@ -248,7 +254,8 @@ export async function replayHistory(message: Extract<TailMessage, { type: 'histo
     return;
   }
   seedTurf(events.filter(e => e.kind === 'territory'));
-  set({ replaying: false, report: makeReport(false), reportOpen: full || saved > 0 || errors.length > 0 });
+  if (full || events.length || errors.length) set({ replaying: false, report: makeReport(false), reportOpen: full || saved > 0 || errors.length > 0 });
+  else set({ replaying: false });  // nothing new: keep the last report
   if (full) {
     log('system', `Re-read whole file: ${message.lines.length.toLocaleString()} lines — ${count('scanner')} scanner trips, ${count('territory')} turf alerts, ${count('kill')} kills; ${saved} new saved, rest already on record. Sits skipped (already counted).`);
     return;

@@ -131,10 +131,10 @@ def fights(events: list[dict], members: frozenset[str] | set[str] = frozenset())
         elif kind == "turf_won":
             key = info["name"].casefold()
             fight = turfs.get(key)
-            if not active(fight, at):
-                fight = turfs[key] = {"type": "turf", "territory": info["name"], "start": at, "end": at, "alerts": 0, "kills": [], "reporters": []}
-                result.append(fight)
+            if not fight or at - fight["end"] > timedelta(hours=1):
+                continue  # no alert before it, or a stale fight: don't make an empty fight or overwrite an old winner
             fight["winner"] = info["winner"]
+            continue  # a late win must not stretch or reopen the fight
         elif kind == "kill":
             candidates = [f for f in (raid, *turfs.values()) if active(f, at)]
             if not candidates:

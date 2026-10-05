@@ -425,3 +425,18 @@ async def test_history_turf_win_report_and_counts(client, db, staff_setup):
     fights = (await client.get("/api/game-alerts/overview?days=7")).json()["turf_fights"]
     won = [f for f in fights if f.get("winner")]
     assert len(fights) == 3 and len(won) == 1 and won[0]["territory"] == "Park" and won[0]["winner"] == "Plinko 1000x"
+
+
+def test_late_turf_win_attaches_without_new_fight():
+    t = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    ev = lambda m, kind, **d: {"kind": kind, "details": d, "at": t + timedelta(minutes=m), "reporters": []}
+    out = raid_incidents([ev(0, "territory", name="Park"), ev(12, "turf_won", name="Park", winner="X"), ev(13, "turf_won", name="Gone", winner="Y")])
+    assert len(out) == 1 and out[0]["alerts"] == 1 and out[0]["winner"] == "X"
+    assert out[0]["end"] == t
+
+
+def test_very_stale_turf_win_is_skipped():
+    t = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    ev = lambda m, kind, **d: {"kind": kind, "details": d, "at": t + timedelta(minutes=m), "reporters": []}
+    out = raid_incidents([ev(0, "territory", name="Park"), ev(24 * 60, "turf_won", name="Park", winner="X")])
+    assert len(out) == 1 and not out[0].get("winner")

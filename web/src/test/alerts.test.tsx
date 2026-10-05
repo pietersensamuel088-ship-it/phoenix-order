@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen } from '@testing-library/react';
 import { renderWithProviders } from './render';
 import { PAYCHECK_SEC, applyPayment, discordReport, emptyRound, estimateTimes, giveCommand, historyEvents, parseLine, reportBody, roundNet } from '../member/alerts/engine';
-import { adjustSits, copyGive, getAlertsState, handleLine, loadGangNames, replayHistory, resetForTests, updateSettings } from '../member/alerts/store';
+import { adjustSits, closeReport, copyGive, getAlertsState, handleLine, loadGangNames, replayHistory, resetForTests, updateSettings } from '../member/alerts/store';
 import { ApiError } from '../api';
 import { AlertsPage } from '../member/alerts';
 import { GameAlertsPage } from '../pages/game-alerts';
@@ -265,6 +265,29 @@ describe('history from an old console log', () => {
     expect(s.report?.byKind.turf_won).toEqual({ found: 1, saved: 1, dup: 0, old: 0, ignored: 0 });
     expect(s.report?.turf[0]).toMatchObject({ name: 'Park', winner: 'Plinko 1000x' });
     expect(s.reportOpen).toBe(true);
+  });
+
+  it('keeps the last report when a later read finds nothing new', async () => {
+    resetForTests(); api.mockReset(); api.mockResolvedValue({ saved: 1 });
+    const cursor = { at: new Date(END).toISOString() } as never;
+    const win = '{orange MUTINY Turf} | {red Plinko 1000x} won the turf battle for {yellow Park}';
+    await replayHistory({ type: 'history', lines: [win], modified: END, cursor, resumed: false } as never, {}, Promise.resolve(), true);
+    closeReport();
+    const before = getAlertsState().report;
+    expect(before).not.toBeNull();
+    await replayHistory({ type: 'history', lines: [], modified: END, cursor, resumed: true } as never, { at: new Date(END).toISOString() }, Promise.resolve());
+    expect(getAlertsState().report).toBe(before);
+    expect(getAlertsState().reportOpen).toBe(false);
+  });
+
+  it('caps the report turf list at 200 entries', async () => {
+    resetForTests(); api.mockReset(); api.mockResolvedValue({ saved: 1 });
+    const cursor = { at: new Date(END).toISOString() } as never;
+    const lines = Array.from({ length: 500 }, (_, i) => `{orange MUTINY Turf} | {red Winner} won the turf battle for {yellow Park ${i}}`);
+    await replayHistory({ type: 'history', lines, modified: END, cursor, resumed: false } as never, {}, Promise.resolve(), true);
+    const turf = getAlertsState().report!.turf;
+    expect(turf).toHaveLength(200);
+    expect(turf.at(-1)!.name).toBe('Park 499');
   });
 
   it('does not duplicate a turf fight when the same alert is replayed', async () => {

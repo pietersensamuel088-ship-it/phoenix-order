@@ -23,8 +23,6 @@ RUN cd /src && dotnet publish PhoenixTray -c Release -r win-x64 \
   -o /app/out && \
   ls -la /app/out/
 
-# Atomic copy to output (phoenix_tray.exe is the final exe)
-RUN mkdir -p /out && \
-  cp /app/out/phoenix_tray.exe /out/phoenix_tray.exe.tmp && \
-  mv /out/phoenix_tray.exe.tmp /out/phoenix_tray.exe && \
-  ls -lh /out/phoenix_tray.exe
+# Run time: compose bind-mounts ./tray/dist over /out, so the copy has to happen here, not at build time.
+# Atomic (temp + mv) so the api never serves a half-written file; chown to the mount's owner, not root.
+CMD ["/bin/bash", "-c", "set -e; cp /app/out/phoenix_tray.exe /out/.phoenix_tray.exe.tmp && mv -f /out/.phoenix_tray.exe.tmp /out/phoenix_tray.exe && chown \"$(stat -c %u:%g /out)\" /out/phoenix_tray.exe && echo \"built $(stat -c %s /out/phoenix_tray.exe) bytes\""]

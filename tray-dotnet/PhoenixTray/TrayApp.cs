@@ -259,9 +259,13 @@ public class TrayApp : ApplicationContext
             {
                 try
                 {
-                    St.Rules = body.Deserialize<Rules>(new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-                    St.LastRulesVersion = St.Rules?.Version;
-                    Store.Save(St, "state.json", dir);
+                    var fresh = body.Deserialize<Rules>(new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                    if (fresh?.Contains is { Count: > 0 }) // never replace working rules with an empty set
+                    {
+                        St.Rules = fresh;
+                        St.LastRulesVersion = fresh.Version;
+                        Store.Save(St, "state.json", dir);
+                    }
                 }
                 catch (JsonException) { }
             }

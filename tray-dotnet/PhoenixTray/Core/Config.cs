@@ -4,9 +4,22 @@ using System.Text.Json.Serialization;
 
 namespace PhoenixTray;
 
+/// <summary>The server's rules version is a hash string (e.g. "ecd6241516b1"); older state files hold a number. Read both, write a string.</summary>
+public class FlexString : JsonConverter<string?>
+{
+    public override string? Read(ref Utf8JsonReader r, Type t, JsonSerializerOptions o) => r.TokenType switch
+    {
+        JsonTokenType.String => r.GetString(),
+        JsonTokenType.Number => r.GetDouble().ToString(System.Globalization.CultureInfo.InvariantCulture),
+        JsonTokenType.Null => null,
+        _ => throw new JsonException("rules version must be a string or number"),
+    };
+    public override void Write(Utf8JsonWriter w, string? v, JsonSerializerOptions o) { if (v == null) w.WriteNullValue(); else w.WriteStringValue(v); }
+}
+
 public class Rules
 {
-    public int? Version { get; set; }
+    [JsonConverter(typeof(FlexString))] public string? Version { get; set; }
     public List<string> Contains { get; set; } = new();
     [JsonExtensionData] public JsonObject? ExtensionData { get; set; }
 }
@@ -26,7 +39,7 @@ public class AppState
     public string? Path { get; set; }
     public long Offset { get; set; }
     public int? GmodPid { get; set; }
-    public int? LastRulesVersion { get; set; }
+    [JsonConverter(typeof(FlexString))] public string? LastRulesVersion { get; set; }
     public Rules? Rules { get; set; }
     public bool AutostartEnabledOnFirstRun { get; set; }
     // keeps Python's size_seen etc. so files round-trip

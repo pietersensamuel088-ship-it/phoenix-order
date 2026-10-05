@@ -12,7 +12,7 @@ public class SenderTests
         var committed = new List<long>();
         var sent = new List<JsonNode?>();
         var s = new Sender("http://x", "po_t", committed.Add,
-            post: (m, u, tok, b) => { sent.Add(b); var st = statuses[Math.Min(i++, statuses.Length - 1)]; return (st, null, new JsonObject { ["rules_version"] = 2 }); },
+            post: (m, u, tok, b) => { sent.Add(b); var st = statuses[Math.Min(i++, statuses.Length - 1)]; return (st, null, new JsonObject { ["rules_version"] = "v2" }); },
             clock: () => t[0]);
         return (s, t, committed, sent);
     }
@@ -169,8 +169,8 @@ public class SenderTests
         Assert.Null(s.ServerRulesVersion);
         t[0] = 100;
         var r = s.Flush();
-        Assert.Equal(2, r.rulesVersion);
-        Assert.Equal(2, s.ServerRulesVersion);
+        Assert.Equal("v2", r.rulesVersion);
+        Assert.Equal("v2", s.ServerRulesVersion);
         Assert.NotEqual(s.RulesVersion, s.ServerRulesVersion); // caller refetches rules
         Assert.Equal(2.0, s.Backoff);
     }

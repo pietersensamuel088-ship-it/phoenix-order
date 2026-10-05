@@ -127,8 +127,8 @@ public class TrayAppTests
             Assert.True(tested.Wait(5000));
             Assert.Contains("http://localhost:1/member", opened);
             Assert.Contains("http://localhost:1/command-center", opened);
-            SpinWait.SpinUntil(() => app.St.LastRulesVersion == 3, 5000);
-            Assert.Equal(3, app.St.LastRulesVersion);
+            SpinWait.SpinUntil(() => app.St.LastRulesVersion == "3", 5000);
+            Assert.Equal("3", app.St.LastRulesVersion);
             app.PairForm?.Close();
         });
     }

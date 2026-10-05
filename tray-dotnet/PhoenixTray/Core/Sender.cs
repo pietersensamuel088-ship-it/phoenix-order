@@ -63,13 +63,13 @@ public class Sender
 
     double lastFlush, retryAt, backoff = BackoffMin;
 
-    public int? RulesVersion { get; }
+    public string? RulesVersion { get; }
     public string? Error { get; private set; }
-    public int? ServerRulesVersion { get; private set; }
+    public string? ServerRulesVersion { get; private set; }
     public int Count => q.Count;
     public double Backoff => backoff;
 
-    public Sender(string apiBase, string token, Action<long> commit, int? rulesVersion = null, Post? post = null, Func<double>? clock = null)
+    public Sender(string apiBase, string token, Action<long> commit, string? rulesVersion = null, Post? post = null, Func<double>? clock = null)
     {
         url = apiBase.TrimEnd('/') + "/api/member/console-ingest";
         this.token = token; this.commit = commit; RulesVersion = rulesVersion;
@@ -116,7 +116,7 @@ public class Sender
     }
 
     /// <summary>Send one batch if due. done = batch removed from queue. error is set on 401/3xx.</summary>
-    public (bool done, string? error, int? rulesVersion) Flush(double? now = null)
+    public (bool done, string? error, string? rulesVersion) Flush(double? now = null)
     {
         var n = now ?? clock();
         if (!Due(n)) return (false, null, null);
@@ -131,7 +131,7 @@ public class Sender
             r = post("POST", url, token, new JsonObject
             {
                 ["sent_at"] = (long)n,
-                ["rules_version"] = RulesVersion,
+                ["rules_version"] = RulesVersion ?? "", // the server requires a string, null is a 422 and the batch is dropped
                 ["lines"] = arr,
             });
         }
@@ -139,7 +139,7 @@ public class Sender
         {
             Done(batch);
             backoff = BackoffMin;
-            if (r.body?["rules_version"] is JsonValue v && v.TryGetValue<int>(out var rv)) ServerRulesVersion = rv;
+            if (r.body?["rules_version"] is JsonValue v) ServerRulesVersion = v.ToString(); // hash string from the server; ToString also covers a plain number
             return (true, null, ServerRulesVersion);
         }
         if (r.status == 401) Error = "re-pair";

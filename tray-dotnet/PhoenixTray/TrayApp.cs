@@ -129,6 +129,7 @@ public class TrayApp : ApplicationContext
             St.AutostartEnabledOnFirstRun = true;
             Store.Save(St, "state.json", this.dir);
         }
+        RefreshAutostartPath();
         if (CfgError != null) Set("error", "Configuration error: " + CfgError);
 
         if (startWorker)
@@ -320,6 +321,19 @@ public class TrayApp : ApplicationContext
     {
         using var k = Registry.CurrentUser.OpenSubKey(RunKey);
         return k?.GetValue(runValue) != null;
+    }
+
+    /// <summary>Autostart that is on keeps pointing at the exe that is running, so a re-download to another folder
+    /// (or the old Python tray's entry) doesn't leave Windows launching a stale path. Off stays off.</summary>
+    public void RefreshAutostartPath()
+    {
+        try
+        {
+            using var k = Registry.CurrentUser.CreateSubKey(RunKey);
+            var want = $"\"{Environment.ProcessPath}\"";
+            if (k.GetValue(runValue) is string have && have != want) k.SetValue(runValue, want);
+        }
+        catch (Exception e) when (e is System.Security.SecurityException or UnauthorizedAccessException or IOException) { }
     }
 
     public void ToggleAutostart()

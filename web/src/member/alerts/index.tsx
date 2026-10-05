@@ -464,6 +464,56 @@ function TeamTab() {
   </Stack>;
 }
 
+const offset = (s: number) => `+${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+const clock = (iso: string | null) => iso ? time(new Date(iso).getTime()) : '—';
+
+/** Latest game events: who joined, and who left before / after joining was closed. */
+export function EventsTab() {
+  const [rows, setRows] = useState<Row[] | null>(null);
+  const [error, setError] = useState('');
+  const [open, setOpen] = useState<Record<number, boolean>>({});
+  useEffect(() => {
+    let alive = true;
+    const load = () => { if (document.hidden) return; api('/member/events/recent?limit=5')
+      .then(data => { if (alive) { setRows(data); setError(''); } })
+      .catch(e => { if (alive) setError((e as Error).message); }); };
+    load();
+    const timer = setInterval(load, 10000);
+    return () => { alive = false; clearInterval(timer); };
+  }, []);
+  return <Stack>
+    {error && <Alert color="red" variant="light">{error}</Alert>}
+    {rows === null && !error && <Text size="sm" c="dimmed">Loading…</Text>}
+    {rows?.length === 0 && <Text size="sm" c="dimmed">No events yet.</Text>}
+    {rows?.map((e, i) => {
+      const left: Row[] = e.left || [], joined: Row[] = e.joined || [];
+      const after = left.filter(x => x.after_lock), before = left.filter(x => !x.after_lock);
+      const status = e.ended_at ? ['Ended', 'gray'] : e.locked_at ? ['Joining Closed', 'red'] : ['Joining Open', 'green'];
+      return <Paper key={e.started_at} p="sm" radius="md" withBorder>
+        <Group justify="space-between" align="flex-start">
+          <Group gap="sm"><Text fw={700}>{e.name || 'Event'}</Text><Badge variant="light" color={status[1]}>{status[0]}</Badge></Group>
+          <Text size="xs" c="dimmed" ff="monospace">Started {clock(e.started_at)} · Locked {clock(e.locked_at)} · Ended {clock(e.ended_at)}</Text>
+        </Group>
+        <Text fw={600} size="sm" mt="sm">Left after joining closed ({after.length})</Text>
+        {after.length === 0 ? <Text size="sm" c="dimmed">Nobody.</Text> : <Table><Table.Tbody>
+          {after.map((x, j) => <Table.Tr key={j}><Table.Td>{x.player}</Table.Td><Table.Td ff="monospace">{clock(x.at)}</Table.Td>
+            <Table.Td c="dimmed">{offset(x.seconds_after_lock)} after lock</Table.Td></Table.Tr>)}
+        </Table.Tbody></Table>}
+        <Text fw={600} size="sm" mt="sm">Left while joining open ({before.length})</Text>
+        {before.length === 0 ? <Text size="sm" c="dimmed">Nobody.</Text> : <Table><Table.Tbody>
+          {before.map((x, j) => <Table.Tr key={j}><Table.Td>{x.player}</Table.Td><Table.Td ff="monospace">{clock(x.at)}</Table.Td></Table.Tr>)}
+        </Table.Tbody></Table>}
+        <Button variant="subtle" size="compact-sm" mt="sm" onClick={() => setOpen(o => ({ ...o, [i]: !o[i] }))}>
+          Joined ({e.joined_count ?? joined.length})
+        </Button>
+        {open[i] && <Table><Table.Tbody>
+          {joined.map((x, j) => <Table.Tr key={j}><Table.Td>{x.player}</Table.Td><Table.Td ff="monospace">{clock(x.at)}</Table.Td></Table.Tr>)}
+        </Table.Tbody></Table>}
+      </Paper>;
+    })}
+  </Stack>;
+}
+
 // ─────────── Guide ───────────
 
 function Guide({ me, onDone }: { me: Row; onDone: () => void }) {
@@ -623,12 +673,14 @@ export function AlertsPage({ me, onChanged }: { me: Row; onChanged: () => void }
         {(Object.keys(moduleInfo) as AlertModule[]).map(m => <Tabs.Tab key={m} value={m} leftSection={moduleInfo[m].icon}
           rightSection={!s.settings.enabled[m] && <Badge size="xs" color="gray" variant="light">off</Badge>}>{moduleInfo[m].label}</Tabs.Tab>)}
         <Tabs.Tab value="team" leftSection={<LuUsers />}>Team</Tabs.Tab>
+        <Tabs.Tab value="events" leftSection={<LuHistory />}>Events</Tabs.Tab>
       </Tabs.List>
       <Tabs.Panel value="guide"><Guide me={me} onDone={() => setTab('scanner')} /></Tabs.Panel>
       <Tabs.Panel value="scanner"><ScannerTab /></Tabs.Panel>
       <Tabs.Panel value="territory"><TerritoryTab /></Tabs.Panel>
       <Tabs.Panel value="payouts"><PayoutsTab /></Tabs.Panel>
       <Tabs.Panel value="team"><TeamTab /></Tabs.Panel>
+      <Tabs.Panel value="events"><EventsTab /></Tabs.Panel>
     </Tabs>
     <ActivityFeed />
   </>;

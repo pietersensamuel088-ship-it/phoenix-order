@@ -225,6 +225,19 @@ class GameAlert(Base):
     error: Mapped[str | None] = mapped_column(Text)
 
 
+class EventLog(Base):
+    """A line of a live in-game event (start, join, lock, leave, end) from the console ingest; see game_alerts.event_sessions."""
+    __tablename__ = "event_log"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(20))
+    event_name: Mapped[str | None] = mapped_column(String(100))
+    player: Mapped[str | None] = mapped_column(String(100))
+    dedup_key: Mapped[str] = mapped_column(String(200), index=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    reporter_id: Mapped[int] = mapped_column(BigInteger)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class PayoutRound(Base):
     """A payout round tracks withdrawals and payments for one collection session."""
     __tablename__ = "payout_rounds"

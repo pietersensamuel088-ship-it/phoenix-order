@@ -28,8 +28,21 @@ CHANNEL_FIELDS = {"scanner": "scanner_alert_channel_id", "territory": "territory
                   "raid": "raid_alert_channel_id"}
 
 # Substrings the tray app prefilters console.log lines with (case-sensitive); change them and RULES_VERSION changes.
-CONSOLE_RULES = ["was tripped by", "Your gang territory", "TURF WAR", "won the turf battle", " killed ", "PO_SIT_TAKEN", "[Printer]", "[DarkRP] +", "[DarkRP] You gave", "[DarkRP] You have donated"]
+CONSOLE_RULES = ["was tripped by", "Your gang territory", "TURF WAR", "won the turf battle", " killed ", "PO_SIT_TAKEN", "[Printer]", "[DarkRP] +", "[DarkRP] You gave", "[DarkRP] You have donated",
+                 "joined the event", "left the event", "Event joins are now", "Thanks for playing", " is on! Type"]
 RULES_VERSION = hashlib.sha256("|".join(CONSOLE_RULES).encode()).hexdigest()[:12]
+
+# Event lines: `{blue MUTINY Events |} {yellow Name} joined the event!` (colour codes optional). Only this prefix counts, so chat can't spoof them.
+_EV = r"^(?:\{blue )?MUTINY Events \|\}?\s*"
+_NAME = r"(?:\{\w+ )?(.+?)\}?"
+EVENT_RX = {
+    "event_start": re.compile(_EV + _NAME + r" is on! Type"),
+    "event_join": re.compile(_EV + _NAME + r" joined the event!"),
+    "event_locked": re.compile(_EV + r"Event joins are now"),
+    "event_leave": re.compile(_EV + _NAME + r" left the event"),
+    "event_end": re.compile(_EV + _NAME + r" has ended"),
+}
+EVENT_WINDOW = 30  # seconds: the same event line (the game repeats start announcements) is one row
 
 # Port of parseLine in web/src/member/alerts/engine.ts
 SCANNER_RX = re.compile(r"Scanner (\d+) was tripped by (.+?) \((.+?)\)\.?")
@@ -47,6 +60,13 @@ def parse_line(line: str) -> dict | None:
     """One console.log line -> {"kind", "info"} (info as `details` stores it), or None when it is not an event we keep."""
     if line.strip() == "PO_SIT_TAKEN":
         return {"kind": "sit", "info": {}}
+    if line.lstrip().startswith(("{blue MUTINY Events", "MUTINY Events")):
+        for kind, rx in EVENT_RX.items():
+            if m := rx.match(line.strip()):
+                who = m[1].strip() if m.groups() else None
+                if who == "": return None
+                return {"kind": kind, "info": {} if who is None else {"player": who} if kind in ("event_join", "event_leave") else {"name": who}}
+        return None
     if m := SCANNER_RX.search(line):
         return {"kind": "scanner", "info": details("scanner", m[1].strip(), m[2].strip() or "(unknown)", m[3].strip(), None, None, 0, False)}
     if m := TERRITORY_RX.search(line):
@@ -77,6 +97,8 @@ def details(kind: str, num: str | None, who: str | None, job: str | None, name: 
     """The fields stored for each kind; raises ValueError when a required one is missing."""
     if kind == "sit":
         return {}
+    if kind.startswith("event_"):
+        return {k: v for k, v in (("name", name), ("player", who)) if v}
     if kind in ("kill", "raid"):
         if not who or not victim: raise ValueError("A kill needs the killer and the victim")
         return {"killer": who.strip(), "victim": victim.strip(), "weapon": (weapon or "").strip()}
@@ -97,6 +119,8 @@ def dedup_key(kind: str, info: dict, reporter_id: int) -> str:
     """Same key = same in-game event. Payouts, withdrawals, payments, and sits are personal, so only one member's repeats merge."""
     if kind == "sit":
         return f"sit:{reporter_id}"
+    if kind.startswith("event_"):
+        return f"{kind}:{info.get('player', info.get('name', '')).casefold()}"
     if kind == "raid":
         return f"raid:{info['killer'].casefold()}"
     if kind == "scanner":
@@ -119,6 +143,11 @@ def dedup_key(kind: str, info: dict, reporter_id: int) -> str:
 def summary(kind: str, info: dict) -> str:
     if kind == "sit":
         return "Sit taken"
+    if kind == "event_start": return f"{info['name']} started"
+    if kind == "event_join": return f"{info['player']} joined the event"
+    if kind == "event_leave": return f"{info['player']} left the event"
+    if kind == "event_locked": return "Joining is now locked"
+    if kind == "event_end": return f"{info['name']} ended"
     if kind == "raid":
         return f"RAID: {info['killer']} killed {info['victim']}"
     if kind == "scanner":
@@ -232,6 +261,37 @@ def week_start(now: datetime) -> datetime:
     local = now.astimezone(COUNTER_TZ)
     monday = (local - timedelta(days=local.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
     return monday.astimezone(timezone.utc)
+
+
+def event_sessions(rows: list[dict]) -> list[dict]:
+    """Group event_log rows ({kind, event_name, player, at}) into sessions, newest first.
+
+    A start opens a session only when none is open (the game repeats it); the first lock sets locked_at;
+    an end closes it. Joins, leaves and locks outside a session are dropped.
+    """
+    sessions: list[dict] = []
+    cur: dict | None = None
+    for r in sorted(rows, key=lambda r: r["at"]):
+        kind, at = r["kind"], r["at"]
+        if kind == "event_start":
+            if cur is None:
+                cur = {"name": r.get("event_name"), "started_at": at, "locked_at": None, "ended_at": None, "joined": [], "left": []}
+                sessions.append(cur)
+        elif cur is None:
+            continue
+        elif kind == "event_join":
+            cur["joined"].append({"player": r["player"], "at": at})
+        elif kind == "event_locked":
+            if cur["locked_at"] is None: cur["locked_at"] = at
+        elif kind == "event_leave":
+            lock = cur["locked_at"]; after = lock is not None and at >= lock
+            cur["left"].append({"player": r["player"], "at": at, "after_lock": after, "seconds_after_lock": int((at - lock).total_seconds()) if after else None})
+        elif kind == "event_end":
+            cur["ended_at"] = at; cur = None
+    for s in sessions:
+        s["joined_count"] = len(s["joined"])
+        s["left_after_lock_count"] = sum(1 for x in s["left"] if x["after_lock"])
+    return sessions[::-1]
 
 
 def counter_start(now: datetime, reset_at: datetime | None) -> datetime:

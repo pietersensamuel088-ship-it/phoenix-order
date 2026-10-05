@@ -6,7 +6,7 @@ namespace PhoenixTray;
 public class VoiceFeed
 {
     public const int Max = 200;
-    public static readonly string[] Categories = { "Combat", "Rounds", "Withdrawals", "Payments", "Territory", "Scanners", "Sits", "Pairing", "Other" };
+    public static readonly string[] Categories = { "Combat", "Rounds", "Withdrawals", "Payments", "Territory", "Scanners", "Sits", "Events", "Pairing", "Other" };
 
     readonly object gate = new();
     readonly List<(string cat, string text)> items = new();
@@ -24,6 +24,7 @@ public class VoiceFeed
         "territory" or "turfwar" or "turf_won" => "Territory",
         "scanner" => "Scanners",
         "sit" => "Sits",
+        "event_start" or "event_join" or "event_locked" or "event_leave" or "event_end" => "Events",
         _ => "Other",
     };
 

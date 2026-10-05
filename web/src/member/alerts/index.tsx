@@ -507,6 +507,8 @@ function ActivityFeed() {
 
 const when = (t?: number | string) => t == null ? '—' : new Date(t).toLocaleString();
 
+const REPORT_KIND: Record<string, string> = { territory: 'Turf alerts', turfwar: 'Turf wars', turf_won: 'Turf results' };
+
 function ImportReportModal({ report, onClose }: { report: ImportReport; onClose: () => void }) {
   return <FormModal title="Import report" close={onClose}>
     <Stack gap="sm">
@@ -522,14 +524,17 @@ function ImportReportModal({ report, onClose }: { report: ImportReport; onClose:
         </Table.Tr></Table.Thead>
         <Table.Tbody>
           {Object.entries(report.byKind).map(([kind, c]) => <Table.Tr key={kind}>
-            <Table.Td>{kind}</Table.Td><Table.Td>{c.found}</Table.Td><Table.Td>{c.saved}</Table.Td><Table.Td>{c.dup}</Table.Td><Table.Td>{c.old}</Table.Td><Table.Td>{c.ignored}</Table.Td>
+            <Table.Td>{REPORT_KIND[kind] ?? kind}</Table.Td><Table.Td>{c.found}</Table.Td><Table.Td>{c.saved}</Table.Td><Table.Td>{c.dup}</Table.Td><Table.Td>{c.old}</Table.Td><Table.Td>{c.ignored}</Table.Td>
           </Table.Tr>)}
         </Table.Tbody>
       </Table>
-      {report.turf.length > 0 && <Stack gap={2}>
-        <Text fw={700}>Turf</Text>
-        {report.turf.map((t, i) => <Text key={i} size="sm">{t.name} · {when(t.at)}{t.winner ? ` · won by ${t.winner}` : ''}</Text>)}
-      </Stack>}
+      {[['territory', 'Turf alerts'], ['turfwar', 'Turf wars'], ['turf_won', 'Turf results']].map(([kind, title]) => {
+        const rows = report.turf.filter(t => (t.kind ?? 'territory') === kind);
+        return rows.length > 0 && <Stack gap={2} key={kind}>
+          <Text fw={700}>{title}</Text>
+          {rows.map((t, i) => <Text key={i} size="sm">{t.name} · {when(t.at)}{t.winner ? ` · won by ${t.winner}` : ''}</Text>)}
+        </Stack>;
+      })}
     </Stack>
   </FormModal>;
 }

@@ -24,7 +24,7 @@ export type FeedItem = { id: number; ts: number; module: AlertModule | 'raid' | 
 export type ImportReport = {
   at: string; full: boolean; lines: number; from?: number; to?: number;
   byKind: Record<string, { found: number; saved: number; dup: number; old: number; ignored: number }>;
-  turf: { name: string; at: string; winner?: string }[];
+  turf: { name: string; at: string; winner?: string; kind?: string }[];  // kind: territory = alert, turfwar = war, turf_won = result
   errors: string[]; failed: boolean;
 };
 export type AlertsState = {
@@ -219,7 +219,7 @@ export async function replayHistory(message: Extract<TailMessage, { type: 'histo
   for (const e of events) (byKind[e.kind] ??= { found: 0, saved: 0, dup: 0, old: 0, ignored: 0 }).found++;
   const makeReport = (failed: boolean): ImportReport => ({
     at: new Date().toISOString(), full, lines: message.lines.length, from: times[0], to: times.at(-1), byKind, errors, failed,
-    turf: events.filter(e => e.kind === 'territory' || e.kind === 'turf_won').map(e => ({ name: e.name, at: e.at, winner: e.who })),
+    turf: events.filter(e => e.kind === 'territory' || e.kind === 'turfwar' || e.kind === 'turf_won').map(e => ({ name: e.name, at: e.at, winner: e.who, kind: e.kind })),
   });
   try {
     const parts = Math.max(1, Math.ceil(events.length / 300));

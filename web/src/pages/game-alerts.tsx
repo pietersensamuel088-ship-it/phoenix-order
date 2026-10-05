@@ -142,8 +142,8 @@ export function GameAlertsPage({ canReset = false }: { canReset?: boolean }) {
       { label: 'Raids', value: data.raids.length },
       { label: 'We got killed', value: data.outcomes.lost },
       { label: 'Defended', value: data.outcomes.defended },
-      { label: 'Fights', value: data.outcomes.fight },
-      { label: 'Territory captures', value: data.totals.territory },
+      { label: 'Turf wars', value: data.turf.wars },
+      { label: 'Turf alerts', value: data.totals.territory },
     ]} />
 
     <Group gap="xs" mb="sm">
@@ -165,14 +165,14 @@ export function GameAlertsPage({ canReset = false }: { canReset?: boolean }) {
               : <EmptyState title="No raids">No scanner trips were reported in this period.</EmptyState>}
           </Section>
 
-          <Section value="turf" title="Turf fights" count={data.turf.fights}>
+          <Section value="turf" title="Turf wars" count={data.turf.wars}>
             <Text size="sm" c="dimmed" mb="md">
-              A turf fight is a territory capture alert plus the kills involving members in the 5 minutes after each alert.
-              {' '}{data.turf.fights} fights · <Text span c="teal" fw={700}>{data.turf.won} kills</Text> · <Text span c="red" fw={700}>{data.turf.lost} deaths</Text>
+              A turf war is the server-wide "TURF WAR started" announcement plus the kills involving members in the 5 minutes after it.
+              {' '}{data.turf.wars} wars · <Text span c="teal" fw={700}>{data.turf.won} kills</Text> · <Text span c="red" fw={700}>{data.turf.lost} deaths</Text>
             </Text>
-            {data.turf_fights.length
-              ? <Stack gap="sm">{data.turf_fights.map((fight: Row) => <RaidCard key={`${fight.territory}${fight.start}`} raid={fight} />)}</Stack>
-              : <EmptyState title="No turf fights">No territory captures were reported in this period.</EmptyState>}
+            {data.turf_fights.some((f: Row) => f.war)
+              ? <Stack gap="sm">{data.turf_fights.filter((f: Row) => f.war).map((fight: Row) => <RaidCard key={`${fight.territory}${fight.start}`} raid={fight} />)}</Stack>
+              : <EmptyState title="No turf wars">No turf wars were reported in this period.</EmptyState>}
           </Section>
         </Accordion>
       </Grid.Col>
@@ -206,12 +206,12 @@ export function GameAlertsPage({ canReset = false }: { canReset?: boolean }) {
               : <Text size="sm" c="dimmed">No member reported anything yet.</Text>}
           </Section>
 
-          <Section value="territory" title="Territory captures" count={data.totals.territory}>
+          <Section value="territory" title="Turf alerts" count={data.totals.territory}>
             {data.territories.length
               ? <Stack gap={4}>{data.territories.map((t: Row) => <Group key={t.name} justify="space-between">
                 <Text size="sm">{t.name}</Text><Badge variant="light" color="lime">{t.captures}</Badge>
               </Group>)}</Stack>
-              : <Text size="sm" c="dimmed">No captures.</Text>}
+              : <Text size="sm" c="dimmed">No turf alerts.</Text>}
           </Section>
 
           <Section value="payouts" title="Payouts" count={data.totals.payout}>

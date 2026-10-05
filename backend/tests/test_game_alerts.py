@@ -224,6 +224,12 @@ def test_player_names_cannot_add_links_or_formatting_in_discord():
     assert embed.description == "**\\[free skins\\]\\(https\\://evil.site\\) \\*\\*x\\*\\* \\<@&1\\>** is being captured!"
 
 
+def test_turf_war_card_differs_from_the_territory_alert():
+    bot = pytest.importorskip("bot")
+    war = bot.game_alert_embed({"kind": "turfwar", "details": {"name": "Park"}, "reporters": [1], "created_at": datetime.now(UTC)})
+    alert = bot.game_alert_embed({"kind": "territory", "details": {"name": "Park"}, "reporters": [1], "created_at": datetime.now(UTC)})
+    assert war.title == "⚔️ Turf war started: Park" and war.color != alert.color and war.title != alert.title
+
 
 # --- turf fights -------------------------------------------------------------------------
 

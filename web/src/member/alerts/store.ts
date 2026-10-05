@@ -65,7 +65,7 @@ function loadSaved(): { settings: Settings; round: Round; report: ImportReport |
     delete s.webhooks;  // from the first version; the server posts to Discord now
     return {
       settings: { ...defaultSettings, ...s, enabled: { ...defaultSettings.enabled, ...s.enabled } },
-      round: { ...emptyRound(), ...saved.round },
+      round: saved.round ? { ...emptyRound(), ...saved.round } : emptyRound(),  // fallback to localStorage when tray is inactive
       report: JSON.parse(localStorage.getItem(REPORT_KEY) || 'null'),
     };
   } catch {
@@ -78,7 +78,10 @@ const listeners = new Set<() => void>();
 
 function set(patch: Partial<AlertsState>) {
   state = { ...state, ...patch };
-  if ('settings' in patch || 'round' in patch) {
+  if ('settings' in patch) {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ settings: state.settings, round: state.round })); } catch { /* private mode */ }
+  }
+  if ('round' in patch) {
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ settings: state.settings, round: state.round })); } catch { /* private mode */ }
   }
   if ('report' in patch && state.report) {
@@ -311,6 +314,25 @@ export async function resetMySits() {
   log('sit', 'Sit counter reset.');
 }
 
+export async function loadPayoutRound() {
+  try {
+    const data = await api('/member/payout-round');
+    const trayActive = data?.tray_active ?? false;
+    if (trayActive) {
+      // Tray is active: use server state
+      if (data && data.id) {
+        set({ round: { withdrawals: data.withdrawals || [], payouts: data.payments || [], copiedAmount: data.copied_amount, tray_active: true } });
+      } else {
+        set({ round: { ...emptyRound(), tray_active: true } });
+      }
+    } else {
+      // Tray is inactive: use localStorage fallback
+      const saved = loadSaved();
+      set({ round: { ...saved.round, tray_active: false } });
+    }
+  } catch { /* keep the last round */ }
+}
+
 export async function loadGangNames() {
   try { gangNames = new Set(await api('/member/game-names')); } catch { /* keep the last list */ }
 }
@@ -497,16 +519,36 @@ export function updateSettings(patch: Partial<Settings>) {
   set({ settings: { ...state.settings, ...patch } });
 }
 
-export function copyGive(): string {
+export async function copyGive(): Promise<string> {
   const command = giveCommand(state.round, state.settings.taxRate);
-  set({ round: { ...state.round, copiedAmount: roundNet(state.round, state.settings.taxRate) } });
+  const amount = roundNet(state.round, state.settings.taxRate);
+  try {
+    await api('/member/payout-round/set-amount', { method: 'POST', body: JSON.stringify({ amount }) });
+    set({ round: { ...state.round, copiedAmount: amount } });
+  } catch (e) {
+    log('system', `Could not save the copied amount: ${(e as Error).message}`);
+  }
   log('system', `Copied ${command} — waiting for the matching payment.`);
   return command;
 }
 
-export function resetRound() {
-  set({ round: emptyRound() });
+export async function resetRound() {
+  try {
+    await api('/member/payout-round/close', { method: 'POST' });
+    set({ round: emptyRound() });
+  } catch (e) {
+    log('system', `Could not close the payout round: ${(e as Error).message}`);
+  }
   log('system', 'Payout round reset.');
+}
+
+export async function requestPayoutReRead() {
+  try {
+    await api('/member/payout-round/request-re-read', { method: 'POST' });
+    log('system', 'Re-read requested — tray will re-read the entire console.log');
+  } catch (e) {
+    log('system', `Could not request re-read: ${(e as Error).message}`);
+  }
 }
 
 /** Test helper: back to a clean, disconnected state. */

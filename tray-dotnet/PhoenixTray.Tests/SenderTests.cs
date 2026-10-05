@@ -175,6 +175,26 @@ public class SenderTests
         Assert.Equal(2.0, s.Backoff);
     }
 
+    [Theory]
+    [InlineData(200, true, 1)]   // 2xx with events
+    [InlineData(200, false, 0)]  // 2xx, old server without events
+    [InlineData(503, true, 0)]   // failure
+    public void OnEvents_fires_only_on_2xx_with_events(int status, bool withEvents, int calls)
+    {
+        var got = new List<JsonArray>();
+        var t = new[] { 0.0 };
+        var s = new Sender("http://x", "t", _ => { }, clock: () => t[0], onEvents: got.Add, post: (m, u, k, b) =>
+        {
+            var body = new JsonObject { ["rules_version"] = 2 };
+            if (withEvents) body["events"] = new JsonArray(new JsonObject { ["kind"] = "kill", ["text"] = "x" });
+            return (status, null, body);
+        });
+        s.Add(Lines(1), 1);
+        t[0] = 3; s.Flush();
+        Assert.Equal(calls, got.Count);
+        if (calls == 1) Assert.Equal("kill", (string)got[0][0]!["kind"]!);
+    }
+
     [Fact]
     public void Text_truncated_to_1000_without_splitting_surrogate()
     {

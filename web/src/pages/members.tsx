@@ -1,12 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import {
-  Anchor, Avatar, Badge, Box, Button, Divider, Group, Modal, Paper, SimpleGrid, Stack, Text, TextInput, Textarea, Title, UnstyledButton,
+  Anchor, Avatar, Badge, Box, Button, Divider, Group, Modal, NumberInput, Paper, SimpleGrid, Stack, Text, TextInput, Textarea, Title, UnstyledButton,
 } from '@mantine/core';
 import { api, Row } from '../api';
 import { confirmAction, notify } from '../ui';
 import { MultiSelect, Select } from '../select';
-import { date, presenceColors, presenceLabels, presenceOf, roleColor } from '../format';
+import { date, pretty, presenceColors, presenceLabels, presenceOf, roleColor } from '../format';
 import { EmptyState, PageHeader as Header } from '../components';
+import { AUDIT_ACTION_MAP, formatAuditSummary } from './audit';
 
 const statusLabel = (m: Row) => presenceLabels[presenceOf(m)];
 const list = <T,>(value: T[] | undefined | null): T[] => (Array.isArray(value) ? value : []);
@@ -136,7 +137,7 @@ export function MembersPage({ rows, ranks, onProfile }: { rows: Row[]; ranks: Ro
   );
 }
 
-type ActionMode = '' | 'promote' | 'demote' | 'blacklist' | 'loa';
+type ActionMode = '' | 'promote' | 'demote' | 'blacklist' | 'loa' | 'temp';
 
 type MemberActionsProps = {
   data: Row;
@@ -150,6 +151,7 @@ type MemberActionsProps = {
 
 export function MemberActions({ data, ranks, can, onDone, actorPosition, isAdmin }: MemberActionsProps) {
   const m = data.member;
+  const maxHours: number = data.temp_party_max_hours ?? 24;
   const activeLoa = list<Row>(data.loas).find(x => x.active);
   const [mode, setMode] = useState<ActionMode>('');
   const [busy, setBusy] = useState(false);
@@ -158,6 +160,8 @@ export function MemberActions({ data, ranks, can, onDone, actorPosition, isAdmin
   const [steam, setSteam] = useState(m.steam_id64 || '');
   const [startsAt, setStartsAt] = useState('');
   const [endsAt, setEndsAt] = useState('');
+  const [hours, setHours] = useState<number | string>(2);
+  const temp = data.temp_party?.active ? data.temp_party : null;
 
   const current = m.rank?.position;
   const options = ranks.filter(r =>
@@ -218,6 +222,19 @@ export function MemberActions({ data, ranks, can, onDone, actorPosition, isAdmin
         'Blacklist queued for Steam lookup and Discord logging.',
       );
     }
+    if (mode === 'temp') {
+      const h = Number(hours);
+      if (!Number.isInteger(h) || h < 1 || h > maxHours) {
+        notify.error(`Hours must be between 1 and ${maxHours}.`);
+        return;
+      }
+      return run(
+        `Grant temp party access for ${h}h?`,
+        '/temp-party/grant',
+        { method: 'POST', body: JSON.stringify({ member_id: m.discord_id, hours: h, reason }) },
+        'Temp party grant queued for Discord.',
+      );
+    }
     if (mode === 'loa') {
       const start = new Date(startsAt), end = new Date(endsAt);
       if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
@@ -244,18 +261,40 @@ export function MemberActions({ data, ranks, can, onDone, actorPosition, isAdmin
     'LOA end queued.',
   );
 
+  const revokeTemp = () => {
+    if (!temp) return;
+    const r = reason.trim() || 'Revoked by staff';
+    if (r.length < 3) {
+      notify.error('Reason must be at least 3 characters.');
+      return;
+    }
+    return run(
+      `End temp party membership (until ${date(temp.expires_at)})?`,
+      '/temp-party/revoke',
+      { method: 'POST', body: JSON.stringify({ member_id: m.discord_id, reason: r }) },
+      'Temp party revoke queued.',
+    );
+  };
+
   const buttons = ([
     ['promote', '↑ Elevate', 'members.rank'],
     ['demote', '↓ Demote', 'members.rank'],
     ['blacklist', '⊘ Blacklist', 'blacklist.manage'],
+    ['temp', '⏳ Temp party', 'members.rank'],
     ['loa', '◷ LOA', 'loa.manage'],
-  ] as const).filter(([key, , permission]) => can(permission) && !(key === 'demote' && !m.rank));
+  ] as const).filter(([key, , permission]) => can(permission) && !(key === 'demote' && !m.rank) && !(key === 'temp' && (m.rank || temp)));
 
-  const submitLabel = mode === 'promote' ? 'Confirm elevation' : mode === 'demote' ? 'Confirm demotion' : mode === 'blacklist' ? 'Add blacklist' : 'Create LOA';
+  const submitLabel = mode === 'promote' ? 'Confirm elevation' : mode === 'demote' ? 'Confirm demotion' : mode === 'blacklist' ? 'Add blacklist' : mode === 'temp' ? 'Grant temp party' : 'Create LOA';
 
   return (
     <Paper component="section" p="md" radius="md" aria-labelledby="member-actions-title">
       <Title order={4} tt="uppercase" mb="sm" id="member-actions-title">Staff actions</Title>
+      {temp && can('members.rank') && (
+        <Group gap="sm" mb="sm">
+          <Text size="sm">Temp party until {date(temp.expires_at)}.</Text>
+          <Button type="button" size="xs" color="red" loading={busy} onClick={revokeTemp}>Revoke now</Button>
+        </Group>
+      )}
       <Group gap="xs">
         {buttons.map(([key, label]) => (
           <Button
@@ -294,6 +333,9 @@ export function MemberActions({ data, ranks, can, onDone, actorPosition, isAdmin
               onChange={e => setSteam(e.currentTarget.value)}
               placeholder="17-digit SteamID64"
             />
+          )}
+          {mode === 'temp' && (
+            <NumberInput label="Hours" required min={1} max={maxHours} allowDecimal={false} value={hours} onChange={setHours} />
           )}
           {mode === 'loa' && activeLoa && (
             <Group gap="sm">
@@ -337,6 +379,32 @@ type ProfileModalProps = {
 };
 
 /** Always open while mounted: the parent renders it for /members/<id> and closes it by navigating away. */
+/** One line of a member's history: the action's label and colour, plus the Discord roles involved as coloured badges. */
+function HistoryEntry({ entry, lookup }: { entry: Row; lookup: Row }) {
+  const meta = AUDIT_ACTION_MAP[entry.action] || { label: entry.action ? pretty(entry.action) : `Blacklist ${entry.id}`, icon: '≡' };
+  const badge = (id: string, prefix = '') => {
+    const role = lookup[id];
+    return <Badge key={prefix + id} variant="outline" color={roleColor(role?.color) || '#80848e'} tt="none">{prefix}{role?.name || `Role ${id}`}</Badge>;
+  };
+  const added = list<string>(entry.roles_added), removed = list<string>(entry.roles_removed);
+  const summary = entry.action ? formatAuditSummary(entry.action, entry.old, entry.new, entry.actor_id) : null;
+  const detail = entry.action === 'role_change' ? '' : [...new Set([summary, entry.reason].filter(Boolean))].join(' · ');
+  return (
+    <Box>
+      <Group justify="space-between" wrap="nowrap" gap="sm" align="flex-start">
+        <Group gap={6} wrap="wrap">
+          <Text size="sm" fw={700} c={meta.color} style={{ whiteSpace: 'nowrap' }}>{meta.icon} {meta.label}</Text>
+          {entry.role_id && badge(entry.role_id)}
+          {added.map(id => badge(id, '+ '))}
+          {removed.map(id => badge(id, '− '))}
+        </Group>
+        <Text size="xs" c="dimmed" style={{ whiteSpace: 'nowrap' }}>{date(entry.at)}</Text>
+      </Group>
+      {detail && <Text size="xs" c="dimmed" mt={2}>{detail}</Text>}
+    </Box>
+  );
+}
+
 export function ProfileModal({ data, close, can, ranks, onDone, actorPosition, isAdmin }: ProfileModalProps) {
   const [unlinking, setUnlinking] = useState(false);
   const [unlinkReason, setUnlinkReason] = useState('');
@@ -442,8 +510,8 @@ export function ProfileModal({ data, close, can, ranks, onDone, actorPosition, i
         <Box>
           <Title order={4} tt="uppercase" mb="xs">Blacklist and audit history</Title>
           {history.length ? (
-            <Stack gap={4}>
-              {history.map((x, i) => <Text key={i} size="sm">{x.action || x.id} · {x.reason || '—'} · {date(x.at)}</Text>)}
+            <Stack gap="sm">
+              {history.map((x, i) => <HistoryEntry key={i} entry={x} lookup={data.role_lookup || {}} />)}
             </Stack>
           ) : <Text size="sm" c="dimmed">None recorded.</Text>}
         </Box>

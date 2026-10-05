@@ -5,7 +5,7 @@ from sqlalchemy import func, select, text
 from .db import SessionLocal
 from .game_alerts import CHANNEL_FIELDS
 from .permissions import granted_by_discord, rank_number, rank_position
-from .models import Announcement, ActionStatus, AuditLog, Blacklist, DiscordRole, GameAlert, Loa, ManagedAction, Member, Rank, Setting, Wheel
+from .models import Announcement, ActionStatus, AuditLog, Blacklist, DiscordRole, GameAlert, Loa, ManagedAction, Member, Rank, Setting, TempPartyGrant, Wheel
 
 
 def member_payload(member) -> dict:
@@ -168,6 +168,32 @@ async def end_expired_loas(now: datetime | None = None) -> list[int]:
             db.add(AuditLog(action="loa_ended", actor_id=None, target_id=row.member_id, old_value={"active": True}, new_value={"active": False, "ends_at": row.ends_at.isoformat()}, reason="LOA expired"))
         await db.commit()
         return [row.member_id for row in rows]
+
+
+async def record_temp_party(member_id: int, reason: str, expires_at: datetime, actor_id: int) -> int:
+    async with SessionLocal() as db:
+        grant = TempPartyGrant(member_id=member_id, reason=reason, expires_at=expires_at, granted_by=actor_id, active=True)
+        db.add(grant)
+        db.add(AuditLog(action="temp_party_granted", actor_id=actor_id, target_id=member_id, old_value=None, new_value={"expires_at": expires_at.isoformat()}, reason=reason))
+        await db.commit()
+        return grant.id
+
+
+async def expired_temp_party(now: datetime | None = None) -> list[dict]:
+    now = now or datetime.now(timezone.utc)
+    async with SessionLocal() as db:
+        rows = (await db.scalars(select(TempPartyGrant).where(TempPartyGrant.active.is_(True), TempPartyGrant.expires_at <= now))).all()
+        return [{"id": r.id, "member_id": r.member_id} for r in rows]
+
+
+async def end_temp_party(grant_id: int, actor_id: int | None, reason: str) -> None:
+    async with SessionLocal() as db:
+        row = await db.get(TempPartyGrant, grant_id)
+        if not row or not row.active:
+            return
+        row.active, row.ended_at, row.ended_by = False, datetime.now(timezone.utc), actor_id
+        db.add(AuditLog(action="temp_party_removed", actor_id=actor_id, target_id=row.member_id, old_value={"active": True}, new_value={"active": False, "expires_at": row.expires_at.isoformat()}, reason=reason))
+        await db.commit()
 
 
 async def record_blacklist(public_id: str, steam_id64: str, in_game_name: str | None, reason: str, actor_id: int, snapshot: dict, channel_id: int | None = None, message_id: int | None = None) -> None:

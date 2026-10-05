@@ -62,6 +62,19 @@ class Loa(Base):
     message_id: Mapped[int | None] = mapped_column(BigInteger)
 
 
+class TempPartyGrant(Base):
+    __tablename__ = "temp_party_grants"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    member_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("members.discord_id"), index=True)
+    reason: Mapped[str] = mapped_column(Text)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    granted_by: Mapped[int] = mapped_column(BigInteger)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ended_by: Mapped[int | None] = mapped_column(BigInteger)
+
+
 class Blacklist(Base):
     __tablename__ = "blacklists"
     id: Mapped[int] = mapped_column(primary_key=True)

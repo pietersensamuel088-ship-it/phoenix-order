@@ -85,6 +85,8 @@ class BotConfig:
     defender_role_id: int | None
     meeting_reminder_role_id: int | None
     loa_role_id: int | None
+    temp_party_role_id: int | None
+    temp_party_log_channel_id: int | None
     phoenix_logo_url: str
     command_prefix: str
     log_level: str
@@ -119,6 +121,8 @@ config = BotConfig(
     defender_role_id=optional_int_env("DEFENDER_ROLE_ID") or 1516016433862148291,  # pinged on scanner trips and raids
     meeting_reminder_role_id=optional_int_env("MEETING_REMINDER_ROLE_ID") or 1516016434059149472,
     loa_role_id=optional_int_env("LOA_ROLE_ID"),
+    temp_party_role_id=optional_int_env("TEMP_PARTY_ROLE_ID"),
+    temp_party_log_channel_id=optional_int_env("TEMP_PARTY_LOG_CHANNEL_ID"),
     phoenix_logo_url=os.getenv("PHOENIX_LOGO_URL", ""),
     command_prefix=os.getenv("COMMAND_PREFIX", "!"),
     log_level=os.getenv("LOG_LEVEL", "INFO").upper(),
@@ -818,6 +822,32 @@ async def handle_loa_action(guild: discord.Guild, actor: discord.Member, action:
     await bot_sync.log(operation, actor.id, target.id, str(action["payload"].get("reason") or "LOA record changed"), old, {"reason": record.reason, "active": record.active, "ends_at": record.ends_at.isoformat()})
 
 
+async def handle_temp_party_action(guild: discord.Guild, actor: discord.Member, action: dict) -> None:
+    if not config.temp_party_role_id:
+        raise RuntimeError("TEMP_PARTY_ROLE_ID must be configured")
+    role = guild.get_role(config.temp_party_role_id)
+    if not role:
+        raise RuntimeError("TEMP_PARTY_ROLE_ID does not match a role in this server")
+    if guild.me and role >= guild.me.top_role:
+        raise RuntimeError("Bot role hierarchy prevents temp party role management")
+    target = guild.get_member(action["target_id"])
+    payload = action["payload"]
+    if action["action"] == "temp_party_grant":
+        if not target:
+            raise RuntimeError("Temp party member is no longer in the guild")
+        grant_id = await bot_sync.record_temp_party(target.id, payload["reason"], datetime.fromisoformat(payload["expires_at"]), actor.id)
+        if role not in target.roles:
+            try:
+                await target.add_roles(role, reason=f"Phoenix Order temp party: {payload['reason']}")
+            except Exception:
+                await bot_sync.end_temp_party(grant_id, actor.id, "Role assignment failed")
+                raise
+        return
+    if target and role in target.roles:
+        await target.remove_roles(role, reason=f"Phoenix Order temp party ended by staff: {payload['reason']}")
+    await bot_sync.end_temp_party(payload["grant_id"], actor.id, payload["reason"])
+
+
 async def handle_base_update(guild: discord.Guild, actor: discord.Member, action: dict) -> None:
     previous = asdict(load_base_info())
     info = load_base_info()
@@ -997,6 +1027,10 @@ async def process_platform_actions() -> None:
                 await handle_loa_action(guild, actor, action)
                 await bot_sync.finish_action(action["id"])
                 continue
+            if action["action"] in {"temp_party_grant", "temp_party_revoke"}:
+                await handle_temp_party_action(guild, actor, action)
+                await bot_sync.finish_action(action["id"])
+                continue
             if action["action"] == "base_update":
                 await handle_base_update(guild, actor, action)
                 await bot_sync.finish_action(action["id"])
@@ -1061,6 +1095,8 @@ def audit_channel_for(action: str) -> int:
         return config.steam_unlink_log_channel_id
     if action.startswith("blacklist_remove") or action == "blacklist_removed":
         return config.blacklist_removal_log_channel_id
+    if action.startswith("temp_party"):
+        return config.temp_party_log_channel_id or config.audit_log_channel_id
     if action.startswith("loa_"):
         return config.loa_action_log_channel_id
     if action.startswith("base_"):
@@ -1403,6 +1439,29 @@ async def before_expire_loa_roles() -> None:
     await bot.wait_until_ready()
 
 
+@tasks.loop(minutes=1)
+async def expire_temp_party_roles() -> None:
+    if not bot_sync or not config.temp_party_role_id:
+        return
+    guild = bot.get_guild(config.guild_id) if config.guild_id else None
+    if not guild:
+        return
+    role = guild.get_role(config.temp_party_role_id)
+    for grant in await bot_sync.expired_temp_party():
+        try:
+            member = guild.get_member(grant["member_id"]) if guild else None
+            if member and role and role in member.roles:
+                await member.remove_roles(role, reason="Phoenix Order temp party expired")
+            await bot_sync.end_temp_party(grant["id"], None, "Temp party membership expired")
+        except Exception:
+            logger.exception("Could not expire temp party grant %s", grant["id"])  # retried next minute
+
+
+@expire_temp_party_roles.before_loop
+async def before_expire_temp_party_roles() -> None:
+    await bot.wait_until_ready()
+
+
 @bot.event
 async def on_ready() -> None:
     global loa_view_registered
@@ -1412,6 +1471,8 @@ async def on_ready() -> None:
         loa_view_registered = True
     if not expire_loa_roles.is_running():
         expire_loa_roles.start()
+    if not expire_temp_party_roles.is_running():
+        expire_temp_party_roles.start()
     if not process_platform_actions.is_running():
         process_platform_actions.start()
     if not deliver_audit_logs.is_running():

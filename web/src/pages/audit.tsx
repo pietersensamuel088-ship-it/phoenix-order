@@ -25,10 +25,12 @@ export const AUDIT_ACTION_MAP: Record<string, { label: string; icon: string; cat
   announcement_created: { label: 'Announcement Published', icon: '◉', category: 'announce', color: '#e879f9' },
   announcement_deleted: { label: 'Announcement Deleted', icon: '✕', category: 'announce', color: '#f87171' },
   role_change: { label: 'Discord Roles Changed', icon: '◇', category: 'roster', color: '#818cf8' },
+  temp_party_granted: { label: 'Temp Party Granted', icon: '⏳', category: 'roster', color: '#a855f7' },
+  temp_party_removed: { label: 'Temp Party Removed', icon: '⏱️', category: 'roster', color: '#64748b' },
   purge: { label: 'Channel Purge', icon: '🧹', category: 'admin', color: '#fb7185' },
 };
 
-export function formatAuditSummary(action: string, oldVal: any, newVal: any) {
+export function formatAuditSummary(action: string, oldVal: any, newVal: any, actorId?: string | number | null) {
   if (action === 'promote' || action === 'demote') {
     const from = oldVal?.name || oldVal?.rank_name || (oldVal?.position != null ? `Position ${oldVal.position}` : 'Unranked');
     const to = newVal?.name || newVal?.rank_name || (newVal?.position != null ? `Position ${newVal.position}` : 'Unranked');
@@ -38,6 +40,10 @@ export function formatAuditSummary(action: string, oldVal: any, newVal: any) {
     const start = newVal?.starts_at ? new Date(newVal.starts_at).toLocaleDateString() : 'Now';
     const end = newVal?.ends_at ? new Date(newVal.ends_at).toLocaleDateString() : '—';
     return `Leave timeframe: ${start} to ${end}`;
+  }
+  if (action === 'temp_party_granted' || action === 'temp_party_removed') {
+    const end = date(newVal?.expires_at);
+    return action === 'temp_party_granted' ? `Until ${end}` : actorId ? 'Revoked by staff' : 'Expired';
   }
   if (action === 'blacklist_added') {
     return `SteamID64: ${newVal?.steam_id64 || '—'}${newVal?.in_game_name ? ` · In-game: ${newVal.in_game_name}` : ''}`;
@@ -151,7 +157,7 @@ export function AuditLogsPage({ rows }: { rows: Row[] }) {
         <Stack gap="md">
           {filtered.map(row => {
             const meta = metaOf(row.action);
-            const summary = formatAuditSummary(row.action, row.old, row.new);
+            const summary = formatAuditSummary(row.action, row.old, row.new, row.actor_id);
             const hasTechnical = row.old || row.new || row.discord_error;
             return (
               <Paper component="article" key={row.id} p="md" radius="md">

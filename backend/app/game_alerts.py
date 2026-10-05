@@ -66,7 +66,7 @@ def parse_line(line: str) -> dict | None:
         if amt > 0: return {"kind": "payment", "info": {"name": m[1].strip(), "amount": amt, "tip": False}}
     if m := TIP_RX.search(line):
         amt = int(float(m[1].replace(",", "")))
-        if amt > 0: return {"kind": "payment", "info": {"name": m[2].replace("!+$", "").strip(), "amount": amt, "tip": True}}
+        if amt > 0: return {"kind": "payment", "info": {"name": m[2].rstrip("!").strip(), "amount": amt, "tip": True}}
     if m := KILL_RX.match(line.strip()):
         return {"kind": "kill", "info": details("kill", None, m[1].strip(), None, None, None, 0, False, m[2].strip(), m[3])}
     return None

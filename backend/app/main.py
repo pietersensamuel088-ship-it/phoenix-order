@@ -667,7 +667,7 @@ async def set_copied_amount(request: Request, data: PayoutAmountRequest, user: d
 
 @app.get("/api/member/payout-round")
 @limiter.limit("30/minute")
-async def get_payout_round(user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+async def get_payout_round(request: Request, user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
     """Get the current open payout round with all withdrawals and payments."""
     member_id=user["id"]
     row=await db.scalar(select(PayoutRound).where(PayoutRound.member_id==member_id,PayoutRound.closed_at.is_(None)))

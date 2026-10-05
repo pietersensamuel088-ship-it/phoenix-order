@@ -196,7 +196,7 @@ async def test_overview_summarises_raids_for_staff(client, db, staff_setup):
     await client.post("/api/member/game-kills", json=KILL)  # same kill, merged
     await client.post("/api/member/game-alerts", json={"kind": "territory", "name": "Beach"})
     data = (await client.get("/api/game-alerts/overview", params={"days": 7})).json()
-    assert data["totals"] == {"scanner": 1, "territory": 1, "turfwar": 0, "payout": 0, "kill": 1, "raid": 1, "turf_won": 0}
+    assert data["totals"] == {"scanner": 1, "territory": 1, "turfwar": 0, "payout": 0, "withdrawal": 0, "payment": 0, "kill": 1, "raid": 1, "turf_won": 0}
     [raid] = data["raids"]
     assert raid["outcome_label"] == "We got killed" and [p["name"] for p in raid["reporters"]] == ["Recruit", "Officer"]
     assert raid["kills"][0]["victim_ours"] is True and raid["kills"][0]["killer_ours"] is False

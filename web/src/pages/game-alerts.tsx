@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Accordion, Avatar, Badge, Button, Grid, Group, Loader, Paper, SegmentedControl, Stack, Table, Text, Tooltip } from '@mantine/core';
-import { LuRotateCcw } from 'react-icons/lu';
+import { Accordion, ActionIcon, Avatar, Badge, Button, Grid, Group, Loader, Paper, SegmentedControl, Stack, Table, Text, Tooltip } from '@mantine/core';
+import { LuChevronDown, LuChevronRight, LuRotateCcw } from 'react-icons/lu';
 import { api, Row } from '../api';
 import { confirmAction, notify } from '../ui';
 import { EmptyState, PageHeader as Header, Person, StatGrid } from '../components';
@@ -19,6 +19,87 @@ function saveClosed(ids: string[]) {
 }
 const time = (value: string) => new Date(value).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 const day = (value: string) => new Date(value).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+
+const kd = (kills: number, deaths: number) => Math.round((deaths ? kills / deaths : kills) * 100) / 100;
+
+/** One row per player seen in a turf-war kill. Sorted by kills desc, then K/D asc. */
+export function buildLeaderboard(fights: Row[], ourNames: string[] = []) {
+  const ours = new Set(ourNames.map(n => n.toLowerCase()));
+  const map = new Map<string, { player: string; kills: number; deaths: number; wars: Set<string>; ours: boolean }>();
+  const get = (name: string) => {
+    if (!map.has(name)) map.set(name, { player: name, kills: 0, deaths: 0, wars: new Set(), ours: ours.has(name.toLowerCase()) });
+    return map.get(name)!;
+  };
+  fights.filter(f => f.war).forEach((f, i) => (f.kills || []).forEach((k: Row) => {
+    const war = `${f.territory}${f.start}${i}`;
+    const a = get(k.killer); a.kills++; a.wars.add(war); if (k.killer_ours) a.ours = true;
+    const v = get(k.victim); v.deaths++; v.wars.add(war); if (k.victim_ours) v.ours = true;
+  }));
+  return [...map.values()]
+    .map(({ wars, ...p }) => ({ ...p, kd: kd(p.kills, p.deaths), wars: wars.size }))
+    .sort((a, b) => b.kills - a.kills || a.kd - b.kd);
+}
+
+export function turfSummary(fights: Row[]) {
+  const wars = fights.filter(f => f.war);
+  const our_kills = wars.reduce((n, f) => n + (f.won || 0), 0);
+  const our_deaths = wars.reduce((n, f) => n + (f.lost || 0), 0);
+  return {
+    wars: wars.length, our_kills, our_deaths, kd: kd(our_kills, our_deaths),
+    wins: wars.filter(f => f.outcome === 'defended').length, losses: wars.filter(f => f.outcome === 'lost').length,
+  };
+}
+
+function TurfScoreboard({ fights, ourNames }: { fights: Row[]; ourNames: string[] }) {
+  const [all, setAll] = useState(false);
+  const [openWar, setOpenWar] = useState<string[]>([]);
+  const board = buildLeaderboard(fights, ourNames);
+  const sum = turfSummary(fights);
+  const wars = fights.filter(f => f.war);
+  const rows = all ? board : board.slice(0, 10);
+  return <Stack gap="md">
+    <StatGrid stats={[
+      { label: 'Wars', value: sum.wars }, { label: 'Our kills', value: sum.our_kills }, { label: 'Our deaths', value: sum.our_deaths },
+      { label: 'K/D', value: sum.kd }, { label: 'Wins / losses', value: `${sum.wins} / ${sum.losses}` },
+    ]} />
+    <Table>
+      <Table.Thead><Table.Tr><Table.Th>#</Table.Th><Table.Th>Player</Table.Th><Table.Th ta="right">Kills</Table.Th><Table.Th ta="right">Deaths</Table.Th><Table.Th ta="right">K/D</Table.Th><Table.Th ta="right">Wars</Table.Th></Table.Tr></Table.Thead>
+      <Table.Tbody>
+        {rows.map((p, i) => <Table.Tr key={p.player}>
+          <Table.Td>{i + 1}</Table.Td>
+          <Table.Td>{p.ours ? <Text size="sm" fw={700} c="ember">{p.player}</Text> : <Text size="sm">{p.player}</Text>}</Table.Td>
+          <Table.Td ta="right">{p.kills}</Table.Td><Table.Td ta="right">{p.deaths}</Table.Td><Table.Td ta="right">{p.kd}</Table.Td><Table.Td ta="right">{p.wars}</Table.Td>
+        </Table.Tr>)}
+      </Table.Tbody>
+    </Table>
+    {board.length > 10 && <Button size="xs" variant="subtle" onClick={() => setAll(!all)}>{all ? 'Show top 10' : `Show all (${board.length})`}</Button>}
+    <Table>
+      <Table.Thead><Table.Tr><Table.Th /><Table.Th>When</Table.Th><Table.Th>Territory</Table.Th><Table.Th>Winner</Table.Th><Table.Th ta="right">Kills</Table.Th><Table.Th ta="right">Deaths</Table.Th><Table.Th ta="right">Duration</Table.Th><Table.Th>Seen by</Table.Th></Table.Tr></Table.Thead>
+      <Table.Tbody>
+        {wars.map(f => {
+          const key = `${f.territory}${f.start}`;
+          const isOpen = openWar.includes(key);
+          const minutes = Math.max(1, Math.round((new Date(f.end).getTime() - new Date(f.start).getTime()) / 60000));
+          return <React.Fragment key={key}>
+            <Table.Tr style={{ cursor: 'pointer' }} onClick={() => setOpenWar(isOpen ? openWar.filter(k => k !== key) : [...openWar, key])}>
+              <Table.Td><ActionIcon size="xs" variant="subtle" color="gray" aria-label={isOpen ? 'Hide kills' : 'Show kills'}>{isOpen ? <LuChevronDown /> : <LuChevronRight />}</ActionIcon></Table.Td>
+              <Table.Td>{day(f.start)} · {time(f.start)}</Table.Td>
+              <Table.Td>{f.territory}</Table.Td>
+              <Table.Td>{f.winner ? <Badge size="sm" color="ember" variant="light">{f.winner} won</Badge> : '-'}</Table.Td>
+              <Table.Td ta="right">{f.won}</Table.Td><Table.Td ta="right">{f.lost}</Table.Td><Table.Td ta="right">{minutes} min</Table.Td>
+              <Table.Td><Avatar.Group spacing="xs">{(f.reporters || []).slice(0, 5).map((p: Row) => <Tooltip key={p.discord_id} label={p.name} withArrow>
+                <Avatar src={p.avatar_url || null} size={22} radius="xl" alt={p.name} />
+              </Tooltip>)}</Avatar.Group></Table.Td>
+            </Table.Tr>
+            {isOpen && <Table.Tr><Table.Td /><Table.Td colSpan={7}>
+              <Stack gap={4}>{f.kills.length ? f.kills.map((k: Row, i: number) => <KillLine key={i} kill={k} />) : <Text size="xs" c="dimmed">No kills involving us were seen.</Text>}</Stack>
+            </Table.Td></Table.Tr>}
+          </React.Fragment>;
+        })}
+      </Table.Tbody>
+    </Table>
+  </Stack>;
+}
 
 function Section({ value, title, count, children }: { value: string; title: string; count?: number | string; children: React.ReactNode }) {
   return <Accordion.Item value={value}>
@@ -171,8 +252,8 @@ export function GameAlertsPage({ canReset = false }: { canReset?: boolean }) {
               {' '}{data.turf.wars} wars · <Text span c="teal" fw={700}>{data.turf.won} kills</Text> · <Text span c="red" fw={700}>{data.turf.lost} deaths</Text>
             </Text>
             {data.turf_fights.some((f: Row) => f.war)
-              ? <Stack gap="sm">{data.turf_fights.filter((f: Row) => f.war).map((fight: Row) => <RaidCard key={`${fight.territory}${fight.start}`} raid={fight} />)}</Stack>
-              : <EmptyState title="No turf wars">No turf wars were reported in this period.</EmptyState>}
+              ? <TurfScoreboard fights={data.turf_fights} ourNames={[]} />
+            : <EmptyState title="No turf wars">No turf wars were reported in this period.</EmptyState>}
           </Section>
         </Accordion>
       </Grid.Col>

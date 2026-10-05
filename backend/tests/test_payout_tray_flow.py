@@ -144,3 +144,32 @@ async def test_ignored_payment_is_reported_with_the_reason_and_not_counted_as_sa
     rnd = await _round(client)
     assert rnd["last_ignored_payment"]["reason"] == "mismatch" and rnd["last_ignored_payment"]["expected"] == 2032541
     assert rnd["payments"] == [] and len(rnd["withdrawals"]) == 2 and rnd["copied_amount"] == 2032541
+
+
+async def test_bearer_and_cookie_ingest_give_identical_payout_state(client, db, staff_setup):
+    from sqlalchemy import delete
+    h = await pair(client)
+    seq = ["[Printer] You withdrew $1,000", "[DarkRP] You gave Kayn Phoenix $5", "[DarkRP] You gave Kayn Phoenix $900"]
+    snaps = []
+    for via in ("bearer", "cookie"):
+        for step, line in enumerate(seq):
+            if step == 1:  # copy 900: the 5 mismatches, the 900 matches
+                login(client, 3)
+                await client.post("/api/member/payout-round/set-amount", json={"amount": 900})
+                client.cookies.clear()
+            if via == "bearer":
+                await client.post(URL, json=body(line), headers=h)
+            else:
+                login(client, 3)
+                await client.post(LOG, json=body(line))
+                client.cookies.clear()
+        r = await _round(client)
+        r.pop("tray_active", None)
+        for x in r["payments"] + r["withdrawals"]:
+            x.pop("ts", None)
+        db.expire_all()
+        snaps.append((r, sorted((p.amount, p.tax) for p in (await db.scalars(select(PayoutPayment))).all())))
+        for m in (PayoutPayment, PayoutWithdrawal, PayoutRound, GameAlert):
+            await db.execute(delete(m))
+        await db.commit()
+    assert snaps[0] == snaps[1], snaps

@@ -121,15 +121,62 @@ public class TrayAppTests
             app.PostFn = (m, u, t, b) => (200, null, JsonNode.Parse("{\"version\":3,\"contains\":[\"A\"]}"));
             app.TestFn = (h, u, t) => { tested.Set(); return (true, "ok"); };
 
-            foreach (var item in app.Menu.Items.OfType<ToolStripMenuItem>().Where(i => i.Enabled && i.Text != "Quit" && i.Text != "Start with Windows" && i.Text != "Open log folder"))
+            foreach (var item in app.Menu.Items.OfType<ToolStripMenuItem>().Where(i => i.Enabled && i.Text != "Quit" && i.Text != "Start with Windows" && i.Text != "Open log folder" && i.Text != "Open debug log"))
                 item.PerformClick();
 
             Assert.True(tested.Wait(5000));
             Assert.Contains("http://localhost:1/member", opened);
             Assert.Contains("http://localhost:1/command-center", opened);
-            SpinWait.SpinUntil(() => app.St.LastRulesVersion == 3, 5000);
-            Assert.Equal(3, app.St.LastRulesVersion);
+            SpinWait.SpinUntil(() => app.St.LastRulesVersion == "3", 5000);
+            Assert.Equal("3", app.St.LastRulesVersion);
             app.PairForm?.Close();
+            Assert.NotNull(app.VoiceForm); // "Voice" was clicked above
+            app.VoiceForm!.Close();
+        });
+    }
+
+    [Fact]
+    public void Menu_has_Voice_and_it_opens_one_window()
+    {
+        WithApp((app, _) =>
+        {
+            Assert.Contains(app.Menu.Items.OfType<ToolStripMenuItem>(), i => i.Text == "Voice");
+            app.ShowVoice();
+            var f = app.VoiceForm;
+            Assert.NotNull(f);
+            Assert.False(f!.TopMost);
+            app.ShowVoice();
+            Assert.Same(f, app.VoiceForm);
+            f.Close();
+            Assert.Null(app.VoiceForm);
+        });
+    }
+
+    [Fact]
+    public void Reread_drops_sit_lines_and_notes_start_and_finish()
+    {
+        WithApp((app, dir) =>
+        {
+            var log = Path.Combine(dir, "console.log");
+            File.WriteAllText(log, "");
+            double t = 1000;
+            var posts = new List<JsonNode?>();
+            app.Clock = () => t;
+            app.Detect = _ => (42, log);
+            app.PostFn = (m, u, tok, body) => { posts.Add(body); return (200, null, null); };
+            app.Beat = (h, u, tok, ver, st, gmod) => true;
+            app.Tick();
+            File.AppendAllText(log, "KILL a\n PO_SIT_TAKEN \nKILL b\n");
+            app.Rereader.Start();
+            t += 3; app.Tick(); // reset + first chunk queued
+            t += 3; app.Tick(); // flush
+            t += 3; app.Tick(); // caught up
+            var sent = string.Join("|", posts.Where(p => p != null).Select(p => p!.ToJsonString()));
+            Assert.Contains("KILL a", sent);
+            Assert.DoesNotContain("PO_SIT_TAKEN", sent);
+            var feed = app.Feed.GetSnapshot();
+            Assert.Contains("Other — Re-read started", feed);
+            Assert.Contains("Other — Re-read finished: 3 lines", feed);
         });
     }
 

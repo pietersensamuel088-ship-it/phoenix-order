@@ -133,10 +133,11 @@ public class TailerTests : IDisposable
     }
 
     [Fact]
-    public void FilterEmptyOrNullRulesKeepsAll()
+    public void FilterEmptyOrNullRulesUsesBuiltInDefaultsNotEverything()
     {
-        var l = new[] { "a", "b" };
-        Assert.Equal(l, Filtering.Apply(l, null));
-        Assert.Equal(l, Filtering.Apply(l, new Rules()));
+        var l = new[] { "a", "b", "[Printer] You withdrew $5" };
+        var want = new[] { "[Printer] You withdrew $5" };
+        Assert.Equal(want, Filtering.Apply(l, null));
+        Assert.Equal(want, Filtering.Apply(l, new Rules()));
     }
 }

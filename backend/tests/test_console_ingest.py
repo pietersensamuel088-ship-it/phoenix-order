@@ -70,6 +70,36 @@ async def test_left_member_token_rejected(client, db, staff_setup):
     assert (await client.get("/api/member/console-filter-rules", headers=h)).status_code == 401
 
 
+async def test_filter_rules_accept_cookie(client, db, staff_setup):
+    login(client, 3)
+    assert (await client.get("/api/member/console-filter-rules")).json()["version"] == game_alerts.RULES_VERSION
+
+
+async def test_log_ingest_cookie_only_and_stores(client, db, staff_setup):
+    h = await pair(client)
+    assert (await client.post("/api/member/log-ingest", json=body(SCANNER))).status_code == 401
+    assert (await client.post("/api/member/log-ingest", headers=h, json=body(SCANNER))).status_code == 401
+    login(client, 3)
+    r = (await client.post("/api/member/log-ingest", json=body(SCANNER, SCANNER))).json()
+    assert (r["saved"], r["dup"], r["tray"]) == (1, 1, False)
+    assert len(await rows(db)) == 1
+
+
+async def test_log_ingest_stores_nothing_while_tray_is_live(client, db, staff_setup):
+    h = await pair(client)
+    hb = {"app_version": "1", "state": "connected", "gmod_running": True}
+    await client.post("/api/member/console-heartbeat", headers=h, json=hb)
+    login(client, 3)
+    r = (await client.post("/api/member/log-ingest", json=body(SCANNER))).json()
+    assert r["tray"] is True and r["saved"] == 0 and [e["status"] for e in r["events"]] == ["tray"]
+    assert await rows(db) == []
+    client.cookies.clear()
+    await client.post("/api/member/console-heartbeat", headers=h, json={**hb, "state": "paused"})
+    login(client, 3)
+    assert (await client.post("/api/member/log-ingest", json=body(SCANNER))).json()["tray"] is False
+    assert len(await rows(db)) == 1
+
+
 async def test_filter_rules_and_etag(client, db, staff_setup):
     h = await pair(client)
     r = await client.get("/api/member/console-filter-rules", headers=h)
@@ -83,7 +113,11 @@ async def test_live_line_is_posted_history_is_not(client, db, staff_setup):
     h = await pair(client)
     now = int(time.time())
     r = await client.post(URL, headers=h, json=body(SCANNER, ("Scanner 5 was tripped by Old Guy (Thief).", now - 3600), "chatter", sent_at=now))
-    assert r.json() == {"saved": 2, "dup": 0, "ignored": 1, "rules_version": game_alerts.RULES_VERSION}
+    j = r.json()
+    assert (j["saved"], j["dup"], j["ignored"], j["rules_version"]) == (2, 0, 1, game_alerts.RULES_VERSION)
+    assert j["by_kind"] == {"scanner": {"saved": 2, "dup": 0, "old": 0, "ignored": 0}}
+    assert [(e["kind"], e["status"]) for e in j["events"]] == [("scanner", "saved"), ("scanner", "history")]
+    assert j["events"][0]["text"] == "Scanner 2 tripped by John Doe (Thief)" and set(j["events"][0]) == {"kind", "text", "status", "info", "at"}
     live, old = await rows(db)
     assert live.error is None and live.attempts == 0 and live.reporters == [3]
     assert old.attempts == 3 and old.error == game_alerts.HISTORY_NOTE
@@ -169,3 +203,11 @@ async def test_download_serves_attachment(client, staff_setup, monkeypatch, tmp_
     r = await client.get(DL)
     assert r.status_code == 200 and r.content == b"MZfake"
     assert r.headers["content-disposition"].startswith("attachment")
+
+
+def test_tray_dotnet_built_in_rules_match_the_server_rules():
+    """The .NET tray ships a copy of CONSOLE_RULES as its fallback; keep it in sync (tray-dotnet/PhoenixTray/Core/Filtering.cs)."""
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[2] / "tray-dotnet" / "PhoenixTray" / "Core" / "Filtering.cs").read_text(encoding="utf-8")
+    missing = [r for r in game_alerts.CONSOLE_RULES if f'"{r}"' not in src]
+    assert not missing, f"add these to DefaultContains in Filtering.cs: {missing}"

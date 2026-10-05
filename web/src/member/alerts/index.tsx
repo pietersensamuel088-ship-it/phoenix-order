@@ -12,7 +12,7 @@ import { api, ApiError, errorMessage, isUnauthorized, Row } from '../../api';
 import { notify, confirmAction } from '../../ui';
 import { AlertModule, SIT_BIND, TERRITORIES, clampTax, discordReport, roundNet, roundTotal, taxCut } from './engine';
 import {
-  FeedItem, ImportReport, adjustSits, closeReport, openReport, canWatchFiles, copyGive, loadGangNames, loadMySits, loadPayoutRound, pickConsoleLog, resetMySits, playAlert, primeAudio, resetRound, rereadConsoleLog, requestPayoutReRead, stopWatching, updateSettings,
+  FeedItem, ImportReport, adjustSits, closeReport, openReport, canWatchFiles, copyGive, loadGangNames, loadMySits, syncPayoutRound, pickConsoleLog, resetMySits, playAlert, primeAudio, resetRound, rereadConsoleLog, requestPayoutReRead, stopWatching, updateSettings,
   useAlerts,
 } from './store';
 import { TrayStatus } from './tray-status';
@@ -340,16 +340,15 @@ function PayoutsTab() {
   const net = roundNet(round, rate);
   const paid = round.payouts.reduce((sum, p) => sum + p.amount, 0);
   const presets = ['0', '5', '10', '15', '20'];
-  const hasRound = round.withdrawals.length > 0 || round.payouts.length > 0;
+  const hasRound = round.id != null || round.withdrawals.length > 0 || round.payouts.length > 0;
+  const live = s.status === 'live';
 
-  const openRound = async () => {
-    try {
-      await loadPayoutRound();
-      notify.success('Payout round opened');
-    } catch (e) {
-      notify.error((e as Error).message);
-    }
-  };
+  // The tray fills the round on the server; pull it in on open and every few seconds while the page is visible.
+  useEffect(() => {
+    syncPayoutRound();
+    const timer = setInterval(() => { if (!document.hidden) syncPayoutRound(); }, 5000);
+    return () => clearInterval(timer);
+  }, []);
 
   const reset = async () => {
     if (await confirmAction({ title: 'Close the payout round?', message: 'Clears the collected money, the payout list and the copied /give.', danger: true, confirmLabel: 'Close' })) resetRound();
@@ -360,7 +359,7 @@ function PayoutsTab() {
       <Text c="dimmed" size="sm" maw={620}>Adds up what you withdraw from printers and bot racks, takes the tax cut and gives you one ready-to-paste <Code>/give</Code>.</Text>
       <ModuleSwitch module="payouts" />
     </Group>
-    <Alert color="blue" variant="light" icon={<LuTriangleAlert />}>The tray app watches your withdrawals automatically. Open a round, and it will track withdrawals and match payments for you.</Alert>
+    <Alert color="blue" variant="light" icon={<LuTriangleAlert />}>Withdrawals open a round automatically.</Alert>
 
     <Paper p="md" radius="md" withBorder>
       <Text size="xs" c="dimmed" tt="uppercase" mb="sm" style={{ letterSpacing: 1 }}>Tax cut — what the base keeps</Text>
@@ -370,7 +369,7 @@ function PayoutsTab() {
           value={presets.includes(String(rate)) ? String(rate) : ''}
           onChange={v => updateSettings({ taxRate: Number(v) })}
         />
-        <NumberInput aria-label="Custom tax rate" placeholder="Custom" suffix="%" min={0} max={100} w={110}
+        <NumberInput aria-label="Custom tax rate" placeholder="Custom" suffix="%" min={0} max={100} w={110} allowDecimal={false}
           value={rate || ''} onChange={v => updateSettings({ taxRate: clampTax(Number(v) || 0) })} />
       </Group>
     </Paper>
@@ -382,6 +381,12 @@ function PayoutsTab() {
         {round.withdrawals.length ? `${round.withdrawals.length} withdrawal${round.withdrawals.length === 1 ? '' : 's'}` : 'Nothing collected yet — withdraw from a printer or bot rack.'}
         {rate > 0 && total > 0 && ` · ${rate}% tax keeps $${taxCut(total, rate).toLocaleString()} → player gets $${net.toLocaleString()}`}
       </Text>
+      {round.ignored && <Alert color="yellow" variant="light" mt="sm" role="alert">
+        The tray saw you pay <b>${round.ignored.amount.toLocaleString()}</b> to {round.ignored.name} but it was not recorded:{' '}
+        {round.ignored.reason === 'no-copy'
+          ? 'press Copy /give first so the payment can be matched.'
+          : <>it does not match the copied /give <b>${(round.ignored.expected ?? 0).toLocaleString()}</b>. Pay that exact amount, or press Copy /give again.</>}
+      </Alert>}
       {round.copiedAmount && <Alert color="blue" variant="light" mt="sm">
         Waiting for you to pay <b>${round.copiedAmount.toLocaleString()}</b> in game — the payment gets matched automatically.
       </Alert>}
@@ -391,11 +396,11 @@ function PayoutsTab() {
           const cmd = await copyGive();
           copy(cmd, '/give command copied — now pay the player in game');
         }}>Copy /give</Button>
-        {!hasRound && <Button color="blue" leftSection={<LuPlay />} onClick={openRound}>Open payout round</Button>}
-        {hasRound && s.round.tray_active && <Button variant="light" leftSection={<LuRefreshCw />} onClick={async () => {
-          if (!await confirmAction({ title: 'Re-read entire console.log?', message: 'The tray will re-read the entire file for withdrawals and payments. Events already saved are not counted twice.', confirmLabel: 'Re-read' })) return;
-          await requestPayoutReRead();
-        }}>Re-read log</Button>}
+        {net <= 0 && <Text size="xs" c="dimmed">Withdraw from a printer or bot rack first — the /give appears here.</Text>}
+        <Button variant="light" leftSection={<LuRefreshCw />} onClick={async () => {
+          if (!await confirmAction({ title: 'Re-read entire console.log?', message: 'This saves your stats for this round but does not add withdrawals/payments again.', confirmLabel: 'Re-read' })) return;
+          if (live) rereadConsoleLog(); else await requestPayoutReRead();
+        }}>Re-read log</Button>
         <Button variant="default" leftSection={<LuRotateCcw />} onClick={reset} disabled={!hasRound}>Close round</Button>
       </Group>
     </Paper>
@@ -508,7 +513,7 @@ function Guide({ me, onDone }: { me: Row; onDone: () => void }) {
     {
       label: 'Do a payout round',
       body: <List size="sm" type="ordered" spacing={4}>
-        <List.Item>In the <b>Payouts</b> tab press <b>Open payout round</b> and pick the tax cut.</List.Item>
+        <List.Item>In the <b>Payouts</b> tab pick the tax cut — the round opens with your first withdrawal.</List.Item>
         <List.Item>Withdraw a player's printers / bot racks in game — the money adds up automatically via the tray app.</List.Item>
         <List.Item>Press <b>Copy /give</b>, then pay that player in game with the copied amount.</List.Item>
         <List.Item>The payment is matched and the player lands in the paid list. Repeat for the next player.</List.Item>

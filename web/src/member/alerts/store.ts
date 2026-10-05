@@ -177,8 +177,20 @@ async function saveCursor() {
   try { await api('/member/log-cursor', { method: 'PUT', body }); cursorSaved = body; } catch { /* next time */ }
 }
 
+/** Show older turf alerts in the Territory tab (no sound, not reported: the server already has them). Events are oldest first. */
+function seedTurf(territory: { at: string; name?: string }[]) {
+  let turf = state.turf, last = state.last.territory;
+  for (const e of territory) {
+    const ts = Date.parse(e.at), name = e.name ?? '(unknown)';
+    const current = turf.find(f => f.name === name && ts - f.last <= RAID_WINDOW_MS && ts >= f.start);
+    turf = current ? turf.map(f => f === current ? { ...f, last: ts } : f) : [{ name, start: ts, last: ts, kills: 0, deaths: 0 }, ...turf].slice(0, 10);
+    if (!last || ts >= last.ts) last = { id: ++feedId, ts, module: 'territory', text: `${name} is being captured` };
+  }
+  if (territory.length) set({ turf, last: last ? { ...state.last, territory: last } : state.last });
+}
+
 /** Lines written while the page was closed: saved for the stats, never posted, no sounds. */
-async function replayHistory(message: Extract<TailMessage, { type: 'history' }>, since: Partial<Cursor>, names: Promise<void>) {
+export async function replayHistory(message: Extract<TailMessage, { type: 'history' }>, since: Partial<Cursor>, names: Promise<void>) {
   await names;
   const start = message.resumed && since.at ? Date.parse(since.at) : undefined;
   const events = historyEvents(message.lines, estimateTimes(message.lines, message.modified, start), gangNames);
@@ -195,6 +207,7 @@ async function replayHistory(message: Extract<TailMessage, { type: 'history' }>,
     log('system', `Could not save the older lines (${(e as Error).message}) — they are read again next time you connect.`);
     return;
   }
+  seedTurf(events.filter(e => e.kind === 'territory'));
   if (!message.lines.length) return;
   const found = [[count('sit'), 'sit'], [count('scanner'), 'scanner trip'], [count('territory'), 'turf alert'], [count('kill'), 'kill']]
     .filter(([n]) => n).map(([n, label]) => `${n} ${label}${n === 1 ? '' : 's'}`);

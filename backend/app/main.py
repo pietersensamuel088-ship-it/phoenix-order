@@ -381,6 +381,7 @@ async def store_kill(db: AsyncSession, info: dict, reporter: int, at: datetime |
     now=at or datetime.now(timezone.utc)
     recent=(await db.execute(select(GameAlert.kind,GameAlert.details).where(GameAlert.kind.in_(["scanner","territory","turfwar"]),
                                                                            GameAlert.created_at>=now-game_alerts.RAID_GAP,GameAlert.created_at<=now))).all()
+    if any(kind in ("territory","turfwar") for kind,_ in recent): return await store_game_alert(db,"kill",info,reporter,at)  # turf fight: keep every kill
     trippers={d["who"].casefold() for kind,d in recent if kind=="scanner"}
     names={info["killer"].casefold(),info["victim"].casefold()}
     gang=await gang_game_names(db)

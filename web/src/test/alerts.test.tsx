@@ -126,10 +126,10 @@ describe('alerts store', () => {
     handleLine('Your gang territory Car Park is being captured!');
     handleLine('Our Guy killed Enemy using m9k_ak47');
     handleLine('Enemy killed Our Guy using m9k_ak47');
-    handleLine('Enemy killed Stranger using m9k_ak47');  // not about us: ignored
+    handleLine('Enemy killed Stranger using m9k_ak47');  // not about us: still reported
     handleLine('Your gang territory Car Park is being captured!');  // same fight continues
     expect(getAlertsState().turf).toMatchObject([{ name: 'Car Park', kills: 1, deaths: 1 }]);
-    expect(api.mock.calls.filter(c => c[0] === '/member/game-kills')).toHaveLength(2);
+    expect(api.mock.calls.filter(c => c[0] === '/member/game-kills')).toHaveLength(3);
   });
 
   it('counts a sit when the staff keybind marker shows up', async () => {

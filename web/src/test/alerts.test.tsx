@@ -1,6 +1,7 @@
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from './render';
 import { PAYCHECK_SEC, applyPayment, discordReport, emptyRound, estimateTimes, giveCommand, historyEvents, parseLine, reportBody, roundNet } from '../member/alerts/engine';
 import { adjustSits, copyGive, getAlertsState, handleLine, loadGangNames, replayHistory, resetForTests, updateSettings } from '../member/alerts/store';
@@ -180,6 +181,7 @@ describe('AlertsPage', () => {
 });
 
 describe('GameAlertsPage (staff)', () => {
+  beforeEach(() => localStorage.clear());
   it('shows each raid with its outcome and kills', async () => {
     const at = '2026-10-04T20:00:00Z';
     const overview = {
@@ -201,6 +203,22 @@ describe('GameAlertsPage (staff)', () => {
     expect(api).toHaveBeenCalledWith('/game-alerts/overview?days=7');
     expect(await screen.findByText('Officer')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Reset' })).toBeInTheDocument();
+  });
+
+  it('remembers collapsed cards across mounts', async () => {
+    const overview = {
+      days: 7, totals: { scanner: 0, territory: 0, payout: 0, kill: 0, raid: 0 }, payout_total: 0,
+      outcomes: { lost: 0, defended: 0, fight: 0, no_kills: 0 }, reporters: [], territories: [],
+      turf: { fights: 0, won: 0, lost: 0 }, turf_fights: [], intruders: [], raids: [],
+    };
+    const counters = { since: '2026-10-04T20:00:00Z', next_reset: '2026-10-04T20:00:00Z', people: [] };
+    api.mockImplementation(async (path: string) => path === '/game-alerts/counters' ? counters : overview);
+    const first = renderWithProviders(<GameAlertsPage />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Collapse all' }));
+    expect(JSON.parse(localStorage.getItem('po.gameAlerts.closed')!)).toContain('raids');
+    first.unmount();
+    renderWithProviders(<GameAlertsPage />);
+    expect(await screen.findByRole('button', { name: /Raids/ })).toHaveAttribute('aria-expanded', 'false');
   });
 });
 

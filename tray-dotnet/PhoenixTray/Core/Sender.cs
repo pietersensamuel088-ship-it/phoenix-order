@@ -59,6 +59,7 @@ public class Sender
     readonly Action<long> commit;
     readonly Post post;
     readonly Func<double> clock;
+    readonly Action<JsonArray>? onEvents;
     readonly LinkedList<(Line? entry, long? end)> q = new(); // ponytail: oldest dropped past 5000
 
     double lastFlush, retryAt, backoff = BackoffMin;
@@ -69,8 +70,9 @@ public class Sender
     public int Count => q.Count;
     public double Backoff => backoff;
 
-    public Sender(string apiBase, string token, Action<long> commit, int? rulesVersion = null, Post? post = null, Func<double>? clock = null)
+    public Sender(string apiBase, string token, Action<long> commit, int? rulesVersion = null, Post? post = null, Func<double>? clock = null, Action<JsonArray>? onEvents = null)
     {
+        this.onEvents = onEvents;
         url = apiBase.TrimEnd('/') + "/api/member/console-ingest";
         this.token = token; this.commit = commit; RulesVersion = rulesVersion;
         this.post = post ?? Http.Send;
@@ -139,6 +141,7 @@ public class Sender
         {
             Done(batch);
             backoff = BackoffMin;
+            if (r.body?["events"] is JsonArray ev) onEvents?.Invoke((JsonArray)ev.DeepClone());
             if (r.body?["rules_version"] is JsonValue v && v.TryGetValue<int>(out var rv)) ServerRulesVersion = rv;
             return (true, null, ServerRulesVersion);
         }

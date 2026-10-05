@@ -17,7 +17,11 @@ def _load(name: str, defaults: dict, d: Path | None) -> dict:
         data = json.loads(((d or app_dir()) / name).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         data = {}
-    return {**defaults, **(data if isinstance(data, dict) else {})}
+    data = {**defaults, **(data if isinstance(data, dict) else {})}
+    base = data.get("api_base") or ""
+    if name == "config.json" and base and not (base.startswith("https://") or base.startswith("http://localhost")):
+        raise ValueError(f"api_base must be https:// (or http://localhost for dev), got {base!r}; edit config.json")
+    return data
 
 
 def _save(name: str, data: dict, d: Path | None) -> None:

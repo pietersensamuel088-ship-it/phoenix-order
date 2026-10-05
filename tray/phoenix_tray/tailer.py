@@ -17,7 +17,7 @@ def tail(path, state: dict, pid):
         return [], offset
     with open(path, "rb") as f:
         f.seek(offset)
-        data = f.read(size - offset)
+        data = f.read(min(1024 * 1024, size - offset))  # ponytail: 1 MB per call, rest next poll
     end = data.rfind(b"\n")
     if end < 0:
         return [], offset

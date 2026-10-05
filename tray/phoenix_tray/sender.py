@@ -7,6 +7,14 @@ from collections import deque
 FLUSH_SECS, FLUSH_LINES, MAX_QUEUE, BACKOFF_MIN, BACKOFF_MAX = 2, 200, 5000, 2, 60
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None  # never forward the token to another host
+
+
+_opener = urllib.request.build_opener(_NoRedirect)
+
+
 def http(method, url, token, body=None, headers=None):
     """Return (status, headers, json|None). status 0 = network failure."""
     h = {"Authorization": f"Bearer {token}", **(headers or {})}
@@ -15,7 +23,7 @@ def http(method, url, token, body=None, headers=None):
         data = json.dumps(body).encode()
         h["Content-Type"] = "application/json"
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, data, h, method=method), timeout=15) as r:
+        with _opener.open(urllib.request.Request(url, data, h, method=method), timeout=15) as r:
             raw = r.read()
             return r.status, dict(r.headers), json.loads(raw) if raw else None
     except urllib.error.HTTPError as e:
@@ -48,7 +56,7 @@ class Sender:
             self.q.append((None, end_offset))
             return
         for i, t in enumerate(lines):
-            self.q.append(({"at": now, "text": t}, end_offset if i == len(lines) - 1 else None))
+            self.q.append(({"at": now, "text": t[:1000]}, end_offset if i == len(lines) - 1 else None))
 
     def due(self):
         now = self.clock()

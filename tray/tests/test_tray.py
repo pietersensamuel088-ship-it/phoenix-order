@@ -79,3 +79,15 @@ def test_config_roundtrip(tmp_path):
     assert config.load_config(tmp_path)["token"] == "po_x"
     config.save_state({"offset": 9}, tmp_path)
     assert config.load_state(tmp_path)["offset"] == 9
+
+
+def test_long_line_truncated_and_bad_api_base(tmp_path):
+    sent = []
+    s = sender.Sender("https://x", "t", lambda o: None, post=lambda m, u, t, b: (sent.append(b) or (200, {}, None)), clock=lambda: 100.0)
+    s.add(["a" * 1500], 5)
+    s.last_flush = 0
+    assert s.flush() and len(sent[0]["lines"][0]["text"]) == 1000
+    (tmp_path / "config.json").write_text('{"api_base": "http://evil.example"}')
+    import pytest
+    with pytest.raises(ValueError):
+        config.load_config(tmp_path)

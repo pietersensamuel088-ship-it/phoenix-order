@@ -468,3 +468,28 @@ async def test_kill_after_turfwar_is_stored(client, db, staff_setup):
     await client.put("/api/member/game-name", json={"game_name": "Our Guy"})
     await client.post("/api/member/game-alerts", json={"kind": "turfwar", "name": "Park"})
     assert (await client.post("/api/member/game-kills", json={"killer": "Enemy", "victim": "Our Guy"})).json()["duplicate"] is False
+
+
+# --- withdrawals and payments ----------------------------------------------------------------
+
+from backend.app.game_alerts import parse_line  # noqa: E402
+
+
+def test_parse_printer():
+    assert parse_line("[Printer] You withdrew $5,000") == {"kind": "withdrawal", "info": {"amount": 5000, "src": "printer"}}
+    assert parse_line("[Printer] You withdrew $0") is None  # zero or negative amounts are ignored
+
+
+def test_parse_bot():
+    assert parse_line("[DarkRP] +5000$") == {"kind": "withdrawal", "info": {"amount": 5000, "src": "bot"}}
+    assert parse_line("[DarkRP] +1,234.50$") == {"kind": "withdrawal", "info": {"amount": 1234, "src": "bot"}}
+
+
+def test_parse_payment():
+    assert parse_line("[DarkRP] You gave Alice $5000") == {"kind": "payment", "info": {"name": "Alice", "amount": 5000, "tip": False}}
+    assert parse_line("[DarkRP] You gave Bob Smith $10,000") == {"kind": "payment", "info": {"name": "Bob Smith", "amount": 10000, "tip": False}}
+
+
+def test_parse_tip():
+    assert parse_line("[DarkRP] You have donated $5000 to Alice!") == {"kind": "payment", "info": {"name": "Alice", "amount": 5000, "tip": True}}
+    assert parse_line("[DarkRP] You have donated $5000 to Alice!!!") == {"kind": "payment", "info": {"name": "Alice", "amount": 5000, "tip": True}}

@@ -217,3 +217,34 @@ class GameAlert(Base):
     channel_id: Mapped[int | None] = mapped_column(BigInteger)
     message_id: Mapped[int | None] = mapped_column(BigInteger)
     error: Mapped[str | None] = mapped_column(Text)
+
+
+class PayoutRound(Base):
+    """A payout round tracks withdrawals and payments for one collection session."""
+    __tablename__ = "payout_rounds"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    member_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("members.discord_id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    tax_rate: Mapped[int] = mapped_column(Integer, default=0)
+    copied_amount: Mapped[int | None] = mapped_column(Integer)  # the /give amount copied to clipboard
+
+
+class PayoutWithdrawal(Base):
+    """A withdrawal from printer or bot in a payout round."""
+    __tablename__ = "payout_withdrawals"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    round_id: Mapped[int] = mapped_column(Integer, ForeignKey("payout_rounds.id"), index=True)
+    source: Mapped[str] = mapped_column(String(16))  # 'printer' or 'bot'
+    amount: Mapped[int] = mapped_column(Integer)
+    withdrawn_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class PayoutPayment(Base):
+    """A payment matched to the copied /give amount in a payout round."""
+    __tablename__ = "payout_payments"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    round_id: Mapped[int] = mapped_column(Integer, ForeignKey("payout_rounds.id"), index=True)
+    payer_name: Mapped[str] = mapped_column(String(100))
+    amount: Mapped[int] = mapped_column(Integer)
+    matched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

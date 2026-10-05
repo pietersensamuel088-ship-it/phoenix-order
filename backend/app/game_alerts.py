@@ -12,10 +12,10 @@ import re
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-KINDS = ("scanner", "territory", "turfwar", "payout", "kill", "sit", "raid", "turf_won")
+KINDS = ("scanner", "territory", "turfwar", "payout", "withdrawal", "payment", "kill", "sit", "raid", "turf_won")
 # Seconds during which the same event counts as one alert. A sit is a staff keybind press: a double press is one sit.
 # A raid alert (a scanner tripper killed a member) posts once per raider per raid.
-WINDOWS = {"scanner": 60, "territory": 180, "turfwar": 180, "payout": 15, "kill": 10, "sit": 20, "raid": 300, "turf_won": 180}
+WINDOWS = {"scanner": 60, "territory": 180, "turfwar": 180, "payout": 15, "withdrawal": 15, "payment": 15, "kill": 10, "sit": 20, "raid": 300, "turf_won": 180}
 # Alerts and kills closer together than this belong to the same raid or turf fight.
 RAID_GAP = timedelta(minutes=5)
 # Events read later from an old console log only have an estimated time (the log has no timestamps), so they merge
@@ -28,14 +28,18 @@ CHANNEL_FIELDS = {"scanner": "scanner_alert_channel_id", "territory": "territory
                   "raid": "raid_alert_channel_id"}
 
 # Substrings the tray app prefilters console.log lines with (case-sensitive); change them and RULES_VERSION changes.
-CONSOLE_RULES = ["was tripped by", "Your gang territory", "TURF WAR", "won the turf battle", " killed ", "PO_SIT_TAKEN"]
+CONSOLE_RULES = ["was tripped by", "Your gang territory", "TURF WAR", "won the turf battle", " killed ", "PO_SIT_TAKEN", "[Printer]", "[DarkRP] +", "[DarkRP] You gave", "[DarkRP] You have donated"]
 RULES_VERSION = hashlib.sha256("|".join(CONSOLE_RULES).encode()).hexdigest()[:12]
 
-# Port of parseLine in web/src/member/alerts/engine.ts (payouts and withdrawals stay browser-only).
+# Port of parseLine in web/src/member/alerts/engine.ts
 SCANNER_RX = re.compile(r"Scanner (\d+) was tripped by (.+?) \((.+?)\)\.?")
 TERRITORY_RX = re.compile(r"Your gang territory (.+?) is being captured!")
 TURFWAR_RX = re.compile(r"TURF WAR\}?\s+started for\s+(?:\{\w+\s+)?(.+?)(?:\}|[!.]|$)")
 TURF_WON_RX = re.compile(r"\|\s*\{\w+\s+([^}]+)\}\s+won the turf battle for\s+\{\w+\s+([^}]+)\}")
+PRINTER_RX = re.compile(r"\[Printer\]\s*You withdrew \$(\d+(?:,\d{3})*(?:\.\d+)?)")
+BOT_RX = re.compile(r"\[DarkRP\]\s*\+(\d[\d,]*(?:\.\d+)?)\$")
+PAYMENT_RX = re.compile(r"\[DarkRP\]\s*You gave\s+(.+?)\s+\$(\d[\d,]*(?:\.\d+)?)")
+TIP_RX = re.compile(r"\[DarkRP\]\s*You have donated \$(\d[\d,]*(?:\.\d+)?)\s+to\s+(.+)")
 KILL_RX = re.compile(r"^(?:\^\d)?(.+) killed (.+) using (\S+)$")
 
 
@@ -51,6 +55,18 @@ def parse_line(line: str) -> dict | None:
         return {"kind": "turfwar", "info": details("turfwar", None, None, None, m[1].strip() or "(unknown)", None, 0, False)}
     if m := TURF_WON_RX.search(line):
         return {"kind": "turf_won", "info": details("turf_won", None, m[1].strip(), None, m[2].strip(), None, 0, False)}
+    if m := PRINTER_RX.search(line):
+        amt = int(float(m[1].replace(",", "")))
+        if amt > 0: return {"kind": "withdrawal", "info": {"amount": amt, "src": "printer"}}
+    if m := BOT_RX.search(line):
+        amt = int(float(m[1].replace(",", "")))
+        if amt > 0: return {"kind": "withdrawal", "info": {"amount": amt, "src": "bot"}}
+    if m := PAYMENT_RX.search(line):
+        amt = int(float(m[2].replace(",", "")))
+        if amt > 0: return {"kind": "payment", "info": {"name": m[1].strip(), "amount": amt, "tip": False}}
+    if m := TIP_RX.search(line):
+        amt = int(float(m[1].replace(",", "")))
+        if amt > 0: return {"kind": "payment", "info": {"name": m[2].replace("!+$", "").strip(), "amount": amt, "tip": True}}
     if m := KILL_RX.match(line.strip()):
         return {"kind": "kill", "info": details("kill", None, m[1].strip(), None, None, None, 0, False, m[2].strip(), m[3])}
     return None
@@ -78,7 +94,7 @@ def details(kind: str, num: str | None, who: str | None, job: str | None, name: 
 
 
 def dedup_key(kind: str, info: dict, reporter_id: int) -> str:
-    """Same key = same in-game event. Payouts and sits are personal, so only one member's repeats merge."""
+    """Same key = same in-game event. Payouts, withdrawals, payments, and sits are personal, so only one member's repeats merge."""
     if kind == "sit":
         return f"sit:{reporter_id}"
     if kind == "raid":
@@ -93,6 +109,10 @@ def dedup_key(kind: str, info: dict, reporter_id: int) -> str:
         return f"turf_won:{info['name'].casefold()}"
     if kind == "kill":
         return f"kill:{info['killer'].casefold()}:{info['victim'].casefold()}:{info['weapon'].casefold()}"
+    if kind == "withdrawal":
+        return f"withdrawal:{reporter_id}:{info['src']}:{info['amount']}"
+    if kind == "payment":
+        return f"payment:{reporter_id}:{info['name'].casefold()}:{info['amount']}"
     return f"payout:{reporter_id}:{info['name'].casefold()}:{info['amount']}"
 
 
@@ -111,6 +131,10 @@ def summary(kind: str, info: dict) -> str:
         return f"{info['winner']} won the turf battle for {info['name']}"
     if kind == "kill":
         return f"{info['killer']} killed {info['victim']}" + (f" using {info['weapon']}" if info.get("weapon") else "")
+    if kind == "withdrawal":
+        return f"Withdrew ${info['amount']:,} from {info['src']}"
+    if kind == "payment":
+        return f"Paid {info['name']}: ${info['amount']:,}" + (" (tip)" if info.get("tip") else "")
     return f"Payout to {info['name']}: ${info['amount']:,}" + (f" · {info['tax']:g}% tax" if info.get("tax") else "")
 
 

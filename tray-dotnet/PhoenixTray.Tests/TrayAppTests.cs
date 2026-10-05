@@ -121,7 +121,7 @@ public class TrayAppTests
             app.PostFn = (m, u, t, b) => (200, null, JsonNode.Parse("{\"version\":3,\"contains\":[\"A\"]}"));
             app.TestFn = (h, u, t) => { tested.Set(); return (true, "ok"); };
 
-            foreach (var item in app.Menu.Items.OfType<ToolStripMenuItem>().Where(i => i.Enabled && i.Text != "Quit" && i.Text != "Start with Windows" && i.Text != "Open log folder"))
+            foreach (var item in app.Menu.Items.OfType<ToolStripMenuItem>().Where(i => i.Enabled && i.Text != "Quit" && i.Text != "Start with Windows" && i.Text != "Open log folder" && i.Text != "Open debug log"))
                 item.PerformClick();
 
             Assert.True(tested.Wait(5000));

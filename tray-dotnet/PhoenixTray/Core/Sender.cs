@@ -87,12 +87,16 @@ public class Sender
     public void Add(long endOffset) => Push((null, endOffset));
 
     /// <summary>history (re-read): stamped older than the server's live window so it is stored, never posted to Discord.</summary>
-    public void Add(IReadOnlyList<string> lines, long endOffset, bool history = false)
+    /// <param name="times">Estimated unix time per line (same length as lines), used for history only; always kept older than the live window.</param>
+    public void Add(IReadOnlyList<string> lines, long endOffset, bool history = false, IReadOnlyList<long>? times = null)
     {
         if (lines.Count == 0) { Add(endOffset); return; }
-        var now = (long)clock() - (history ? HistoryAge : 0);
+        var latest = (long)clock() - (history ? HistoryAge : 0);
         for (var i = 0; i < lines.Count; i++)
-            Push((new Line(now, Trunc(lines[i])), i == lines.Count - 1 ? endOffset : null));
+        {
+            var at = history && times != null && i < times.Count ? Math.Min(times[i], latest) : latest;
+            Push((new Line(at, Trunc(lines[i])), i == lines.Count - 1 ? endOffset : null));
+        }
     }
 
     static string Trunc(string t)
@@ -134,6 +138,8 @@ public class Sender
                 ["rules_version"] = RulesVersion ?? "", // the server requires a string, null is a 422 and the batch is dropped
                 ["lines"] = arr,
             });
+            DebugLog.Write($"send {lines.Count} line(s) -> HTTP {r.status} {DebugLog.Short(r.body?.ToJsonString())}");
+            foreach (var l in lines) DebugLog.Write($"  sent: {DebugLog.Short(l.Text, 200)}");
         }
         if (r.status is >= 200 and < 300)
         {

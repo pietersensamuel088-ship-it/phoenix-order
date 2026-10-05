@@ -40,6 +40,12 @@ public static class Detector
         return null;
     }
 
+    /// <summary>Unix start time of a process (0 when unknown), used as the first time note of a GMod run.</summary>
+    public static long StartUnix(int pid)
+    {
+        try { return new DateTimeOffset(Process.GetProcessById(pid).StartTime).ToUnixTimeSeconds(); } catch { return 0; }
+    }
+
     public static List<string> VdfLibraries(string text) =>
         Regex.Matches(text, "\"path\"\\s+\"([^\"]+)\"").Select(m => m.Groups[1].Value.Replace(@"\\", @"\")).ToList();
 

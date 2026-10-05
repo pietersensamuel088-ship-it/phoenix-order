@@ -10,9 +10,11 @@ public static class Filtering
         "[Printer]", "[DarkRP] +", "[DarkRP] You gave", "[DarkRP] You have donated",
     };
 
-    public static List<string> Apply(IEnumerable<string> lines, Rules? rules)
+    public static bool Matches(string line, Rules? rules)
     {
         var c = rules?.Contains is { Count: > 0 } own ? own : DefaultContains;
-        return lines.Where(l => c.Any(r => l.Contains(r, StringComparison.Ordinal))).ToList();
+        return c.Any(r => line.Contains(r, StringComparison.Ordinal));
     }
+
+    public static List<string> Apply(IEnumerable<string> lines, Rules? rules) => lines.Where(l => Matches(l, rules)).ToList();
 }

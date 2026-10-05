@@ -31,6 +31,8 @@ public class AppConfig
     public string? LogPath { get; set; }
     public bool Paused { get; set; }
     public string? BaseUrl { get; set; }
+    /// <summary>Write %APPDATA%\PhoenixTray\debug.log. On unless set to false.</summary>
+    public bool? Debug { get; set; }
     [JsonExtensionData] public JsonObject? ExtensionData { get; set; }
 }
 

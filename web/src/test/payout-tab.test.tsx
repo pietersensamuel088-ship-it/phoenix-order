@@ -13,7 +13,6 @@ const open = async (round: object | null) => {
   api.mockImplementation(async (path: string) => path === '/member/payout-round' ? round : []);
   renderWithProviders(<AlertsPage me={{ discord_id: '1', game_name: null }} onChanged={() => {}} />);
   await syncPayoutRound();
-  await userEvent.click(screen.getByRole('tab', { name: /Payouts/ }));
 };
 const full = {
   id: 7, copied_amount: null,
@@ -27,13 +26,14 @@ describe('payout tab', () => {
   it('has no Start button and says rounds open themselves', async () => {
     await open(null);
     expect(screen.queryByText('Open payout round')).not.toBeInTheDocument();
-    expect(screen.getByText('Withdrawals open a round automatically.')).toBeInTheDocument();
+    expect(screen.queryByText('Withdrawals open a round automatically.')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Payouts help' }));
+    expect(await screen.findByText('Withdrawals open a round automatically.')).toBeInTheDocument();
   });
 
-  it('disables Copy /give with a hint when nothing is collected', async () => {
+  it('disables Copy /give when nothing is collected', async () => {
     await open(null);
     expect(screen.getByRole('button', { name: /Copy \/give/ })).toBeDisabled();
-    expect(screen.getByText(/Withdraw from a printer or bot rack first/)).toBeInTheDocument();
   });
 
   it('disables Close round without a round id', async () => {

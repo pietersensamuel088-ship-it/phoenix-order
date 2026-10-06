@@ -48,7 +48,7 @@ export function TrayStatus() {
   const [color, label] = bad ? ['red', st.state === 'error' ? 'Error' : 'Paused']
     : st.connected ? ['teal', 'Tray connected']
     : ['gray', st.last_seen_at ? `Tray offline — last seen ${ago(st.last_seen_at)} ago` : 'Never connected'];
-  return <Group gap="xs" mt="xs">
+  return <Group gap="xs">
     <Badge variant="dot" color={color} data-testid="tray-badge">{label}</Badge>
     {st.connected && st.gmod_running && <Badge size="sm" variant="light" color="orange">GMod running</Badge>}
     {flash && st.last_test_at && <Badge color="orange" variant="filled" role="status">Test received {ago(st.last_test_at)} ago ✓</Badge>}

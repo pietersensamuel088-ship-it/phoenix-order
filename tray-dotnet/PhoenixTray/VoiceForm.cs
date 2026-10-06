@@ -12,7 +12,7 @@ public class VoiceForm : Form
         this.feed = feed;
         var bg = Color.FromArgb(20, 14, 10);
         var fg = Color.FromArgb(235, 225, 215);
-        Text = "Phoenix Tray - Voice";
+        Text = "Phoenix Tray - Discover logs";
         BackColor = bg; ForeColor = fg;
         ClientSize = new Size(420, 360);
         StartPosition = FormStartPosition.Manual;

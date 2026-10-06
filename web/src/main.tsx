@@ -10,6 +10,10 @@ import { usePath } from './router';
 import { CC } from './pages/nav';
 import { NotFound, PublicPage } from './pages/public';
 import { applyPreferences } from './pages/settings';
+import { AboutPage } from './pages/about';
+import { GuideConsoleLogPage } from './pages/guide-console-log';
+import { GuideBrowserPickerPage } from './pages/guide-browser-picker';
+import { GuideTrayFileLoadingPage } from './pages/guide-tray-file-loading';
 
 // The staff and member areas are loaded on demand, so public visitors only download the landing page.
 const CommandCenter = lazy(() => import('./pages/command-center').then(m => ({ default: m.CommandCenter })));
@@ -21,6 +25,10 @@ function App() {
   if (path === '/') return <PublicPage />;
   if (path === CC || path.startsWith(`${CC}/`)) return <CommandCenter path={path} />;
   if (path === '/member' || path.startsWith('/member/')) return <MemberPanel path={path} />;
+  if (path === '/about') return <AboutPage />;
+  if (path === '/guide/console-log') return <GuideConsoleLogPage />;
+  if (path === '/guide/browser-picker') return <GuideBrowserPickerPage />;
+  if (path === '/guide/tray-file-loading') return <GuideTrayFileLoadingPage />;
   const wheel = path.match(/^\/wheel(?:\/([\w-]+))?$/);
   if (wheel) return <WheelPage id={wheel[1]} />;
   return <NotFound />;

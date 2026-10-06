@@ -19,7 +19,7 @@ import { MeetingFormPage } from './meeting-form';
 import { FormsPage } from './tickets';
 import { MyLoaPage, SubmitLoaPage } from './loa';
 import { AnnouncementsPage, HistoryPage, MeetingsPage, RanksPage, RosterPage } from './info';
-import { AlertsPage } from './alerts';
+import { AlertsHeaderActions, AlertsPage } from './alerts';
 
 const navItems = [
   { slug: 'profile', label: 'My Profile', icon: <LuUserRound /> },
@@ -148,7 +148,10 @@ export function MemberPanel({ path }: { path: string }) {
               <Title order={1} fz={{ base: 28, sm: 38 }} lh={1} tt="uppercase" lineClamp={1} className="po-header-title">{current?.label || 'Member Panel'}</Title>
             </Box>
           </Group>
-          <Badge variant="outline" color="gray" size="lg" radius="sm" c="dimmed" visibleFrom="xs">ID {me?.discord_id || '…'}</Badge>
+          <Group gap="xs" wrap="nowrap">
+            {slug === 'alerts' && me && <AlertsHeaderActions me={me} onChanged={loadMe} />}
+            <Badge variant="outline" color="gray" size="lg" radius="sm" c="dimmed" visibleFrom="xs">ID {me?.discord_id || '…'}</Badge>
+          </Group>
         </Group>
       </AppShell.Header>
 

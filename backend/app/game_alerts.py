@@ -28,7 +28,7 @@ CHANNEL_FIELDS = {"scanner": "scanner_alert_channel_id", "territory": "territory
                   "raid": "raid_alert_channel_id"}
 
 # Substrings the tray app prefilters console.log lines with (case-sensitive); change them and RULES_VERSION changes.
-CONSOLE_RULES = ["was tripped by", "Your gang territory", "TURF WAR", "won the turf battle", " killed ", "PO_SIT_TAKEN", "[Printer]", "[DarkRP] +", "[DarkRP] You gave", "[DarkRP] You have donated",
+CONSOLE_RULES = ["was tripped by", "Your gang territory", "TURF WAR", "won the turf battle", " killed ", "PO_SIT_TAKEN", "[Printer]", "[DarkRP] +", "Successfully transferred", "[DarkRP] You gave", "[DarkRP] You have donated",
                  "joined the event", "left the event", "Event joins are now", "Thanks for playing", " is on! Type"]
 RULES_VERSION = hashlib.sha256("|".join(CONSOLE_RULES).encode()).hexdigest()[:12]
 
@@ -51,6 +51,7 @@ TURFWAR_RX = re.compile(r"TURF WAR\}?\s+started for\s+(?:\{\w+\s+)?(.+?)(?:\}|[!
 TURF_WON_RX = re.compile(r"\|\s*\{\w+\s+([^}]+)\}\s+won the turf battle for\s+\{\w+\s+([^}]+)\}")
 PRINTER_RX = re.compile(r"\[Printer\]\s*You withdrew \$(\d+(?:,\d{3})*(?:\.\d+)?)")
 BOT_RX = re.compile(r"\[DarkRP\]\s*\+(\d[\d,]*(?:\.\d+)?)\$")
+VAULT_RX = re.compile(r"\[DarkRP\] Successfully transferred (\d+(?:,\d+)*) USD to your vault!")
 PAYMENT_RX = re.compile(r"\[DarkRP\]\s*You gave\s+(.+?)\s+\$(\d[\d,]*(?:\.\d+)?)")
 TIP_RX = re.compile(r"\[DarkRP\]\s*You have donated \$(\d[\d,]*(?:\.\d+)?)\s+to\s+(.+)")
 KILL_RX = re.compile(r"^(?:\^\d)?(.+) killed (.+) using (\S+)$")
@@ -86,6 +87,9 @@ def parse_line(line: str) -> dict | None:
     if m := BOT_RX.search(line):
         amt = int(float(m[1].replace(",", "")))
         if amt > 0: return {"kind": "withdrawal", "info": {"amount": amt, "src": "bot"}}
+    if m := VAULT_RX.search(line):
+        amt = int(float(m[1].replace(",", "")))
+        if amt > 0: return {"kind": "withdrawal", "info": {"amount": amt, "src": "vault"}}
     if m := PAYMENT_RX.search(line):
         amt = int(float(m[2].replace(",", "")))
         if amt > 0: return {"kind": "payment", "info": {"name": clean_name(m[1]), "amount": amt, "tip": False}}

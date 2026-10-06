@@ -8,7 +8,7 @@ import {
   adjustSits, closeReport, copyGive, flushLines, getAlertsState, loadGangNames, loadRules, primeAudio, queueLines, replayHistory, resetForTests, syncPayoutRound, updateSettings,
 } from '../member/alerts/store';
 import { ApiError } from '../api';
-import { AlertsPage } from '../member/alerts';
+import { AlertsHeaderActions, AlertsPage } from '../member/alerts';
 import { GameAlertsPage } from '../pages/game-alerts';
 
 const api = vi.hoisted(() => vi.fn());
@@ -221,13 +221,11 @@ describe('alerts store', () => {
 describe('AlertsPage', () => {
   beforeEach(() => { localStorage.clear(); resetForTests(); api.mockResolvedValue([]); });
 
-  it('opens on the setup guide and warns about unsupported browsers', async () => {
-    renderWithProviders(<AlertsPage me={{ discord_id: '1', game_name: null }} onChanged={() => {}} />);
-    // Guide shows Step 0 (tray setup) by default; navigate to Step 1 to see fallback section
-    const nextButtons = screen.getAllByText('Next step');
-    await userEvent.click(nextButtons[0]);
-    expect(screen.getByText(/Turn on the console log/)).toBeInTheDocument();
-    expect(screen.getByText("This browser can't watch files")).toBeInTheDocument();
+  it('warns about unsupported browsers and links the setup guides', async () => {
+    renderWithProviders(<AlertsHeaderActions me={{ discord_id: '1', game_name: null }} onChanged={() => {}} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Alert settings' }));
+    expect(await screen.findByText("This browser can't watch files")).toBeInTheDocument();
+    expect(await screen.findByText('Setup guides')).toHaveAttribute('href', '/guide/console-log');
   });
 });
 
@@ -421,18 +419,21 @@ describe('tray token card', () => {
       return { has_token: false };
     });
   });
-  const open = () => renderWithProviders(<AlertsPage me={me} onChanged={() => {}} />);
+  const open = async () => {
+    renderWithProviders(<AlertsHeaderActions me={me} onChanged={() => {}} />);
+    await userEvent.click(screen.getByRole('button', { name: /tray app/i }));
+  };
 
   it('starts with no token and an ember generate button', async () => {
-    open();
+    await open();
     expect(await screen.findByText('No token')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /generate token/i })).toHaveStyle('--button-bg: var(--mantine-color-orange-filled)');
+    expect(screen.getByRole('button', { name: /generate token/i, hidden: true })).toHaveStyle('--button-bg: var(--mantine-color-orange-filled)');
   });
   it('shows the token once and copies it', async () => {
     const user = userEvent.setup();
     const write = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
-    open();
-    await user.click(await screen.findByRole('button', { name: /generate token/i }));
+    await open();
+    await user.click(await screen.findByRole('button', { name: /generate token/i, hidden: true }));
     expect(await screen.findByText('po_secret')).toBeInTheDocument();
     expect(api).toHaveBeenCalledWith('/member/console-token', { method: 'POST' });
     await user.click(screen.getByText('po_secret').parentElement!.querySelector('button')!);
@@ -440,28 +441,28 @@ describe('tray token card', () => {
   });
   it('revokes and returns to no token', async () => {
     const user = userEvent.setup();
-    open();
-    await user.click(await screen.findByRole('button', { name: /generate token/i }));
-    await user.click(await screen.findByRole('button', { name: /revoke/i }));
+    await open();
+    await user.click(await screen.findByRole('button', { name: /generate token/i, hidden: true }));
+    await user.click(await screen.findByRole('button', { name: /revoke/i, hidden: true }));
     expect(api).toHaveBeenCalledWith('/member/console-token', { method: 'DELETE' });
     expect(await screen.findByText('Token revoked')).toBeInTheDocument();
     expect(screen.queryByText('po_secret')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /revoke/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /revoke/i, hidden: true })).not.toBeInTheDocument();
   });
   it('shows errors', async () => {
     const user = userEvent.setup();
-    open();
+    await open();
     api.mockImplementation(async (path: string, init?: RequestInit) => {
       if (init?.method === 'POST') throw new ApiError('nope', 401);
       return [];
     });
-    await user.click(await screen.findByRole('button', { name: /generate token/i }));
+    await user.click(await screen.findByRole('button', { name: /generate token/i, hidden: true }));
     expect(await screen.findByText(/session expired/i)).toBeInTheDocument();
     api.mockImplementation(async (path: string, init?: RequestInit) => {
       if (init?.method === 'POST') throw new Error('Failed to fetch');
       return [];
     });
-    await user.click(screen.getByRole('button', { name: /generate token/i }));
+    await user.click(screen.getByRole('button', { name: /generate token/i, hidden: true }));
     expect(await screen.findByText('Failed to fetch')).toBeInTheDocument();
   });
 });
@@ -471,8 +472,9 @@ describe('TrayTokenCard download button', () => {
   afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
   it('probes the endpoint, shows 404/401 inline, downloads on success', async () => {
     const user = userEvent.setup();
-    renderWithProviders(<AlertsPage me={{ discord_id: '1', game_name: null }} onChanged={() => {}} />);
-    const btn = () => screen.getByRole('button', { name: /download tray app/i });
+    renderWithProviders(<AlertsHeaderActions me={{ discord_id: '1', game_name: null }} onChanged={() => {}} />);
+    await user.click(screen.getByRole('button', { name: /^tray app$/i }));
+    const btn = () => screen.getByRole('button', { name: /download tray app/i, hidden: true });
     const stub = (status: number) => {
       const f = vi.fn(async () => new Response(null, { status }));
       vi.stubGlobal('fetch', f);
@@ -480,7 +482,7 @@ describe('TrayTokenCard download button', () => {
     };
 
     const f404 = stub(404);
-    await user.click(await screen.findByRole('button', { name: /download tray app/i }));
+    await user.click(await screen.findByRole('button', { name: /download tray app/i, hidden: true }));
     expect(await screen.findByText(/isn't available/i)).toBeInTheDocument();
     expect(f404).toHaveBeenCalledWith('/api/member/download-tray-app', expect.objectContaining({ credentials: 'include' }));
 

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Accordion, ActionIcon, Avatar, Badge, Button, Grid, Group, Loader, Paper, SegmentedControl, Stack, Table, Text, Tooltip } from '@mantine/core';
+import { Accordion, ActionIcon, Avatar, Badge, Button, Grid, Group, Loader, Paper, SegmentedControl, Select, Stack, Table, Text, Tooltip } from '@mantine/core';
 import { LuChevronDown, LuChevronRight, LuRotateCcw } from 'react-icons/lu';
 import { api, Row } from '../api';
 import { confirmAction, notify } from '../ui';
@@ -53,11 +53,16 @@ export function turfSummary(fights: Row[]) {
 function TurfScoreboard({ fights, ourNames }: { fights: Row[]; ourNames: string[] }) {
   const [all, setAll] = useState(false);
   const [openWar, setOpenWar] = useState<string[]>([]);
-  const board = buildLeaderboard(fights, ourNames);
-  const sum = turfSummary(fights);
+  const [war, setWar] = useState('all');
   const wars = fights.filter(f => f.war);
+  const warKey = (f: Row) => `${f.territory}${f.start}`;
+  const warOptions = [{ value: 'all', label: 'All wars' }, ...wars.map(f => ({ value: warKey(f), label: `${day(f.start)} · ${time(f.start)} · ${f.territory}` }))];
+  const shownWars = war === 'all' ? wars : wars.filter(f => warKey(f) === war);
+  const board = buildLeaderboard(shownWars, ourNames);
+  const sum = turfSummary(shownWars);
   const rows = all ? board : board.slice(0, 10);
   return <Stack gap="md">
+    <Select size="xs" w={320} aria-label="War" data={warOptions} value={war} onChange={v => setWar(v || 'all')} allowDeselect={false} />
     <StatGrid stats={[
       { label: 'Wars', value: sum.wars }, { label: 'Our kills', value: sum.our_kills }, { label: 'Our deaths', value: sum.our_deaths },
       { label: 'K/D', value: sum.kd }, { label: 'Wins / losses', value: `${sum.wins} / ${sum.losses}` },

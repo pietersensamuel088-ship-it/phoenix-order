@@ -1,13 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Accordion, ActionIcon, Alert, Badge, Box, Button, Code, Group, List, NumberInput, Paper, ScrollArea, SegmentedControl, SimpleGrid, Slider,
-  Stack, Stepper, Switch, Table, Tabs, Text, TextInput, Title,
+  Accordion, ActionIcon, Alert, Anchor, Badge, Box, Button, Code, Divider, Grid, Group, NumberInput, Paper, Popover, ScrollArea, SegmentedControl, Slider,
+  Stack, Switch, Table, Tabs, Text, TextInput, Title,
 } from '@mantine/core';
 import {
-  LuBookOpen, LuCircleDollarSign, LuCopy, LuDownload, LuFileText, LuHistory, LuKeyRound, LuTrash2, LuMapPin, LuMinus, LuPlay, LuPlus, LuRadar, LuRefreshCw, LuRotateCcw, LuSquare,
-  LuSave, LuTriangleAlert, LuUserRound, LuUsers, LuVolume2,
+  LuCircleDollarSign, LuCircleHelp, LuCopy, LuDownload, LuFileText, LuHistory, LuKeyRound, LuTrash2, LuMapPin, LuMinus, LuPlay, LuPlus, LuRadar, LuRefreshCw, LuRotateCcw, LuSquare,
+  LuSave, LuSettings, LuTriangleAlert, LuUserRound, LuUsers, LuVolume2,
 } from 'react-icons/lu';
-import { FormModal, PageHeader } from '../../components';
+import { FormModal } from '../../components';
 import { api, ApiError, errorMessage, isUnauthorized, Row } from '../../api';
 import { notify, confirmAction } from '../../ui';
 import { AlertModule, SIT_BIND, TERRITORIES, clampTax, discordReport, roundNet, roundTotal, taxCut } from './engine';
@@ -74,10 +74,11 @@ function GameNameField({ me, onChanged }: { me: Row; onChanged: () => void }) {
   </Group>;
 }
 
-// ─────────── Sit counter (staff) ───────────
+// ─────────── Mutiny Staff (sit counter + event logs) ───────────
 
-function SitCounter() {
+function MutinyStaffCard() {
   const sits = useAlerts().sits;
+  const [helpOpen, setHelpOpen] = useState(false);
   useEffect(() => { loadMySits(); }, []);
   const reset = async () => {
     if (!await confirmAction({ title: 'Reset your sit counter?', message: 'Your count goes back to 0. It also resets by itself every Monday.', confirmLabel: 'Reset', danger: true })) return;
@@ -86,30 +87,33 @@ function SitCounter() {
   const adjust = async (delta: 1 | -1) => {
     try { await adjustSits(delta); } catch (e) { notify.error((e as Error).message); }
   };
-  return <Paper p="md" radius="md" mb="md">
-    <Group justify="space-between" wrap="wrap" gap="sm">
-      <Box maw={640}>
-        <Text fw={700}>Sit counter</Text>
+  return <Paper p="sm" radius="md" h="100%" display="flex" style={{ flexDirection: 'column' }}>
+    <Group justify="space-between" align="center" mb="xs">
+      <Title order={5}>Mutiny Staff</Title>
+      <ActionIcon variant="subtle" size="sm" aria-label="Help" onClick={() => setHelpOpen(true)}><LuCircleHelp /></ActionIcon>
+    </Group>
+    <Stack align="center" justify="center" gap="xs" style={{ flex: 1 }}>
+      <Group gap="sm" justify="center" wrap="nowrap">
+        <ActionIcon variant="default" size={40} radius="md" aria-label="One sit less" onClick={() => adjust(-1)} disabled={!sits}><LuMinus size={20} /></ActionIcon>
+        <Title order={2} ff="heading" fz={64} lh={1}>{sits}</Title>
+        <ActionIcon variant="default" size={40} radius="md" aria-label="One sit more" onClick={() => adjust(1)}><LuPlus size={20} /></ActionIcon>
+      </Group>
+      <Text size="xs" c="dimmed" tt="uppercase" ta="center" style={{ letterSpacing: 1 }}>sits this week</Text>
+      <Button size="xs" variant="subtle" color="gray" leftSection={<LuRotateCcw />} onClick={reset} disabled={!sits}>Reset</Button>
+    </Stack>
+    {helpOpen && <FormModal title="Sit counter help" close={() => setHelpOpen(false)}>
+      <Stack gap="xs">
         <Text size="sm" c="dimmed">Paste this once in your Garry's Mod console (open it with <Code>~</Code>), then press <b>F9</b> every time you take a sit.
           It only writes a note in your own console — nothing is sent in game — and the sit is added to your staff stats.</Text>
-        <Group gap="xs" mt="xs" wrap="nowrap">
+        <Group gap="xs" wrap="nowrap">
           <Code>{SIT_BIND}</Code>
           <Button size="xs" variant="light" leftSection={<LuCopy />} onClick={() => copy(SIT_BIND, 'Bind copied — paste it in the game console')}>Copy</Button>
         </Group>
-        <Text size="xs" c="dimmed" mt={4}>Want another key? Change F9 in the command. Pressing twice within 20 seconds counts once.
+        <Text size="xs" c="dimmed">Want another key? Change F9 in the command. Pressing twice within 20 seconds counts once.
           Only you can see your count; it restarts every Monday. Sits you press while this page is closed are counted the next time
           you connect console.log (as long as you haven't restarted the game since). Count off? Fix it with − and +.</Text>
-      </Box>
-      <Stack align="center" gap={6}>
-        <Group gap="xs" wrap="nowrap">
-          <ActionIcon variant="default" aria-label="One sit less" onClick={() => adjust(-1)} disabled={!sits}><LuMinus /></ActionIcon>
-          <Title order={2} ff="heading" fz={44} lh={1}>{sits}</Title>
-          <ActionIcon variant="default" aria-label="One sit more" onClick={() => adjust(1)}><LuPlus /></ActionIcon>
-        </Group>
-        <Text size="xs" c="dimmed" tt="uppercase">sits this week</Text>
-        <Button size="xs" variant="subtle" color="gray" leftSection={<LuRotateCcw />} onClick={reset} disabled={!sits}>Reset</Button>
       </Stack>
-    </Group>
+    </FormModal>}
   </Paper>;
 }
 
@@ -149,7 +153,7 @@ function TrayTokenCard() {
     link.download = 'tray-app.exe';
     link.click();
   });
-  return <Paper p="md" radius="md" mb="md">
+  return <Box>
     <Group justify="space-between" wrap="wrap" gap="sm">
       <Box maw={640}>
         <Text fw={700}>Tray app token</Text>
@@ -161,7 +165,6 @@ function TrayTokenCard() {
         {hasToken && <Button variant="light" color="red" leftSection={<LuTrash2 />} loading={busy} onClick={revoke}>Revoke</Button>}
       </Group>
     </Group>
-    <TrayStatus />
     {token && <Group gap="xs" mt="xs" wrap="nowrap">
       <Code>{token}</Code>
       <Button size="xs" variant="light" leftSection={<LuCopy />} onClick={() => copy(token, 'Token copied')}>Copy</Button>
@@ -170,74 +173,7 @@ function TrayTokenCard() {
     {revoked && <Text size="xs" c="dimmed" mt="xs">Token revoked</Text>}
     {hasToken && !token && <Text size="xs" c="dimmed" mt="xs">A token is active (it can't be shown again).</Text>}
     {error && <Text size="sm" c="red" mt="xs" role="alert">{error}</Text>}
-  </Paper>;
-}
-
-// ─────────── Connection ───────────
-
-function ConnectionCard({ me, onChanged }: { me: Row; onChanged: () => void }) {
-  const s = useAlerts();
-  const live = s.status === 'live';
-  const [showFallback, setShowFallback] = useState(false);
-  return <Paper p="md" radius="md" mb="md">
-    <Group justify="space-between" wrap="wrap" gap="sm">
-      <Group gap="sm" wrap="nowrap" miw={0}>
-        <Badge size="lg" variant="dot" color={live ? 'teal' : s.status === 'error' ? 'red' : 'gray'}>{s.statusText}</Badge>
-        {s.fileName && <Text size="sm" c="dimmed" truncate>{s.fileName} · {s.lines.toLocaleString()} new lines read</Text>}
-      </Group>
-      <Group gap="xs">
-        {live && <Button variant="default" leftSection={<LuSquare />} onClick={() => stopWatching()}>Stop</Button>}
-        {canWatchFiles() && <Button variant="light" leftSection={<LuRefreshCw />} disabled={s.replaying}
-          onClick={async () => {
-            if (!await confirmAction({ title: 'Re-read the whole console.log?', message: 'Saves every scanner trip, turf alert and kill in the file for the stats — no sounds, nothing posted. Events already saved are not counted twice. Sits are skipped.', confirmLabel: 'Re-read' })) return;
-            primeAudio(); rereadConsoleLog();
-          }}>Re-read whole file</Button>}
-        {s.report && <Button variant="subtle" leftSection={<LuHistory />} onClick={() => openReport()}>Last import report</Button>}
-        <Button variant="light" leftSection={<LuPlay />} onClick={() => { primeAudio(); playAlert('scanner', 'Alerts are working'); }}>Test sound</Button>
-      </Group>
-    </Group>
-    {!live && <Alert color="blue" variant="light" icon={<LuTriangleAlert />} mt="md">
-      Use the Phoenix tray app to send game events. Download it in the Tray app token section below.
-    </Alert>}
-    {showFallback && !live && <Alert color="yellow" variant="light" icon={<LuTriangleAlert />} mt="md">
-      <Group justify="space-between" wrap="wrap">
-        <Box>
-          <Text size="sm"><b>Advanced: browser console.log fallback</b></Text>
-          <Text size="xs" c="dimmed" mt={4}>Use this only if the tray app isn't working. Both tray and browser active is not recommended — prefer the tray.</Text>
-        </Box>
-        <Button size="xs" leftSection={<LuFileText />} onClick={pickConsoleLog} disabled={!canWatchFiles()}>Open console.log</Button>
-      </Group>
-    </Alert>}
-    {!live && <Button variant="subtle" size="xs" mt="md" onClick={() => setShowFallback(!showFallback)}>
-      {showFallback ? 'Hide fallback' : 'Show fallback'}
-    </Button>}
-    {!canWatchFiles() && <Alert color="red" variant="light" icon={<LuTriangleAlert />} mt="md" title="This browser can't watch files">
-      Open this page in <b>Google Chrome</b> or <b>Microsoft Edge</b> on your PC. Firefox, Safari and phones are not supported.
-    </Alert>}
-    <SimpleGrid cols={{ base: 1, sm: 2 }} mt="md" spacing="lg">
-      <Box>
-        <Text size="xs" c="dimmed" mb={6}>Volume</Text>
-        <Slider value={s.settings.volume} onChange={volume => updateSettings({ volume })} label={v => `${v}%`} thumbLabel="Volume" />
-      </Box>
-      <Group gap="lg" align="flex-end">
-        <Switch label="Voice announcements" checked={s.settings.voice} onChange={e => updateSettings({ voice: e.currentTarget.checked })} />
-        <Switch
-          label="Post my alerts to Discord"
-          description="Posted once, even when several members see it"
-          checked={s.settings.share}
-          onChange={e => updateSettings({ share: e.currentTarget.checked })}
-        />
-        <NumberInput
-          label="Cooldown (seconds)"
-          description="Same scanner / territory"
-          min={2} max={60} w={170} size="xs"
-          value={s.settings.cooldownSec}
-          onChange={v => updateSettings({ cooldownSec: Math.max(2, Number(v) || 10) })}
-        />
-      </Group>
-    </SimpleGrid>
-    <Box mt="md"><GameNameField key={me.game_name || ''} me={me} onChanged={onChanged} /></Box>
-  </Paper>;
+  </Box>;
 }
 
 function ModuleSwitch({ module }: { module: AlertModule }) {
@@ -354,31 +290,27 @@ function PayoutsTab() {
     if (await confirmAction({ title: 'Close the payout round?', message: 'Clears the collected money, the payout list and the copied /give.', danger: true, confirmLabel: 'Close' })) resetRound();
   };
 
-  return <Stack>
-    <Group justify="space-between">
-      <Text c="dimmed" size="sm" maw={620}>Adds up what you withdraw from printers and bot racks, takes the tax cut and gives you one ready-to-paste <Code>/give</Code>.</Text>
-      <ModuleSwitch module="payouts" />
-    </Group>
-    <Alert color="blue" variant="light" icon={<LuTriangleAlert />}>Withdrawals open a round automatically.</Alert>
-
-    <Paper p="md" radius="md" withBorder>
-      <Text size="xs" c="dimmed" tt="uppercase" mb="sm" style={{ letterSpacing: 1 }}>Tax cut — what the base keeps</Text>
-      <Group gap="sm">
+  return <Stack gap="xs">
+    <Box>
+      <Text size="xs" c="dimmed" tt="uppercase" mb={4} style={{ letterSpacing: 1 }}>Tax cut — what the base keeps</Text>
+      <Group gap="xs">
         <SegmentedControl
+          size="xs"
           data={presets.map(v => ({ value: v, label: `${v}%` }))}
           value={presets.includes(String(rate)) ? String(rate) : ''}
           onChange={v => updateSettings({ taxRate: Number(v) })}
         />
-        <NumberInput aria-label="Custom tax rate" placeholder="Custom" suffix="%" min={0} max={100} w={110} allowDecimal={false}
+        <NumberInput size="xs" aria-label="Custom tax rate" placeholder="Custom" suffix="%" min={0} max={100} w={90} allowDecimal={false}
           value={rate || ''} onChange={v => updateSettings({ taxRate: clampTax(Number(v) || 0) })} />
       </Group>
-    </Paper>
+    </Box>
+    <Divider />
 
-    <Paper p="md" radius="md" withBorder>
+    <Box>
       <Text size="xs" c="dimmed" tt="uppercase" style={{ letterSpacing: 1 }}>Collected this player</Text>
-      <Title order={2} ff="heading" fz={44}>${total.toLocaleString()}</Title>
-      <Text size="sm" c="dimmed">
-        {round.withdrawals.length ? `${round.withdrawals.length} withdrawal${round.withdrawals.length === 1 ? '' : 's'}` : 'Nothing collected yet — withdraw from a printer or bot rack.'}
+      <Title order={2} ff="heading" fz={30} lh={1.1}>${total.toLocaleString()}</Title>
+      <Text size="xs" c="dimmed">
+        {round.withdrawals.length > 0 && `${round.withdrawals.length} withdrawal${round.withdrawals.length === 1 ? '' : 's'}`}
         {rate > 0 && total > 0 && ` · ${rate}% tax keeps $${taxCut(total, rate).toLocaleString()} → player gets $${net.toLocaleString()}`}
       </Text>
       {round.ignored && <Alert color="yellow" variant="light" mt="sm" role="alert">
@@ -390,23 +322,22 @@ function PayoutsTab() {
       {round.copiedAmount && <Alert color="blue" variant="light" mt="sm">
         Waiting for you to pay <b>${round.copiedAmount.toLocaleString()}</b> in game — the payment gets matched automatically.
       </Alert>}
-      <Group mt="md" gap="sm">
-        <Code fz="md" px="sm" py={6}>/give {net}</Code>
-        <Button leftSection={<LuCopy />} disabled={net <= 0} onClick={async () => {
+      <Group mt="xs" gap="xs">
+        <Button size="xs" leftSection={<LuCopy />} disabled={net <= 0} onClick={async () => {
           const cmd = await copyGive();
           copy(cmd, '/give command copied — now pay the player in game');
-        }}>Copy /give</Button>
-        {net <= 0 && <Text size="xs" c="dimmed">Withdraw from a printer or bot rack first — the /give appears here.</Text>}
-        <Button variant="light" leftSection={<LuRefreshCw />} onClick={async () => {
+        }}>Copy /give {net}</Button>
+        <Button size="xs" variant="light" leftSection={<LuRefreshCw />} onClick={async () => {
           if (!await confirmAction({ title: 'Re-read entire console.log?', message: 'This saves your stats for this round but does not add withdrawals/payments again.', confirmLabel: 'Re-read' })) return;
           if (live) rereadConsoleLog(); else await requestPayoutReRead();
         }}>Re-read log</Button>
-        <Button variant="default" leftSection={<LuRotateCcw />} onClick={reset} disabled={!hasRound}>Close round</Button>
+        <Button size="xs" variant="default" leftSection={<LuRotateCcw />} onClick={reset} disabled={!hasRound}>Close round</Button>
       </Group>
-    </Paper>
+    </Box>
+    <Divider />
 
-    <Paper p="md" radius="md" withBorder>
-      <Group justify="space-between" mb="sm">
+    <Box>
+      <Group justify="space-between" mb={4}>
         <Text size="xs" c="dimmed" tt="uppercase" style={{ letterSpacing: 1 }}>Paid this round</Text>
         <Button size="xs" variant="light" leftSection={<LuCopy />} disabled={!round.payouts.length}
           onClick={() => copy(discordReport(round.payouts), 'Report copied — paste it in the payout channel')}>Copy for Discord</Button>
@@ -420,8 +351,7 @@ function PayoutsTab() {
           <Text size="sm" c="dimmed" mt={4}>{round.payouts.length} payout{round.payouts.length === 1 ? '' : 's'} · total ${paid.toLocaleString()}</Text>
         </Stack>
         : <Text size="sm" c="dimmed">No payouts recorded yet.</Text>}
-    </Paper>
-    <ModuleFeed module="payouts" />
+    </Box>
   </Stack>;
 }
 
@@ -514,78 +444,6 @@ export function EventsTab() {
   </Stack>;
 }
 
-// ─────────── Guide ───────────
-
-function Guide({ me, onDone }: { me: Row; onDone: () => void }) {
-  const s = useAlerts();
-  const [step, setStep] = useState(0);
-  const steps: { label: string; body: React.ReactNode }[] = [
-    {
-      label: 'Set up the tray app (recommended)',
-      body: <>
-        <Text size="sm">Download the Phoenix tray app from the <b>Tray app token</b> section (below). Generate a token and paste it into the app when it asks.</Text>
-        <Text size="sm" mt="xs">The tray app watches your game's console in the background and sends printer withdrawals and payouts to this page automatically.</Text>
-        <Badge mt="sm" color="blue" variant="light">Works in any browser, on any PC</Badge>
-      </>,
-    },
-    {
-      label: 'Fallback: use your browser instead',
-      body: <>
-        <Text size="sm" c="dimmed" fw={600} mb="xs">Use this only if the tray app isn't working. This browser-based method is less reliable and can't track withdrawals automatically.</Text>
-        <List size="sm" type="ordered" spacing={4}>
-          <List.Item><b>Turn on the console log:</b> Click the button at the top to open your Garry's Mod console.log file.</List.Item>
-          <List.Item>Your browser will track payouts and territory alerts from the file, but they won't be posted to Discord automatically.</List.Item>
-          <List.Item>Pay players using the Payouts tab — copy the /give command, pay in game, and the amount gets recorded.</List.Item>
-          <List.Item>Withdrawals must be entered manually — the tray app tracks them automatically.</List.Item>
-        </List>
-        <Alert color="yellow" variant="light" mt="sm" icon={<LuTriangleAlert />}>
-          Both tray and browser active at the same time can cause double-counting. Prefer the tray app if possible.
-        </Alert>
-      </>,
-    },
-    {
-      label: 'Test and pick your alerts',
-      body: <List size="sm" type="ordered" spacing={4}>
-        <List.Item>Press <b>Test sound</b> at the top and set the volume. Turn <b>Voice announcements</b> off if you only want beeps.</List.Item>
-        <List.Item>Use the <b>Alerts on</b> switch in the Scanner, Territory and Payouts tabs to choose what you want.</List.Item>
-        <List.Item>Leave <b>Post my alerts to Discord</b> on: the bot posts your alerts in the Order's alert channels. If other members see the same
-          alert, it is still posted only once — check the <b>Team</b> tab.</List.Item>
-      </List>,
-    },
-    {
-      label: 'Save your in-game name (optional)',
-      body: <>
-        <Text size="sm">Type your name exactly as it appears in the kill feed and press <b>Save</b> (the field is in the box at the top).
-          When someone trips a scanner, kills involving you or other members are logged so staff can see how the raid went.</Text>
-        <Badge mt="sm" color={me.game_name ? 'teal' : 'yellow'} variant="light">{me.game_name ? `Saved: ${me.game_name}` : 'Not saved yet'}</Badge>
-      </>,
-    },
-    {
-      label: 'Do a payout round',
-      body: <List size="sm" type="ordered" spacing={4}>
-        <List.Item>In the <b>Payouts</b> tab pick the tax cut — the round opens with your first withdrawal.</List.Item>
-        <List.Item>Withdraw a player's printers / bot racks in game — the money adds up automatically via the tray app.</List.Item>
-        <List.Item>Press <b>Copy /give</b>, then pay that player in game with the copied amount.</List.Item>
-        <List.Item>The payment is matched and the player lands in the paid list. Repeat for the next player.</List.Item>
-        <List.Item>At the end press <b>Copy for Discord</b> and paste the report in the payout channel.</List.Item>
-      </List>,
-    },
-  ];
-  return <Paper p="lg" radius="md">
-    <Stepper active={step} onStepClick={setStep} orientation="vertical" size="sm">
-      {steps.map(st => <Stepper.Step key={st.label} label={st.label}>
-        <Box pt={4} pb="md">{st.body}</Box>
-      </Stepper.Step>)}
-    </Stepper>
-    <Group mt="md">
-      <Button variant="default" disabled={step === 0} onClick={() => setStep(step - 1)}>Back</Button>
-      {step < steps.length - 1
-        ? <Button onClick={() => setStep(step + 1)}>Next step</Button>
-        : <Button onClick={onDone}>Done — go to alerts</Button>}
-    </Group>
-  </Paper>;
-}
-
 // ─────────── Page ───────────
 
 const feedBadge: Record<FeedItem['module'], { label: string; color: string }> = {
@@ -658,30 +516,127 @@ function ImportReportModal({ report, onClose }: { report: ImportReport; onClose:
   </FormModal>;
 }
 
-export function AlertsPage({ me, onChanged }: { me: Row; onChanged: () => void }) {
+export function SettingsMenu({ me, onChanged }: { me: Row; onChanged: () => void }) {
   const s = useAlerts();
-  const [tab, setTab] = useState<string | null>(s.status === 'live' ? 'scanner' : 'guide');
-  return <>
-    <PageHeader title="Game Alerts" subtitle="Base scanner, territory and payout alerts from your Garry's Mod console — right in your browser." />
-    <ConnectionCard me={me} onChanged={onChanged} />
-    {s.reportOpen && s.report && <ImportReportModal report={s.report} onClose={closeReport} />}
-    <SitCounter />
-    <TrayTokenCard />
-    <Tabs value={tab} onChange={setTab} keepMounted={false}>
+  const live = s.status === 'live';
+  return <Popover width={360} position="bottom-end" trapFocus withArrow shadow="md">
+    <Popover.Target><ActionIcon variant="default" size="lg" aria-label="Alert settings"><LuSettings /></ActionIcon></Popover.Target>
+    <Popover.Dropdown>
+      <Box mah="75vh" style={{ overflowY: "auto" }}>
+      <Stack gap="sm">
+        <Badge size="lg" variant="dot" color={live ? 'teal' : s.status === 'error' ? 'red' : 'gray'}>{s.statusText}</Badge>
+        {s.fileName && <Text size="xs" c="dimmed" truncate>{s.fileName} · {s.lines.toLocaleString()} new lines read</Text>}
+        {!canWatchFiles() && <Alert color="red" variant="light" icon={<LuTriangleAlert />} title="This browser can't watch files">
+          Open this page in <b>Google Chrome</b> or <b>Microsoft Edge</b> on your PC. Firefox, Safari and phones are not supported.
+        </Alert>}
+        <Button variant="light" leftSection={<LuFileText />} onClick={pickConsoleLog} disabled={!canWatchFiles()}>Read console file</Button>
+        {live && <Button variant="default" leftSection={<LuSquare />} onClick={() => stopWatching()}>Stop</Button>}
+        {canWatchFiles() && <Button variant="light" leftSection={<LuRefreshCw />} disabled={s.replaying}
+          onClick={async () => {
+            if (!await confirmAction({ title: 'Re-read the whole console.log?', message: 'Saves every scanner trip, turf alert and kill in the file for the stats — no sounds, nothing posted. Events already saved are not counted twice. Sits are skipped.', confirmLabel: 'Re-read' })) return;
+            primeAudio(); rereadConsoleLog();
+          }}>Re-read whole file</Button>}
+        {s.report && <Button variant="subtle" leftSection={<LuHistory />} onClick={() => openReport()}>Last import report</Button>}
+        <Button variant="light" leftSection={<LuPlay />} onClick={() => { primeAudio(); playAlert('scanner', 'Alerts are working'); }}>Test sound</Button>
+        {(Object.keys(moduleInfo) as AlertModule[]).map(m => <Switch key={m} label={`${moduleInfo[m].label} alerts`} checked={s.settings.enabled[m]}
+          onChange={e => updateSettings({ enabled: { ...s.settings.enabled, [m]: e.currentTarget.checked } })} />)}
+        <Box>
+          <Text size="xs" c="dimmed" mb={6}>Volume</Text>
+          <Slider value={s.settings.volume} onChange={volume => updateSettings({ volume })} label={v => `${v}%`} thumbLabel="Volume" />
+        </Box>
+        <Switch label="Voice announcements" checked={s.settings.voice} onChange={e => updateSettings({ voice: e.currentTarget.checked })} />
+        <Switch
+          label="Post my alerts to Discord"
+          description="Posted once, even when several members see it"
+          checked={s.settings.share}
+          onChange={e => updateSettings({ share: e.currentTarget.checked })}
+        />
+        <NumberInput
+          label="Cooldown (seconds)"
+          description="Same scanner / territory"
+          min={2} max={60} size="xs"
+          value={s.settings.cooldownSec}
+          onChange={v => updateSettings({ cooldownSec: Math.max(2, Number(v) || 10) })}
+        />
+        <NumberInput label="Tax cut" suffix="%" min={0} max={100} allowDecimal={false}
+          value={clampTax(s.settings.taxRate) || ''} onChange={v => updateSettings({ taxRate: clampTax(Number(v) || 0) })} />
+        <GameNameField key={me.game_name || ''} me={me} onChanged={onChanged} />
+        <Anchor href="/guide/console-log" size="sm">Setup guides</Anchor>
+        <Anchor href="/about" size="sm">About</Anchor>
+      </Stack>
+      </Box>
+    </Popover.Dropdown>
+  </Popover>;
+}
+
+/** Top-header controls shown on the alerts page: tray status, tray app pairing, settings cog. */
+export function AlertsHeaderActions({ me, onChanged }: { me: Row; onChanged: () => void }) {
+  return <Group gap="xs" wrap="nowrap">
+    <TrayStatus />
+    <Popover width={440} position="bottom-end" trapFocus withArrow shadow="md">
+      <Popover.Target><Button variant="default" leftSection={<LuKeyRound />}>Tray app</Button></Popover.Target>
+      <Popover.Dropdown><TrayTokenCard /></Popover.Dropdown>
+    </Popover>
+    <SettingsMenu me={me} onChanged={onChanged} />
+  </Group>;
+}
+
+function LogsModal({ onClose }: { onClose: () => void }) {
+  return <FormModal title="All logs" close={onClose} size="xl">
+    <Tabs defaultValue="scanner" keepMounted={false}>
       <Tabs.List mb="md">
-        <Tabs.Tab value="guide" leftSection={<LuBookOpen />}>Setup guide</Tabs.Tab>
-        {(Object.keys(moduleInfo) as AlertModule[]).map(m => <Tabs.Tab key={m} value={m} leftSection={moduleInfo[m].icon}
-          rightSection={!s.settings.enabled[m] && <Badge size="xs" color="gray" variant="light">off</Badge>}>{moduleInfo[m].label}</Tabs.Tab>)}
+        <Tabs.Tab value="scanner" leftSection={moduleInfo.scanner.icon}>{moduleInfo.scanner.label}</Tabs.Tab>
+        <Tabs.Tab value="territory" leftSection={moduleInfo.territory.icon}>{moduleInfo.territory.label}</Tabs.Tab>
         <Tabs.Tab value="team" leftSection={<LuUsers />}>Team</Tabs.Tab>
-        <Tabs.Tab value="events" leftSection={<LuHistory />}>Events</Tabs.Tab>
       </Tabs.List>
-      <Tabs.Panel value="guide"><Guide me={me} onDone={() => setTab('scanner')} /></Tabs.Panel>
       <Tabs.Panel value="scanner"><ScannerTab /></Tabs.Panel>
       <Tabs.Panel value="territory"><TerritoryTab /></Tabs.Panel>
-      <Tabs.Panel value="payouts"><PayoutsTab /></Tabs.Panel>
       <Tabs.Panel value="team"><TeamTab /></Tabs.Panel>
-      <Tabs.Panel value="events"><EventsTab /></Tabs.Panel>
     </Tabs>
+  </FormModal>;
+}
+
+function PayoutsCard() {
+  const [infoOpen, setInfoOpen] = useState(false);
+  return <Paper p="sm" radius="md" h="100%">
+    <Group justify="space-between" wrap="wrap" gap="xs" mb="xs">
+      <Title order={5}>Payouts</Title>
+      <Group gap="xs" wrap="nowrap">
+        <ModuleSwitch module="payouts" />
+        <ActionIcon variant="subtle" size="sm" aria-label="Payouts help" onClick={() => setInfoOpen(true)}><LuCircleHelp /></ActionIcon>
+      </Group>
+    </Group>
+    <PayoutsTab />
+    {infoOpen && <FormModal title="Payouts info" close={() => setInfoOpen(false)}>
+      <Stack gap="sm">
+        <Text size="sm">Adds up what you withdraw from printers and bot racks, takes the tax cut and gives you one ready-to-paste <Code>/give</Code>.</Text>
+        <Alert color="blue" variant="light" icon={<LuTriangleAlert />}>Withdrawals open a round automatically.</Alert>
+        <Text size="sm" c="dimmed">Nothing collected yet? Withdraw from a printer or bot rack first.</Text>
+        <Text size="sm" c="dimmed">The Copy /give button shows the amount once something is collected.</Text>
+        <Text size="sm" c="dimmed">After you copy the /give, pay that exact amount in game — the payment gets matched automatically and added to the paid list.</Text>
+      </Stack>
+    </FormModal>}
+  </Paper>;
+}
+
+export function AlertsPage({ me }: { me: Row; onChanged: () => void }) {
+  const s = useAlerts();
+  const [logs, setLogs] = useState(false);
+  const [eventsOpen, setEventsOpen] = useState(false);
+  return <>
+    <Group mb="md" justify="flex-end" gap="xs">
+      {me.is_staff && <Button variant="light" leftSection={<LuHistory />} w={140} onClick={() => setEventsOpen(true)}>Event logs</Button>}
+      <Button variant="light" leftSection={<LuHistory />} w={140} onClick={() => setLogs(true)}>See all logs</Button>
+    </Group>
+    {s.reportOpen && s.report && <ImportReportModal report={s.report} onClose={closeReport} />}
+    {logs && <LogsModal onClose={() => setLogs(false)} />}
+    {eventsOpen && <FormModal title="Event Logs" close={() => setEventsOpen(false)} size="xl"><EventsTab /></FormModal>}
+    <Grid gap="md">
+      <Grid.Col span={{ base: 12, md: me.is_staff ? 8 : 12 }}>
+        <Box maw={me.is_staff ? undefined : 600} h="100%"><PayoutsCard /></Box>
+      </Grid.Col>
+      {me.is_staff && <Grid.Col span={{ base: 12, md: 4 }}><MutinyStaffCard /></Grid.Col>}
+    </Grid>
     <ActivityFeed />
   </>;
 }

@@ -409,6 +409,7 @@ export function ProfileModal({ data, close, can, ranks, onDone, actorPosition, i
   const [unlinking, setUnlinking] = useState(false);
   const [unlinkReason, setUnlinkReason] = useState('');
   const [unlinkBusy, setUnlinkBusy] = useState(false);
+  const [gameBusy, setGameBusy] = useState(false);
   const m = data.member || {};
   const roles = list<Row>(m.roles);
   const loas = list<Row>(data.loas);
@@ -428,6 +429,22 @@ export function ProfileModal({ data, close, can, ranks, onDone, actorPosition, i
       notify.error(err.message);
     } finally {
       setUnlinkBusy(false);
+    }
+  };
+
+  const saveGameName = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (gameBusy) return;
+    const v = String(new FormData(e.currentTarget).get('game_name') || '');
+    setGameBusy(true);
+    try {
+      await api(`/members/${m.discord_id}/game-name`, { method: 'PUT', body: JSON.stringify({ game_name: v.trim() || null }) });
+      notify.success('In-game name updated');
+      onDone();
+    } catch (err: any) {
+      notify.error(err.message);
+    } finally {
+      setGameBusy(false);
     }
   };
 
@@ -481,6 +498,18 @@ export function ProfileModal({ data, close, can, ranks, onDone, actorPosition, i
                 <Button type="button" variant="default" disabled={unlinkBusy} onClick={() => { setUnlinking(false); setUnlinkReason(''); }}>Cancel</Button>
               </Group>
             </Stack>
+          )}
+        </Field>
+
+        <Field label="In-game name">
+          {m.game_name || 'Not set'}
+          {can('members.rank') && m.discord_id && (
+            <form key={m.discord_id + (m.game_name || '')} onSubmit={saveGameName}>
+              <Group gap="xs" mt="xs">
+                <TextInput name="game_name" defaultValue={m.game_name || ''} maxLength={64} placeholder="e.g. Bob" style={{ flex: 1 }} />
+                <Button type="submit" loading={gameBusy}>Save</Button>
+              </Group>
+            </form>
           )}
         </Field>
 

@@ -56,6 +56,11 @@ TIP_RX = re.compile(r"\[DarkRP\]\s*You have donated \$(\d[\d,]*(?:\.\d+)?)\s+to\
 KILL_RX = re.compile(r"^(?:\^\d)?(.+) killed (.+) using (\S+)$")
 
 
+def clean_name(s: str) -> str:
+    """In-game name without its trailing "[TAG]..." (e.g. "Bob [AFK]" -> "Bob"); unchanged when nothing is left before the "["."""
+    return s.split("[", 1)[0].strip() or s.strip()
+
+
 def parse_line(line: str) -> dict | None:
     """One console.log line -> {"kind", "info"} (info as `details` stores it), or None when it is not an event we keep."""
     if line.strip() == "PO_SIT_TAKEN":
@@ -65,7 +70,7 @@ def parse_line(line: str) -> dict | None:
             if m := rx.match(line.strip()):
                 who = m[1].strip() if m.groups() else None
                 if who == "": return None
-                return {"kind": kind, "info": {} if who is None else {"player": who} if kind in ("event_join", "event_leave") else {"name": who}}
+                return {"kind": kind, "info": {} if who is None else {"player": clean_name(who)} if kind in ("event_join", "event_leave") else {"name": who}}
         return None
     if m := SCANNER_RX.search(line):
         return {"kind": "scanner", "info": details("scanner", m[1].strip(), m[2].strip() or "(unknown)", m[3].strip(), None, None, 0, False)}
@@ -83,10 +88,10 @@ def parse_line(line: str) -> dict | None:
         if amt > 0: return {"kind": "withdrawal", "info": {"amount": amt, "src": "bot"}}
     if m := PAYMENT_RX.search(line):
         amt = int(float(m[2].replace(",", "")))
-        if amt > 0: return {"kind": "payment", "info": {"name": m[1].strip(), "amount": amt, "tip": False}}
+        if amt > 0: return {"kind": "payment", "info": {"name": clean_name(m[1]), "amount": amt, "tip": False}}
     if m := TIP_RX.search(line):
         amt = int(float(m[1].replace(",", "")))
-        if amt > 0: return {"kind": "payment", "info": {"name": m[2].rstrip("!").strip(), "amount": amt, "tip": True}}
+        if amt > 0: return {"kind": "payment", "info": {"name": clean_name(m[2].rstrip("!")), "amount": amt, "tip": True}}
     if m := KILL_RX.match(line.strip()):
         return {"kind": "kill", "info": details("kill", None, m[1].strip(), None, None, None, 0, False, m[2].strip(), m[3])}
     return None
@@ -101,10 +106,10 @@ def details(kind: str, num: str | None, who: str | None, job: str | None, name: 
         return {k: v for k, v in (("name", name), ("player", who)) if v}
     if kind in ("kill", "raid"):
         if not who or not victim: raise ValueError("A kill needs the killer and the victim")
-        return {"killer": who.strip(), "victim": victim.strip(), "weapon": (weapon or "").strip()}
+        return {"killer": clean_name(who), "victim": clean_name(victim), "weapon": (weapon or "").strip()}
     if kind == "scanner":
         if not num or not who: raise ValueError("A scanner alert needs the scanner number and who tripped it")
-        return {"num": num, "who": who.strip(), "job": (job or "").strip()}
+        return {"num": num, "who": clean_name(who), "job": (job or "").strip()}
     if kind in ("territory", "turfwar"):
         if not name: raise ValueError("A territory alert needs the territory name")
         return {"name": name.strip()}
@@ -297,3 +302,9 @@ def event_sessions(rows: list[dict]) -> list[dict]:
 def counter_start(now: datetime, reset_at: datetime | None) -> datetime:
     start = week_start(now)
     return max(start, reset_at) if reset_at else start
+
+
+if __name__ == "__main__":
+    for a, b in (("Bob [AFK]", "Bob"), ("Bob", "Bob"), ("  Bob [x] y", "Bob"), ("[ABC] Bob", "[ABC] Bob"), ("", ""), ("Bob [", "Bob")):
+        assert clean_name(a) == b, (a, clean_name(a), b)
+    print("ok")

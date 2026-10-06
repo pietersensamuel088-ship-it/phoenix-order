@@ -364,7 +364,7 @@ class GameName(BaseModel):
 
 async def gang_game_names(db: AsyncSession) -> set[str]:
     """Active members' in-game names, casefolded."""
-    return {n.casefold() for n in (await db.scalars(select(Member.game_name).where(Member.left_at.is_(None),Member.game_name.is_not(None)))).all() if n}
+    return {game_alerts.clean_name(n).casefold() for n in (await db.scalars(select(Member.game_name).where(Member.left_at.is_(None),Member.game_name.is_not(None)))).all() if n}
 
 async def open_round(db: AsyncSession, member_id: int) -> tuple[PayoutRound, bool]:
     """The member's open payout round, created on the spot when there is none. Returns (round, created)."""
@@ -693,7 +693,7 @@ async def adjust_my_sits(request: Request, data: SitAdjust, user: dict=Depends(m
 @limiter.limit("10/minute")
 async def set_game_name(request: Request, data: GameName, user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
     member=await db.get(Member,user["id"])
-    member.game_name=(data.game_name or "").strip() or None
+    member.game_name=game_alerts.clean_name(data.game_name or "") or None
     await db.commit(); return {"game_name":member.game_name}
 
 @app.get("/api/member/game-names")
@@ -915,7 +915,7 @@ async def member_profile(discord_id:int,user:dict=Depends(require("members.read"
     def history_row(x):
         before,after=role_ids(x.old_value) if x.action=="role_change" else set(),role_ids(x.new_value) if x.action=="role_change" else set()
         return {"action":x.action,"reason":x.reason,"at":x.created_at,"old":x.old_value,"new":x.new_value,"actor_id":str(x.actor_id) if x.actor_id else None,"roles_added":[str(r) for r in sorted(after-before)],"roles_removed":[str(r) for r in sorted(before-after)],"role_id":str(temp_role) if temp_role and x.action.startswith("temp_party") else None}
-    return {"member":{"discord_id":str(m.discord_id),"username":m.username,"display_name":m.display_name,"avatar_url":m.avatar_url,"roles":[{"id":str(r.discord_role_id),"name":r.name,"color":r.color} for r in role_rows],"joined_at":m.joined_at,"steam_id64":m.steam_id64,"rank":{"name":current.name,"role_id":str(current.discord_role_id),"position":current.position} if current else None},"loas":[{"id":x.id,"reason":x.reason,"starts_at":x.starts_at,"ends_at":x.ends_at,"active":x.active} for x in loas],"temp_party":{"id":temp.id,"expires_at":temp.expires_at,"active":temp.active,"granted_by":str(temp.granted_by)} if temp else None,"blacklists":[{"id":x.public_id,"reason":x.reason,"active":x.active,"steam":x.steam_snapshot,"at":x.created_at} for x in steam_blacklists],"history":[history_row(x) for x in logs],"role_lookup":lookup,"temp_party_max_hours":await temp_party_max(db)}
+    return {"member":{"discord_id":str(m.discord_id),"username":m.username,"display_name":m.display_name,"avatar_url":m.avatar_url,"roles":[{"id":str(r.discord_role_id),"name":r.name,"color":r.color} for r in role_rows],"joined_at":m.joined_at,"steam_id64":m.steam_id64,"game_name":m.game_name,"rank":{"name":current.name,"role_id":str(current.discord_role_id),"position":current.position} if current else None},"loas":[{"id":x.id,"reason":x.reason,"starts_at":x.starts_at,"ends_at":x.ends_at,"active":x.active} for x in loas],"temp_party":{"id":temp.id,"expires_at":temp.expires_at,"active":temp.active,"granted_by":str(temp.granted_by)} if temp else None,"blacklists":[{"id":x.public_id,"reason":x.reason,"active":x.active,"steam":x.steam_snapshot,"at":x.created_at} for x in steam_blacklists],"history":[history_row(x) for x in logs],"role_lookup":lookup,"temp_party_max_hours":await temp_party_max(db)}
 
 @app.post("/api/temp-party/grant",status_code=202)
 @limiter.limit("12/minute")
@@ -1607,6 +1607,15 @@ async def staff_unlink_steam(request:Request,discord_id:int,data:SteamUnlinkRequ
         new={"by":"staff","member_name":member.display_name,"member_username":member.username,"blacklisted":bool(blacklist),"blacklist_id":blacklist.public_id if blacklist else None},
         reason=data.reason.strip())
     await db.commit(); return {"ok":True}
+
+@app.put("/api/members/{discord_id}/game-name")
+@limiter.limit("20/minute")
+async def staff_set_game_name(request:Request,discord_id:int,data:GameName,user:dict=Depends(require("members.rank")),db:AsyncSession=Depends(get_session)):
+    member=await db.get(Member,discord_id)
+    if not member: raise HTTPException(404,"Member not found")
+    old,member.game_name=member.game_name,game_alerts.clean_name(data.game_name or "") or None
+    await add_audit(db,"game_name_set",user["id"],discord_id,old={"game_name":old},new={"game_name":member.game_name})
+    await db.commit(); return {"game_name":member.game_name}
 
 
 # ---------------------------------------------------------------------------

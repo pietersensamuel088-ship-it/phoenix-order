@@ -504,10 +504,12 @@ export function ProfileModal({ data, close, can, ranks, onDone, actorPosition, i
         <Field label="In-game name">
           {m.game_name || 'Not set'}
           {can('members.rank') && m.discord_id && (
-            <Group component="form" key={m.discord_id + (m.game_name || '')} gap="xs" mt="xs" onSubmit={saveGameName}>
-              <TextInput name="game_name" defaultValue={m.game_name || ''} maxLength={64} placeholder="e.g. Bob" style={{ flex: 1 }} />
-              <Button type="submit" loading={gameBusy}>Save</Button>
-            </Group>
+            <form key={m.discord_id + (m.game_name || '')} onSubmit={saveGameName}>
+              <Group gap="xs" mt="xs">
+                <TextInput name="game_name" defaultValue={m.game_name || ''} maxLength={64} placeholder="e.g. Bob" style={{ flex: 1 }} />
+                <Button type="submit" loading={gameBusy}>Save</Button>
+              </Group>
+            </form>
           )}
         </Field>
 

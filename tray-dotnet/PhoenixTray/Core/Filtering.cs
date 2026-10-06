@@ -7,7 +7,7 @@ public static class Filtering
     public static readonly IReadOnlyList<string> DefaultContains = new[]
     {
         "was tripped by", "Your gang territory", "TURF WAR", "won the turf battle", " killed ", "PO_SIT_TAKEN",
-        "[Printer]", "[DarkRP] +", "[DarkRP] You gave", "[DarkRP] You have donated",
+        "[Printer]", "[DarkRP] +", "Successfully transferred", "[DarkRP] You gave", "[DarkRP] You have donated",
         "joined the event", "left the event", "Event joins are now", "Thanks for playing", " is on! Type",
     };
 

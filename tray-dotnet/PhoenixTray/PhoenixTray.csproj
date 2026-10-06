@@ -8,6 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>phoenix_tray</AssemblyName>
     <RootNamespace>PhoenixTray</RootNamespace>
+    <ApplicationIcon>assets/icon.ico</ApplicationIcon>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
 
     <Version>1.0.0</Version>

@@ -140,7 +140,7 @@ public class TrayAppTests
     {
         WithApp((app, _) =>
         {
-            Assert.Contains(app.Menu.Items.OfType<ToolStripMenuItem>(), i => i.Text == "Voice");
+            Assert.Contains(app.Menu.Items.OfType<ToolStripMenuItem>(), i => i.Text == "Discover logs");
             app.ShowVoice();
             var f = app.VoiceForm;
             Assert.NotNull(f);

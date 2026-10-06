@@ -81,7 +81,7 @@ function TurfScoreboard({ fights, ourNames }: { fights: Row[]; ourNames: string[
     <Table>
       <Table.Thead><Table.Tr><Table.Th /><Table.Th>When</Table.Th><Table.Th>Territory</Table.Th><Table.Th>Winner</Table.Th><Table.Th ta="right">Kills</Table.Th><Table.Th ta="right">Deaths</Table.Th><Table.Th ta="right">Duration</Table.Th><Table.Th>Seen by</Table.Th></Table.Tr></Table.Thead>
       <Table.Tbody>
-        {wars.map(f => {
+        {shownWars.map(f => {
           const key = `${f.territory}${f.start}`;
           const isOpen = openWar.includes(key);
           const minutes = Math.max(1, Math.round((new Date(f.end).getTime() - new Date(f.start).getTime()) / 60000));

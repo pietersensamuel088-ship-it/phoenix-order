@@ -12,7 +12,7 @@
 
   <ItemGroup>
     <Compile Include="../PhoenixTray/Core/*.cs" LinkBase="Core" />
-    <Compile Include="../PhoenixTray/TrayApp.cs;../PhoenixTray/PairForm.cs" />
+    <Compile Include="../PhoenixTray/TrayApp.cs;../PhoenixTray/PairForm.cs;../PhoenixTray/VoiceForm.cs;../PhoenixTray/ModernMenuRenderer.cs" />
   </ItemGroup>
 
   <ItemGroup>

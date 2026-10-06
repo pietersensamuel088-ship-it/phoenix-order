@@ -120,7 +120,7 @@ public class TrayApp : ApplicationContext
         {
             statusItem,
             new ToolStripSeparator(),
-            Item("Voice", ShowVoice),
+            Item("Discover logs", ShowVoice),
             Item("Pair...", Pair),
             Wire(pauseItem, TogglePause),
             Item("Refresh rules", () => Task.Run(FetchRules)),
@@ -131,10 +131,19 @@ public class TrayApp : ApplicationContext
             debugItem,
             Item("Open Member site", () => Open(BaseUrl + "/member")),
             Item("Open Staff site", () => Open(BaseUrl + "/command-center")),
+            Item("About", () => Open(BaseUrl + "/about")),
             autostartItem,
             Item("Quit", Quit),
         });
+        ModernMenuRenderer.Apply(Menu);
         Menu.Opening += (_, _) => { pauseItem.Text = Cfg.Paused ? "Resume" : "Pause"; autostartItem.Checked = AutostartOn(); debugItem.Checked = Cfg.Debug != false; };
+        Menu.Opened += (_, _) => // nudge back on-screen if it clips under the taskbar / monitor edge
+        {
+            var wa = Screen.GetWorkingArea(Menu.Bounds);
+            var b = Menu.Bounds;
+            int x = Math.Max(wa.Left, Math.Min(b.X, wa.Right - b.Width)), y = Math.Max(wa.Top, Math.Min(b.Y, wa.Bottom - b.Height));
+            if (x != b.X || y != b.Y) Menu.Location = new Point(x, y);
+        };
 
         icon = new NotifyIcon { ContextMenuStrip = Menu, Icon = IconFor(Grey), Text = "PhoenixTray", Visible = true };
 

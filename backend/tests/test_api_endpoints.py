@@ -374,3 +374,13 @@ async def test_steam_link_and_unlink(client, db, staff_setup):
     assert (await client.post("/api/members/3/steam/unlink", json={"reason": "Wrong account"})).status_code == 409
     audit = await db.scalar(select(AuditLog).where(AuditLog.action == "steam_unlinked_by_staff"))
     assert audit.old_value["steam_id64"] == "76561198000000001"
+
+
+async def test_staff_sets_game_name(client, db, staff_setup):
+    login(client, staff_setup["recruit"])
+    assert (await client.put("/api/members/3/game-name", json={"game_name": "Bob"})).status_code == 403
+    login(client, staff_setup["officer"])
+    assert (await client.put("/api/members/999/game-name", json={"game_name": "Bob"})).status_code == 404
+    assert (await client.put("/api/members/3/game-name", json={"game_name": "Bob [TAG]"})).json() == {"game_name": "Bob"}
+    audit = await db.scalar(select(AuditLog).where(AuditLog.action == "game_name_set"))
+    assert audit.old_value == {"game_name": None} and audit.new_value == {"game_name": "Bob"}

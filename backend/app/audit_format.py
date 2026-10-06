@@ -7,6 +7,7 @@ from datetime import datetime
 
 # action -> (emoji, title, category). Unknown actions fall back to a cleaned-up name.
 ACTIONS: dict[str, tuple[str, str, str]] = {
+    "game_name_set": ("🎮", "In-game name set", "member"),
     "promote": ("⬆️", "Member promoted", "rank"),
     "demote": ("⬇️", "Member demoted", "rank"),
     "role_change": ("🎭", "Discord roles changed", "rank"),
@@ -56,7 +57,7 @@ HIDDEN = {"message_id", "channel_id", "diagnostics", "updated_by", "updated_at",
 ROLE_KEYS = {"role", "role_id", "new_rank_role_id"}
 LABELS = {"steam_id64": "SteamID64", "public_id": "Blacklist ID", "blacklist_id": "Blacklist ID", "is_staff": "Staff", "is_anonymous": "Anonymous",
           "ends_at": "Ends", "starts_at": "Starts", "party_name": "Party name", "party_password": "Party password", "base_location": "Base location",
-          "deleted_messages": "Messages deleted", "channel_name": "Channel", "in_game_name": "In-game name", "display_name": "Name"}
+          "deleted_messages": "Messages deleted", "channel_name": "Channel", "in_game_name": "In-game name", "game_name": "In-game name", "display_name": "Name"}
 MAX_LINES = 12
 
 

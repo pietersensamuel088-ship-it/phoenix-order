@@ -12,7 +12,7 @@ export const TERRITORIES = [
 
 // ─────────── Payout round ───────────
 
-export type Withdrawal = { ts: number; amount: number; src: 'printer' | 'bot' };
+export type Withdrawal = { ts: number; amount: number; src: 'printer' | 'bot' | 'vault' };
 export type Payout = { ts: number; name: string; amount: number; tax: number };
 export type IgnoredPayment = { name: string; amount: number; reason: 'no-copy' | 'mismatch'; expected: number | null };
 export type Round = { id?: number | null; withdrawals: Withdrawal[]; payouts: Payout[]; copiedAmount: number | null; tray_active?: boolean; ignored?: IgnoredPayment | null };

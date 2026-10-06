@@ -168,6 +168,7 @@ def test_parse_line_parity():
     assert p("^1A B killed C D using m9k_ak47") == {"kind": "kill", "info": {"killer": "A B", "victim": "C D", "weapon": "m9k_ak47"}}
     assert p(" PO_SIT_TAKEN ") == {"kind": "sit", "info": {}}
     assert p("[DarkRP] +500$") == {"kind": "withdrawal", "info": {"amount": 500, "src": "bot"}}
+    assert p("[DarkRP] Successfully transferred 378000 USD to your vault!") == {"kind": "withdrawal", "info": {"amount": 378000, "src": "vault"}}
     assert p("hello") is None
     assert len(game_alerts.RULES_VERSION) == 12
 

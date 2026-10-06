@@ -545,3 +545,17 @@ def test_event_sessions_group_and_split_leaves_at_the_lock():
     assert (s["joined_count"], s["left_after_lock_count"]) == (1, 1)
     two = event_sessions([r("event_start", 0, "One"), r("event_end", 10, "One"), r("event_start", 20, "Two")])
     assert [x["name"] for x in two] == ["Two", "One"] and two[0]["ended_at"] is None
+
+
+def test_clean_name_and_tagged_kill_line():
+    from backend.app.game_alerts import clean_name
+    for a, b in (("Bob [AFK]", "Bob"), ("Bob", "Bob"), ("  Bob [x] y", "Bob"), ("[ABC] Bob", "[ABC] Bob"), ("", ""), ("Bob [", "Bob")):
+        assert clean_name(a) == b
+    info = parse_line("Bob [AFK] killed Al [x] using ak47")["info"]
+    assert (info["killer"], info["victim"]) == ("Bob", "Al")
+
+
+async def test_saved_game_name_is_cleaned(client, staff_setup):
+    login(client, staff_setup["recruit"])
+    await client.put("/api/member/game-name", json={"game_name": "Our Guy [AFK]"})
+    assert (await client.get("/api/member/game-names")).json() == ["our guy"]

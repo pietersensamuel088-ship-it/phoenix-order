@@ -39,8 +39,8 @@ export function AboutPage() {
     <Section title="Why antivirus may flag it">
       <Text size="sm">The exe is unsigned, starts with Windows, uses the network and deletes its own <code>state.json.tmp</code> file. Those traits look alike to some scanners. Windows may warn on first run.</Text>
     </Section>
-    <Section title="Links">
-      <Text size="sm">Tray not finding your log? Use the <GuideLink to="/guide/browser-picker">browser file picker</GuideLink>. Questions: ask in the Phoenix Discord.</Text>
+    <Section title="Alternative: browser file picker">
+      <Text size="sm">If the tray app isn't working, you can still use the <GuideLink to="/guide/browser-picker">browser file picker</GuideLink> to read your console.log manually on this site.</Text>
     </Section>
   </InfoPage>;
 }

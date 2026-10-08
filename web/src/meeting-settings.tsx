@@ -109,7 +109,6 @@ export function MeetingCard() {
   <Paper p="lg" radius="md">
     <Stack gap="md">
       <Eyebrow>Meetings</Eyebrow>
-      <Text size="sm" c="dimmed">Weekly meeting time{cfg?.timezone ? ` (${cfg.timezone})` : ''} and a test reminder DM.</Text>
       <Group gap="xs" align="flex-end">
         <Select label="Weekday" value={weekday} onChange={setWeekday} options={DAYS} w={160} />
         <TextInput label="Time" type="time" value={time} onChange={e => setTime(e.currentTarget.value)} w={120} />

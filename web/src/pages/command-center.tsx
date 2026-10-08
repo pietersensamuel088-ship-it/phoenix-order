@@ -13,6 +13,7 @@ import { MembersPage, ProfileModal } from './members';
 import { TicketsPage } from './tickets';
 import { BlacklistPage } from './blacklist';
 import { MeetingFormsPage } from './meeting-forms';
+import { MeetingsHistoryPage } from './meetings-history';
 import { LOAPage } from './loa';
 import { RanksPage } from './ranks';
 import { BaseInfoPage } from './base-info';
@@ -122,6 +123,7 @@ export function CommandCenter({ path }: { path: string }) {
   else if (page === 'Tickets') content = <>{sourceError('tickets')}<TicketsPage rows={data.tickets || []} canAdmin={can('admin')} reload={reload} /></>;
   else if (page === 'Blacklist') content = <>{sourceError('blacklists')}<BlacklistPage rows={data.blacklists || []} members={data.members || []} reload={reloadAfterQueue} /></>;
   else if (page === 'Meetings') content = <MeetingFormsPage />;
+  else if (page === 'Meeting History') content = <MeetingsHistoryPage />;
   else if (page === 'LOA') content = <>{sourceError('loas')}<LOAPage rows={data.loas || []} members={data.members || []} reload={reloadAfterQueue} /></>;
   else if (page === 'Ranks') content = <>{sourceError('ranks')}<RanksPage ranks={data.ranks || []} roles={data.roles || []} canEdit={can('admin')} reload={reload} /></>;
   else if (page === 'Discord Roles') content = <>{sourceError('roles')}<Table title="Synced Discord roles" rows={data.roles || []} columns={['name', 'role_id', 'position', 'managed', 'is_rank', 'suggested']} /></>;

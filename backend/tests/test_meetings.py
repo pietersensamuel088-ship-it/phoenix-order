@@ -53,3 +53,8 @@ def test_schedule_info_before_and_during_meeting():
     during = meetings.schedule_info(datetime(2026, 10, 9, 21, 30, tzinfo=UTC))
     assert during["meeting_date"] == "2026-10-09"
     assert during["forms_open"] is False
+
+
+def test_next_meeting_cfg_override_monday_2000():
+    start = meetings.next_meeting(datetime(2026, 10, 8, 12, tzinfo=UTC), cfg={"weekday": 0, "time": "20:00"})
+    assert (start.date(), start.weekday(), start.hour, start.minute) == (date(2026, 10, 12), 0, 20, 0)

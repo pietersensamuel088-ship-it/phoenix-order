@@ -110,3 +110,17 @@ async def test_upsert_member_and_mark_left(db):
     assert row.discord_roles == [500] and row.is_online is True and row.left_at is not None
     audit = await db.scalar(select(AuditLog).where(AuditLog.action == "member_kicked"))
     assert audit.actor_id == 1 and audit.target_id == 42
+
+
+async def test_claim_custom_meeting_reminders(db):
+    from backend.app.models import CustomMeeting
+    now = datetime(2026, 10, 4, 12, tzinfo=UTC)
+    db.add_all([
+        CustomMeeting(title="soon", scheduled_at=now + timedelta(minutes=30), audience="everyone", created_by=1),
+        CustomMeeting(title="later", scheduled_at=now + timedelta(hours=5), audience="everyone", created_by=1),
+        CustomMeeting(title="past", scheduled_at=now - timedelta(minutes=5), audience="everyone", created_by=1),
+    ])
+    await db.commit()
+    got = await bot_sync.claim_custom_meeting_reminders(now, 60)
+    assert [m["title"] for m in got] == ["soon"]
+    assert await bot_sync.claim_custom_meeting_reminders(now, 60) == []

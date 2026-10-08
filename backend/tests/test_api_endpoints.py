@@ -323,14 +323,14 @@ async def test_wheels(client, staff_setup):
 @pytest.fixture
 def forms_open(monkeypatch):
     original = meetings.schedule_info
-    monkeypatch.setattr(meetings, "schedule_info", lambda now=None: original(datetime(2026, 10, 8, 10, tzinfo=UTC)))
+    monkeypatch.setattr(meetings, "schedule_info", lambda now=None, cfg=None: original(datetime(2026, 10, 8, 10, tzinfo=UTC), cfg))
     monkeypatch.setattr(main, "meetings_reminder_role", lambda: 0)  # the recipient count uses a PostgreSQL JSONB query
 
 
 @pytest.fixture
 def forms_closed(monkeypatch):
     original = meetings.schedule_info
-    monkeypatch.setattr(meetings, "schedule_info", lambda now=None: original(datetime(2026, 10, 9, 21, 30, tzinfo=UTC)))
+    monkeypatch.setattr(meetings, "schedule_info", lambda now=None, cfg=None: original(datetime(2026, 10, 9, 21, 30, tzinfo=UTC), cfg))
 
 
 async def test_meeting_form_flow(client, db, staff_setup, forms_open):

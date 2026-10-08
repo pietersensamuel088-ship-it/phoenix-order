@@ -102,7 +102,7 @@ export function MeetingsHistoryPage() {
       <Select w={160} label="Attendance" value={f.attendance} onChange={set('attendance')} options={ATTENDANCES} />
       <Select w={160} label="Form status" value={f.form_status} onChange={set('form_status')} options={FORM_STATUSES} />
       <Select w={220} label="Person" value={f.member_id} onChange={set('member_id')}
-        options={[{ value: '', label: 'Anyone' }, ...members.map(m => ({ value: String(m.id), label: m.display_name || m.username || String(m.id), hint: m.username ? `@${m.username}` : '' }))]} />
+        options={[{ value: '', label: 'Anyone' }, ...members.map(m => ({ value: String(m.discord_id), label: m.display_name || m.username || String(m.discord_id), hint: m.username ? `@${m.username}` : '' }))]} />
       <Button variant="default" onClick={() => setF(EMPTY)}>Reset</Button>
       {loading && <Loader size="sm" mb={8} aria-label="Loading meetings" />}
     </Group>

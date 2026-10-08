@@ -8,7 +8,7 @@ import { EmptyState, PageHeader as Header, Person, StatGrid } from '../component
 
 export const ATTENDANCE_LABEL: Record<string, string> = { yes: 'Attending', maybe: 'Maybe', no: 'Not attending' };
 
-const STATUS_COLOR: Record<string, string> = { pending: 'yellow', approved: 'teal', rejected: 'red' };
+export const STATUS_COLOR: Record<string, string> = { pending: 'yellow', approved: 'teal', rejected: 'red' };
 const FILTER_OPTIONS = [
   { value: 'pending', label: 'Pending review' },
   { value: 'approved', label: 'Approved' },
@@ -18,9 +18,9 @@ const FILTER_OPTIONS = [
   { value: 'no', label: 'Not attending' },
 ];
 
-const meetingLabel = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' });
+export const meetingLabel = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' });
 
-function Answer({ label, children, dimmed }: { label: string; children: React.ReactNode; dimmed?: boolean }) {
+export function Answer({ label, children, dimmed }: { label: string; children: React.ReactNode; dimmed?: boolean }) {
   return <Box>
     <Text size="xs" c="dimmed" tt="uppercase" fw={700} style={{ letterSpacing: 1 }}>{label}</Text>
     <Text size="sm" c={dimmed ? 'dimmed' : undefined} style={{ whiteSpace: 'pre-wrap' }}>{children}</Text>

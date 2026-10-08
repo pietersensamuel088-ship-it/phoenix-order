@@ -6,6 +6,7 @@ import { confirmAction, notify } from '../ui';
 import { date } from '../format';
 import { Eyebrow, FormModal, PageHeader as Header } from '../components';
 import { ChannelsCard } from '../channels';
+import { MeetingCard } from '../meeting-settings';
 
 export const PERMISSION_DESCRIPTIONS: Record<string, string> = {
   admin: 'Full administrator access to the Command Center, rank configuration, and Discord roles.',
@@ -15,7 +16,7 @@ export const PERMISSION_DESCRIPTIONS: Record<string, string> = {
   'loa.read': 'View active and past leaves of absence for all members.',
   'loa.manage': 'Approve, create, amend, or terminate member leave of absence records.',
   'audit.read': 'Access the real-time operational audit log and delivery history.',
-  'meetings.manage': 'Read and approve the weekly meeting forms members submit.',
+  'meetings.manage': 'Read and approve the weekly meeting forms members submit, and configure meeting times, custom meetings, and test DMs.',
 };
 
 // Interface preferences live in this browser's localStorage, which can throw (private mode, blocked storage).
@@ -177,6 +178,7 @@ export function SettingsPage({ me, stats, reload }: { me?: Row; stats?: Row; rel
 
       {isAdmin && <ChannelsCard />}
       {isAdmin && <TempPartyCard />}
+      {hasPermission('meetings.manage') && <MeetingCard />}
     </Stack>
 
     {modal === 'permissions' && <FormModal title="Clearance & permissions" close={() => setModal(undefined)}>

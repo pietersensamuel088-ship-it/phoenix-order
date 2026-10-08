@@ -1055,6 +1055,18 @@ async def process_platform_actions() -> None:
                 await handle_temp_party_action(guild, actor, action)
                 await bot_sync.finish_action(action["id"])
                 continue
+            if action["action"] == "meeting_test_dm":
+                from backend.app import meetings
+                payload = action["payload"]
+                found = {int(u): guild.get_member(int(u)) for u in payload.get("user_ids", [])}
+                for rid in payload.get("role_ids", []):
+                    role = guild.get_role(int(rid))
+                    found.update({m.id: m for m in role.members} if role else {})
+                cfg = await bot_sync.meeting_config()
+                text = "TEST: " + meeting_reminder_text(meetings.next_meeting(cfg=cfg), minutes=meetings.resolve(cfg)[3])
+                sent, failed = await dm_all([m for m in found.values() if m and not m.bot], text)
+                await bot_sync.finish_action(action["id"], result={"sent": sent, "failed": failed})
+                continue
             if action["action"] == "base_update":
                 await handle_base_update(guild, actor, action)
                 await bot_sync.finish_action(action["id"])
@@ -1384,32 +1396,51 @@ async def send_meeting_reminders() -> None:
     if os.getenv("MEETING_REMINDERS", "on").strip().lower() in {"off", "false", "0", "no"}:
         return  # e.g. a local test bot in the real server must not DM everyone
     from backend.app import meetings
-    start = meetings.reminder_due()
-    if start is None or not await bot_sync.claim_meeting_reminder(start.date().isoformat()):
-        return  # outside the window, or already sent for this meeting (also survives restarts)
+    cfg = await bot_sync.meeting_config()
     guild = bot.get_guild(config.guild_id)
     role = guild.get_role(config.meeting_reminder_role_id) if guild else None
     if role is None:
         logger.warning("Meeting reminder role %s not found", config.meeting_reminder_role_id)
         return
+    start = meetings.reminder_due(cfg=cfg)
+    if start is not None and await bot_sync.claim_meeting_reminder(start.date().isoformat()):  # else outside window / already sent (survives restarts)
+        sent, failed = await dm_all([m for m in role.members if not m.bot], meeting_reminder_text(start, minutes=meetings.resolve(cfg)[3]))
+        logger.info("Meeting reminder for %s: %s sent, %s could not be DMed", start.date(), sent, failed)
+        await bot_sync.log("meeting_reminder_sent", None, None, f"Meeting reminder DMs: {sent} sent, {failed} could not be delivered (DMs closed)", new={"meeting": start.isoformat(), "role_id": role.id, "sent": sent, "failed": failed})
+    minutes = meetings.resolve(cfg)[3]
+    custom = await bot_sync.claim_custom_meeting_reminders(discord.utils.utcnow(), minutes)
+    staff = await bot_sync.staff_role_ids() if any(m["audience"] == "officers" for m in custom) else set()
+    for m in custom:
+        members = [x for x in role.members if not x.bot and (m["audience"] == "everyone" or {r.id for r in x.roles} & staff)]
+        sent, failed = await dm_all(members, meeting_reminder_text(m["scheduled_at"], m["title"], minutes))
+        logger.info("Custom meeting %s reminder: %s sent, %s could not be DMed", m["id"], sent, failed)
+        await bot_sync.log("meeting_reminder_sent", None, None, f"Custom meeting '{m['title']}' reminder DMs: {sent} sent, {failed} could not be delivered (DMs closed)", new={"custom_meeting_id": m["id"], "audience": m["audience"], "sent": sent, "failed": failed})
+
+
+def meeting_reminder_text(start, title=None, minutes=None) -> str:
+    """DM body for a meeting reminder; title=None = the weekly meeting."""
+    if minutes is None:
+        minutes = max(1, round((start - discord.utils.utcnow()).total_seconds() / 60))
     public_url = os.getenv("PUBLIC_APP_URL", "").rstrip("/")
     unix = int(start.timestamp())
-    text = (
-        f"🔥 **Phoenix Order meeting in 1 hour**\n"
-        f"The weekly meeting starts <t:{unix}:t> (<t:{unix}:R>).\n"
-        + (f"Not filled in your meeting form yet? Do it here: {public_url}/member/meeting-form\n" if public_url else "")
+    return (
+        f"🔥 **{title or 'Phoenix Order meeting'} in {minutes} min**\n"
+        f"The {'meeting' if title else 'weekly meeting'} starts <t:{unix}:t> (<t:{unix}:R>).\n"
+        + (f"Not filled in your meeting form yet? Do it here: {public_url}/member/meeting-form\n" if public_url and not title else "")
         + "See you there!"
     )
+
+
+async def dm_all(members, text: str) -> tuple[int, int]:
     sent = failed = 0
-    for member in [m for m in role.members if not m.bot]:
+    for member in members:
         try:
             await member.send(text)
             sent += 1
         except (discord.Forbidden, discord.HTTPException):
             failed += 1  # DMs closed or blocked
         await asyncio.sleep(1.2)  # stay well under Discord's DM rate limits
-    logger.info("Meeting reminder for %s: %s sent, %s could not be DMed", start.date(), sent, failed)
-    await bot_sync.log("meeting_reminder_sent", None, None, f"Meeting reminder DMs: {sent} sent, {failed} could not be delivered (DMs closed)", new={"meeting": start.isoformat(), "role_id": role.id, "sent": sent, "failed": failed})
+    return sent, failed
 
 
 @send_meeting_reminders.before_loop

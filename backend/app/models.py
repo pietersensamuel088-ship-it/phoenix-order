@@ -208,6 +208,18 @@ class MeetingForm(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
 
+class CustomMeeting(Base):
+    """One-off meeting created by staff; the bot DMs a reminder once."""
+    __tablename__ = "custom_meetings"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(200))
+    scheduled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    audience: Mapped[str] = mapped_column(String(10))  # everyone | officers
+    created_by: Mapped[int] = mapped_column(BigInteger)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    reminder_sent: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+
+
 class GameAlert(Base):
     """An in-game event reported by members (see game_alerts.py); the bot posts each one to Discord once."""
     __tablename__ = "game_alerts"

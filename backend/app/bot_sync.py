@@ -1,11 +1,11 @@
 """Database bridge used only by the Discord bot; it never contains web credentials."""
 import secrets
 from datetime import datetime, timedelta, timezone
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select, text, update
 from .db import SessionLocal
 from .game_alerts import CHANNEL_FIELDS
 from .permissions import granted_by_discord, rank_number, rank_position
-from .models import Announcement, ActionStatus, AuditLog, Blacklist, DiscordRole, GameAlert, Loa, ManagedAction, Member, Rank, Setting, TempPartyGrant, Wheel
+from .models import Announcement, ActionStatus, AuditLog, Blacklist, CustomMeeting, DiscordRole, GameAlert, Loa, ManagedAction, Member, Rank, Setting, TempPartyGrant, Wheel
 
 
 def member_payload(member) -> dict:
@@ -319,6 +319,31 @@ async def claim_meeting_reminder(meeting_date: str) -> bool:
             setting.value = {"last_sent": meeting_date}
         await db.commit()
         return True
+
+
+async def meeting_config() -> dict:
+    """Weekly meeting schedule saved in Command Center -> Settings (empty = env defaults)."""
+    async with SessionLocal() as db:
+        setting = await db.get(Setting, "meeting_config")
+        return dict(setting.value or {}) if setting else {}
+
+
+async def staff_role_ids() -> set[int]:
+    """Discord role IDs of active ranks with staff access (the 'officers' audience)."""
+    async with SessionLocal() as db:
+        return set((await db.scalars(select(Rank.discord_role_id).where(Rank.active.is_(True), Rank.staff_access.is_(True)))).all())
+
+
+async def claim_custom_meeting_reminders(now: datetime, minutes: int) -> list[dict]:
+    """Atomically mark custom meetings starting within `minutes` as reminded and return them (no double DMs)."""
+    async with SessionLocal() as db:
+        rows = (await db.execute(
+            update(CustomMeeting)
+            .where(CustomMeeting.reminder_sent.is_(False), CustomMeeting.scheduled_at > now, CustomMeeting.scheduled_at <= now + timedelta(minutes=minutes))
+            .values(reminder_sent=True)
+            .returning(CustomMeeting.id, CustomMeeting.title, CustomMeeting.scheduled_at, CustomMeeting.audience))).all()
+        await db.commit()
+        return [dict(r._mapping) for r in rows]
 
 
 async def channel_overrides() -> dict:

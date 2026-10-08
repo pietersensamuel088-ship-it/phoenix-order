@@ -6,6 +6,7 @@ import json
 import os
 import re
 import secrets
+from zoneinfo import ZoneInfo
 import httpx
 from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
@@ -29,7 +30,7 @@ from .db import get_session
 from .permissions import granted_by_discord
 from . import game_alerts, meetings
 from .channels import ANNOUNCEMENT_KEYS, CHANNEL_KEYS, CHANNEL_SETTINGS
-from .models import ActionStatus, Announcement, AuditLog, Blacklist, DiscordRole, EventLog, GameAlert, Loa, ManagedAction, Member, PayoutRound, PayoutWithdrawal, PayoutPayment, Rank, MeetingForm, Setting, TempPartyGrant, Ticket, Wheel
+from .models import ActionStatus, Announcement, AuditLog, Blacklist, CustomMeeting, DiscordRole, EventLog, GameAlert, Loa, ManagedAction, Member, PayoutRound, PayoutWithdrawal, PayoutPayment, Rank, MeetingForm, Setting, TempPartyGrant, Ticket, Wheel
 
 cfg = settings(); serializer = URLSafeTimedSerializer(cfg.session_secret, salt="phoenix-session")
 def hash_token(token: str) -> str: return hashlib.sha256(token.encode()).hexdigest()
@@ -1538,7 +1539,7 @@ def meeting_form_payload(row:MeetingForm, member:Member|None=None, staff:bool=Fa
 
 @app.get("/api/member/meeting-form")
 async def member_meeting_form(user:dict=Depends(member_user),db:AsyncSession=Depends(get_session)):
-    info=meetings.schedule_info()
+    info=meetings.schedule_info(cfg=await setting_value(db,"meeting_config"))
     row=await db.scalar(select(MeetingForm).where(MeetingForm.meeting_date==date.fromisoformat(info["meeting_date"]),MeetingForm.member_id==user["id"]))
     past=(await db.scalars(select(MeetingForm).where(MeetingForm.member_id==user["id"],MeetingForm.meeting_date<date.fromisoformat(info["meeting_date"])).order_by(MeetingForm.meeting_date.desc()).limit(8))).all()
     return {"schedule":info,"form":meeting_form_payload(row) if row else None,"history":[meeting_form_payload(r) for r in past]}
@@ -1546,7 +1547,7 @@ async def member_meeting_form(user:dict=Depends(member_user),db:AsyncSession=Dep
 @app.put("/api/member/meeting-form")
 @limiter.limit("10/minute")
 async def member_meeting_form_submit(request:Request,data:MeetingFormPayload,user:dict=Depends(member_user),db:AsyncSession=Depends(get_session)):
-    info=meetings.schedule_info()
+    info=meetings.schedule_info(cfg=await setting_value(db,"meeting_config"))
     if not info["forms_open"]: raise HTTPException(409,"This meeting has started, so its form is closed. The next one opens after the meeting.")
     if data.attendance=="no" and not (data.absence_reason or "").strip(): raise HTTPException(422,"Tell staff why you can't attend.")
     meeting_day=date.fromisoformat(info["meeting_date"])
@@ -1561,7 +1562,7 @@ async def member_meeting_form_submit(request:Request,data:MeetingFormPayload,use
 
 @app.get("/api/meeting-forms")
 async def staff_meeting_forms(meeting_date:date|None=None,user:dict=Depends(require("meetings.manage")),db:AsyncSession=Depends(get_session)):
-    info=meetings.schedule_info(); day=meeting_date or date.fromisoformat(info["meeting_date"])
+    info=meetings.schedule_info(cfg=await setting_value(db,"meeting_config")); day=meeting_date or date.fromisoformat(info["meeting_date"])
     rows=(await db.scalars(select(MeetingForm).where(MeetingForm.meeting_date==day).order_by(MeetingForm.created_at))).all()
     members={m.discord_id:m for m in (await db.scalars(select(Member).where(Member.discord_id.in_([r.member_id for r in rows])))).all()} if rows else {}
     dates=(await db.scalars(select(MeetingForm.meeting_date).distinct().order_by(MeetingForm.meeting_date.desc()).limit(12))).all()
@@ -1582,6 +1583,123 @@ async def review_meeting_form(form_id:int,data:MeetingReview,user:dict=Depends(r
 
 def meetings_reminder_role() -> int:
     return int(os.getenv("MEETING_REMINDER_ROLE_ID","1516016434059149472") or 0)
+
+class MeetingSettings(BaseModel):
+    weekday: int = Field(ge=0, le=6)
+    time: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    reminder_minutes: int = Field(ge=5, le=1440)
+    timezone: str | None = None
+
+@app.get("/api/meeting/settings")
+async def meeting_settings(user:dict=Depends(require("meetings.manage")),db:AsyncSession=Depends(get_session)):
+    tz,weekday,at,minutes=meetings.resolve(await setting_value(db,"meeting_config"))
+    return {"weekday":weekday,"time":f"{at:%H:%M}","reminder_minutes":minutes,"timezone":str(tz)}
+
+@app.put("/api/meeting/settings")
+async def update_meeting_settings(data:MeetingSettings,user:dict=Depends(require("meetings.manage")),db:AsyncSession=Depends(get_session)):
+    if data.timezone:
+        try: ZoneInfo(data.timezone)
+        except Exception: raise HTTPException(422,"Unknown timezone")
+    old=await setting_value(db,"meeting_config"); new=data.model_dump(exclude_none=True)
+    row=await db.get(Setting,"meeting_config")
+    if row is None: db.add(Setting(key="meeting_config",value=new))
+    else: row.value=new
+    if old!=new: await add_audit(db,"meeting_settings_updated",user["id"],None,old=old,new=new,reason="Weekly meeting schedule changed")
+    await db.commit(); return {"updated":True}
+
+class CustomMeetingIn(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    scheduled_at: datetime
+    audience: Literal["everyone","officers"]
+
+def custom_meeting_payload(m:CustomMeeting) -> dict:
+    s=m.scheduled_at
+    if s.tzinfo is None: s=s.replace(tzinfo=timezone.utc)
+    return {"id":m.id,"title":m.title,"scheduled_at":m.scheduled_at,"audience":m.audience,"created_by":str(m.created_by),"created_at":m.created_at,"reminder_sent":m.reminder_sent,"past":s<datetime.now(timezone.utc)}
+
+@app.get("/api/meeting/custom")
+async def list_custom_meetings(user:dict=Depends(require("meetings.manage")),db:AsyncSession=Depends(get_session)):
+    rows=(await db.scalars(select(CustomMeeting).order_by(CustomMeeting.scheduled_at.desc()).limit(50))).all()
+    return [custom_meeting_payload(m) for m in rows]
+
+@app.post("/api/meeting/custom")
+async def create_custom_meeting(data:CustomMeetingIn,user:dict=Depends(require("meetings.manage")),db:AsyncSession=Depends(get_session)):
+    at=data.scheduled_at if data.scheduled_at.tzinfo else data.scheduled_at.replace(tzinfo=timezone.utc)
+    if at<=datetime.now(timezone.utc): raise HTTPException(422,"Pick a time in the future")
+    row=CustomMeeting(title=data.title.strip(),scheduled_at=at,audience=data.audience,created_by=user["id"])
+    db.add(row); await db.flush()
+    await add_audit(db,"custom_meeting_created",user["id"],None,new={"id":row.id,"title":row.title,"scheduled_at":at.isoformat(),"audience":row.audience},reason=f"Custom meeting created: {row.title}")
+    await db.commit(); await db.refresh(row)
+    return custom_meeting_payload(row)
+
+@app.delete("/api/meeting/custom/{meeting_id}")
+async def delete_custom_meeting(meeting_id:int,user:dict=Depends(require("meetings.manage")),db:AsyncSession=Depends(get_session)):
+    row=await db.get(CustomMeeting,meeting_id)
+    if not row: raise HTTPException(404,"Custom meeting not found")
+    await add_audit(db,"custom_meeting_deleted",user["id"],None,old={"id":row.id,"title":row.title},reason=f"Custom meeting deleted: {row.title}")
+    await db.delete(row); await db.commit(); return {"deleted":True}
+
+def history_row(key:str,start:datetime,title:str|None,audience:str|None,counts:dict) -> dict:
+    c=counts or {}
+    return {"id":key,"date":start.isoformat(),"type":"custom" if key[0]=="c" else "weekly","title":title,"audience":audience,
+        "status":"past" if start+meetings.MEETING_LENGTH<datetime.now(timezone.utc) else "upcoming",
+        "attendance_count":c.get("yes",0),"maybe_count":c.get("maybe",0),"no_count":c.get("no",0),"total_count":sum(c.values())}
+
+async def history_counts(db:AsyncSession) -> dict:
+    out:dict={}
+    for d,a,n in (await db.execute(select(MeetingForm.meeting_date,MeetingForm.attendance,func.count()).group_by(MeetingForm.meeting_date,MeetingForm.attendance))).all():
+        out.setdefault(d,{})[a]=n
+    return out
+
+def custom_start(m:CustomMeeting) -> datetime:
+    s=m.scheduled_at
+    return s.replace(tzinfo=timezone.utc) if s.tzinfo is None else s
+
+@app.get("/api/meeting/history")
+async def meeting_history(date_from:date|None=None,date_to:date|None=None,type:Literal["weekly","custom"]|None=None,status:Literal["past","upcoming"]|None=None,attendance:Literal["yes","maybe","no"]|None=None,member_id:int|None=None,form_status:Literal["pending","approved","rejected"]|None=None,user:dict=Depends(require("meetings.manage")),db:AsyncSession=Depends(get_session)):
+    cfg=await setting_value(db,"meeting_config"); counts=await history_counts(db)
+    first=meetings.next_meeting(cfg=cfg).date()
+    days={first-timedelta(weeks=i) for i in range(53)}|set(counts)
+    form_filter=[c for c in (MeetingForm.attendance==attendance if attendance else None,MeetingForm.member_id==member_id if member_id is not None else None,MeetingForm.status==form_status if form_status else None) if c is not None]
+    if form_filter: days&=set((await db.scalars(select(MeetingForm.meeting_date).where(*form_filter).distinct())).all())
+    rows=[history_row(f"w-{d.isoformat()}",meetings.meeting_start(d,cfg),None,None,counts.get(d,{})) for d in days] if type!="custom" else []
+    if type!="weekly" and not form_filter:
+        rows+=[history_row(f"c-{m.id}",custom_start(m),m.title,m.audience,{}) for m in (await db.scalars(select(CustomMeeting))).all()]
+    rows=[r for r in rows if (not status or r["status"]==status) and (not date_from or r["date"][:10]>=date_from.isoformat()) and (not date_to or r["date"][:10]<=date_to.isoformat())]
+    return sorted(rows,key=lambda r:datetime.fromisoformat(r["date"]),reverse=True)
+
+@app.get("/api/meeting/history/{key}")
+async def meeting_history_detail(key:str,user:dict=Depends(require("meetings.manage")),db:AsyncSession=Depends(get_session)):
+    cfg=await setting_value(db,"meeting_config"); forms=[]
+    try:
+        kind,val=key.split("-",1)
+        if kind=="w":
+            day=date.fromisoformat(val); start=meetings.meeting_start(day,cfg)
+            row=history_row(key,start,None,None,(await history_counts(db)).get(day,{}))
+            rows=(await db.scalars(select(MeetingForm).where(MeetingForm.meeting_date==day).order_by(MeetingForm.created_at))).all()
+            members={m.discord_id:m for m in (await db.scalars(select(Member).where(Member.discord_id.in_([r.member_id for r in rows])))).all()} if rows else {}
+            forms=[meeting_form_payload(r,members.get(r.member_id),staff=True) for r in rows]
+        elif kind=="c":
+            m=await db.get(CustomMeeting,int(val))
+            if not m: raise ValueError
+            start=custom_start(m); row=history_row(key,start,m.title,m.audience,{})
+        else: raise ValueError
+    except ValueError: raise HTTPException(404,"Meeting not found")
+    notes=(await db.scalars(select(Announcement).where(Announcement.published.is_(True),Announcement.published_at>=start-timedelta(hours=24),Announcement.published_at<=start+timedelta(hours=24)).order_by(Announcement.published_at))).all()
+    return {"meeting":row,"forms":forms,"announcements":[{"id":a.id,"title":a.title,"body":a.body,"kind":a.kind,"published_at":a.published_at} for a in notes]}
+
+class MeetingTestDm(BaseModel):
+    mode: Literal["me","targets"]
+    user_ids: list[str] = []
+    role_ids: list[str] = []
+
+@app.post("/api/meeting/send-test-dm")
+async def meeting_send_test_dm(data:MeetingTestDm,user:dict=Depends(require("meetings.manage")),db:AsyncSession=Depends(get_session)):
+    user_ids=[str(user["id"])] if data.mode=="me" else data.user_ids
+    if not user_ids and not data.role_ids: raise HTTPException(422,"Pick at least one member or role")
+    action=ManagedAction(action="meeting_test_dm",actor_id=user["id"],payload={"user_ids":user_ids,"role_ids":data.role_ids})
+    db.add(action); await db.commit(); await db.refresh(action)
+    return {"action_id":action.id}
 
 
 

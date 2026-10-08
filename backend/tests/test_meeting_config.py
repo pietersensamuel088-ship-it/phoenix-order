@@ -65,3 +65,63 @@ async def test_test_dm_targets_empty_422(client, admin):
 async def test_non_manager_403(client, staff_setup):
     login(client, staff_setup["recruit"], [100])
     assert (await client.get("/api/meeting/custom")).status_code in (401, 403)
+
+
+# --- history ---
+from datetime import date
+
+from backend.app.models import Announcement, MeetingForm
+
+
+def _form(d, member, att="yes", st="pending"):
+    return MeetingForm(meeting_date=d, member_id=member, attendance=att, status=st)
+
+
+async def test_history_list_counts_and_custom(client, admin, db):
+    d = date(2024, 3, 1)
+    db.add_all([_form(d, 1, "yes"), _form(d, 2, "yes"), _form(d, 3, "maybe"), _form(d, 4, "no", "approved")])
+    await db.commit()
+    await client.post("/api/meeting/custom", json={"title": "Raid", "scheduled_at": future(), "audience": "everyone"})
+    rows = (await client.get("/api/meeting/history")).json()
+    ids = [r["id"] for r in rows]
+    assert "w-2024-03-01" in ids and any(i.startswith("c-") for i in ids)
+    assert len([i for i in ids if i.startswith("w-")]) >= 53
+    dates = [r["date"] for r in rows]
+    assert dates == sorted(dates, reverse=True)
+    r = next(r for r in rows if r["id"] == "w-2024-03-01")
+    assert (r["attendance_count"], r["maybe_count"], r["no_count"], r["total_count"], r["status"]) == (2, 1, 1, 4, "past")
+
+
+async def test_history_member_filter_drops_custom(client, admin, db):
+    db.add_all([_form(date(2024, 3, 1), 1), _form(date(2024, 3, 8), 2)])
+    await db.commit()
+    await client.post("/api/meeting/custom", json={"title": "Raid", "scheduled_at": future(), "audience": "everyone"})
+    rows = (await client.get("/api/meeting/history", params={"member_id": 1})).json()
+    assert [r["id"] for r in rows] == ["w-2024-03-01"]
+    assert [r["id"] for r in (await client.get("/api/meeting/history", params={"type": "custom"})).json()][0].startswith("c-")
+
+
+async def test_history_detail_forms_and_announcements(client, admin, db):
+    d = date(2024, 3, 1)
+    from backend.app import meetings
+    start = meetings.meeting_start(d, None)
+    def ann(t, h): return Announcement(title=t, body="b", published=True, kind="meeting", author_id=1, published_at=start + timedelta(hours=h))
+    db.add_all([_form(d, 1), ann("late", 20), ann("early", -10), ann("out", 25)])
+    await db.commit()
+    j = (await client.get("/api/meeting/history/w-2024-03-01")).json()
+    assert len(j["forms"]) == 1 and j["meeting"]["id"] == "w-2024-03-01"
+    assert [a["title"] for a in j["announcements"]] == ["early", "late"]
+
+
+async def test_history_custom_detail_and_bad_key(client, admin):
+    mid = (await client.post("/api/meeting/custom", json={"title": "Raid", "scheduled_at": future(), "audience": "everyone"})).json()["id"]
+    j = (await client.get(f"/api/meeting/history/c-{mid}")).json()
+    assert j["forms"] == [] and j["meeting"]["title"] == "Raid"
+    for k in ("x-1", "w-nope", "c-999999", "c-abc", "junk"):
+        assert (await client.get(f"/api/meeting/history/{k}")).status_code == 404
+
+
+async def test_history_non_manager_403(client, staff_setup):
+    login(client, staff_setup["recruit"], [100])
+    assert (await client.get("/api/meeting/history")).status_code in (401, 403)
+    assert (await client.get("/api/meeting/history/w-2024-03-01")).status_code in (401, 403)

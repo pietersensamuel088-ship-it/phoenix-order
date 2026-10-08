@@ -1639,6 +1639,55 @@ async def delete_custom_meeting(meeting_id:int,user:dict=Depends(require("meetin
     await add_audit(db,"custom_meeting_deleted",user["id"],None,old={"id":row.id,"title":row.title},reason=f"Custom meeting deleted: {row.title}")
     await db.delete(row); await db.commit(); return {"deleted":True}
 
+def history_row(key:str,start:datetime,title:str|None,audience:str|None,counts:dict) -> dict:
+    c=counts or {}
+    return {"id":key,"date":start.isoformat(),"type":"custom" if key[0]=="c" else "weekly","title":title,"audience":audience,
+        "status":"past" if start+meetings.MEETING_LENGTH<datetime.now(timezone.utc) else "upcoming",
+        "attendance_count":c.get("yes",0),"maybe_count":c.get("maybe",0),"no_count":c.get("no",0),"total_count":sum(c.values())}
+
+async def history_counts(db:AsyncSession) -> dict:
+    out:dict={}
+    for d,a,n in (await db.execute(select(MeetingForm.meeting_date,MeetingForm.attendance,func.count()).group_by(MeetingForm.meeting_date,MeetingForm.attendance))).all():
+        out.setdefault(d,{})[a]=n
+    return out
+
+def custom_start(m:CustomMeeting) -> datetime:
+    s=m.scheduled_at
+    return s.replace(tzinfo=timezone.utc) if s.tzinfo is None else s
+
+@app.get("/api/meeting/history")
+async def meeting_history(date_from:date|None=None,date_to:date|None=None,type:Literal["weekly","custom"]|None=None,status:Literal["past","upcoming"]|None=None,attendance:Literal["yes","maybe","no"]|None=None,member_id:int|None=None,form_status:Literal["pending","approved","rejected"]|None=None,user:dict=Depends(require("meetings.manage")),db:AsyncSession=Depends(get_session)):
+    cfg=await setting_value(db,"meeting_config"); counts=await history_counts(db)
+    first=meetings.next_meeting(cfg=cfg).date()
+    days={first-timedelta(weeks=i) for i in range(53)}|set(counts)
+    form_filter=[c for c in (MeetingForm.attendance==attendance if attendance else None,MeetingForm.member_id==member_id if member_id is not None else None,MeetingForm.status==form_status if form_status else None) if c is not None]
+    if form_filter: days&=set((await db.scalars(select(MeetingForm.meeting_date).where(*form_filter).distinct())).all())
+    rows=[history_row(f"w-{d.isoformat()}",meetings.meeting_start(d,cfg),None,None,counts.get(d,{})) for d in days] if type!="custom" else []
+    if type!="weekly" and not form_filter:
+        rows+=[history_row(f"c-{m.id}",custom_start(m),m.title,m.audience,{}) for m in (await db.scalars(select(CustomMeeting))).all()]
+    rows=[r for r in rows if (not status or r["status"]==status) and (not date_from or r["date"][:10]>=date_from.isoformat()) and (not date_to or r["date"][:10]<=date_to.isoformat())]
+    return sorted(rows,key=lambda r:datetime.fromisoformat(r["date"]),reverse=True)
+
+@app.get("/api/meeting/history/{key}")
+async def meeting_history_detail(key:str,user:dict=Depends(require("meetings.manage")),db:AsyncSession=Depends(get_session)):
+    cfg=await setting_value(db,"meeting_config"); forms=[]
+    try:
+        kind,val=key.split("-",1)
+        if kind=="w":
+            day=date.fromisoformat(val); start=meetings.meeting_start(day,cfg)
+            row=history_row(key,start,None,None,(await history_counts(db)).get(day,{}))
+            rows=(await db.scalars(select(MeetingForm).where(MeetingForm.meeting_date==day).order_by(MeetingForm.created_at))).all()
+            members={m.discord_id:m for m in (await db.scalars(select(Member).where(Member.discord_id.in_([r.member_id for r in rows])))).all()} if rows else {}
+            forms=[meeting_form_payload(r,members.get(r.member_id),staff=True) for r in rows]
+        elif kind=="c":
+            m=await db.get(CustomMeeting,int(val))
+            if not m: raise ValueError
+            start=custom_start(m); row=history_row(key,start,m.title,m.audience,{})
+        else: raise ValueError
+    except ValueError: raise HTTPException(404,"Meeting not found")
+    notes=(await db.scalars(select(Announcement).where(Announcement.published.is_(True),Announcement.published_at>=start-timedelta(hours=24),Announcement.published_at<=start+timedelta(hours=24)).order_by(Announcement.published_at))).all()
+    return {"meeting":row,"forms":forms,"announcements":[{"id":a.id,"title":a.title,"body":a.body,"kind":a.kind,"published_at":a.published_at} for a in notes]}
+
 class MeetingTestDm(BaseModel):
     mode: Literal["me","targets"]
     user_ids: list[str] = []

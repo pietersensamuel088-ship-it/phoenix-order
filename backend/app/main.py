@@ -1613,7 +1613,9 @@ class CustomMeetingIn(BaseModel):
     audience: Literal["everyone","officers"]
 
 def custom_meeting_payload(m:CustomMeeting) -> dict:
-    return {"id":m.id,"title":m.title,"scheduled_at":m.scheduled_at,"audience":m.audience,"created_by":str(m.created_by),"created_at":m.created_at,"reminder_sent":m.reminder_sent,"past":m.scheduled_at<datetime.now(timezone.utc)}
+    s=m.scheduled_at
+    if s.tzinfo is None: s=s.replace(tzinfo=timezone.utc)
+    return {"id":m.id,"title":m.title,"scheduled_at":m.scheduled_at,"audience":m.audience,"created_by":str(m.created_by),"created_at":m.created_at,"reminder_sent":m.reminder_sent,"past":s<datetime.now(timezone.utc)}
 
 @app.get("/api/meeting/custom")
 async def list_custom_meetings(user:dict=Depends(require("meetings.manage")),db:AsyncSession=Depends(get_session)):

@@ -55,6 +55,7 @@ export function ChannelsCard() {
         Where the bot posts each kind of message. Leave a channel on its default to use the value from the bot's configuration.
         Changes apply within a minute, no restart needed.
       </Text>
+      {data.changelog?.warning && <Alert color="yellow" variant="light">Changelog: {data.changelog.warning}</Alert>}
       {!data.bot_reported && <Alert color="yellow" variant="light">
         The bot hasn't reported its channels yet. Start the bot once so defaults and the channel list appear.
       </Alert>}

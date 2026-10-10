@@ -29,6 +29,7 @@ from .config import settings
 from .db import get_session
 from .permissions import granted_by_discord
 from . import game_alerts, meetings
+from .changelog import read_version
 from .channels import ANNOUNCEMENT_KEYS, CHANNEL_KEYS, CHANNEL_SETTINGS
 from .models import ActionStatus, Announcement, AuditLog, Blacklist, CustomMeeting, DiscordRole, EventLog, GameAlert, Loa, ManagedAction, Member, PayoutRound, PayoutWithdrawal, PayoutPayment, Rank, MeetingForm, Setting, TempPartyGrant, Ticket, Wheel
 
@@ -168,6 +169,9 @@ def require(permission: str):
 
 @app.get("/api/health")
 async def health(): return {"status":"ok"}
+
+@app.get("/api/version")
+async def app_version(): return {"version":read_version()}
 
 OAUTH_STATE_COOKIE = "phoenix_oauth_state"
 
@@ -1806,7 +1810,7 @@ async def channel_settings(user:dict=Depends(require("admin")),db:AsyncSession=D
     overrides,defaults,guild=await setting_value(db,"channel_overrides"),await setting_value(db,"channel_defaults"),await setting_value(db,"guild_text_channels")
     items=[{**item,"default":str(defaults[item["key"]]) if defaults.get(item["key"]) else None,"override":str(overrides[item["key"]]) if overrides.get(item["key"]) else None} for item in CHANNEL_SETTINGS]
     for item in items: item["value"]=item["override"] or item["default"]
-    return {"settings":items,"channels":guild.get("channels",[]),"synced_at":guild.get("updated_at"),"bot_reported":bool(defaults)}
+    return {"settings":items,"channels":guild.get("channels",[]),"synced_at":guild.get("updated_at"),"bot_reported":bool(defaults),"changelog":await setting_value(db,"changelog_status")}
 
 @app.put("/api/channel-settings")
 async def update_channel_settings(data:ChannelSettingsUpdate,user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):

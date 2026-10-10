@@ -58,3 +58,32 @@ def test_schedule_info_before_and_during_meeting():
 def test_next_meeting_cfg_override_monday_2000():
     start = meetings.next_meeting(datetime(2026, 10, 8, 12, tzinfo=UTC), cfg={"weekday": 0, "time": "20:00"})
     assert (start.date(), start.weekday(), start.hour, start.minute) == (date(2026, 10, 12), 0, 20, 0)
+
+
+# --- frequency and skips ---
+NOW = datetime(2026, 10, 5, 12, tzinfo=UTC)  # Monday
+
+
+def test_every_two_weeks_with_anchor():
+    cfg = {"interval_days": 14, "anchor": "2026-10-09"}
+    assert meetings.next_meeting(NOW, cfg).date() == FRIDAY
+    after = datetime(2026, 10, 10, 12, tzinfo=UTC)
+    assert meetings.next_meeting(after, cfg).date() == FRIDAY + timedelta(days=14)
+    assert meetings.is_occurrence(FRIDAY + timedelta(days=28), cfg) and not meetings.is_occurrence(FRIDAY + timedelta(days=7), cfg)
+
+
+def test_every_three_days():
+    cfg = {"interval_days": 3, "anchor": "2026-10-01"}
+    assert meetings.next_meeting(NOW, cfg).date() == date(2026, 10, 7)
+
+
+def test_skip_jumps_to_following_occurrence():
+    cfg = {"skip": [FRIDAY.isoformat()]}
+    assert meetings.next_meeting(NOW, cfg).date() == FRIDAY + timedelta(days=7)
+    assert meetings.reminder_due(datetime(2026, 10, 9, 20, 30, tzinfo=UTC), cfg) is None
+
+
+def test_old_config_unchanged_and_upcoming_flags_skips():
+    assert meetings.next_meeting(NOW, {"weekday": 4}) == meetings.next_meeting(NOW)
+    up = meetings.upcoming(NOW, {"skip": [FRIDAY.isoformat()]}, 2)
+    assert up == [{"date": "2026-10-09", "skipped": True}, {"date": "2026-10-16", "skipped": False}]

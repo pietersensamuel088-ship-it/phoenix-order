@@ -29,17 +29,61 @@ def meeting_start(day: date, cfg: dict | None = None) -> datetime:
     return datetime.combine(day, at, tzinfo=tz)
 
 
-def next_meeting(now: datetime | None = None, cfg: dict | None = None) -> datetime:
-    """Start of the next meeting that has not finished yet, in the meeting timezone."""
+DEFAULT_ANCHOR = date(2024, 1, 1)
+
+
+def interval(cfg: dict | None = None) -> int:
+    """Days between meetings; 7 (the default) means 'every <weekday>'."""
+    return int((cfg or {}).get("interval_days") or 7)
+
+
+def anchor(cfg: dict | None = None) -> date:
+    """First meeting date; only used when the interval is not 7 days."""
+    a = (cfg or {}).get("anchor")
+    return date.fromisoformat(a) if a else DEFAULT_ANCHOR
+
+
+def skipped(cfg: dict | None = None) -> set[str]:
+    return set((cfg or {}).get("skip") or [])
+
+
+def is_occurrence(day: date, cfg: dict | None = None) -> bool:
+    if interval(cfg) == 7:
+        return day.weekday() == resolve(cfg)[1]
+    return (day - anchor(cfg)).days % interval(cfg) == 0
+
+
+def _days(now: datetime | None, cfg: dict | None):
+    """Meeting days (skipped ones too) that have not finished yet, in order."""
     tz, weekday, _, _ = resolve(cfg)
     now = (now or datetime.now(timezone.utc)).astimezone(tz)
     # Count from when a meeting still running could have started, so one that runs past midnight stays current.
     earliest = now - MEETING_LENGTH
-    day = earliest.date() + timedelta(days=(weekday - earliest.weekday()) % 7)
-    start = meeting_start(day, cfg)
-    if start + MEETING_LENGTH <= now:
-        start = meeting_start(day + timedelta(days=7), cfg)
-    return start
+    step = interval(cfg)
+    if step == 7:
+        day = earliest.date() + timedelta(days=(weekday - earliest.weekday()) % 7)
+    else:
+        day = earliest.date() + timedelta(days=(anchor(cfg) - earliest.date()).days % step)
+    while True:
+        if meeting_start(day, cfg) + MEETING_LENGTH > now:
+            yield day
+        day += timedelta(days=step)
+
+
+def next_meeting(now: datetime | None = None, cfg: dict | None = None) -> datetime:
+    """Start of the next meeting that has not finished yet and is not skipped, in the meeting timezone."""
+    skip = skipped(cfg)
+    return meeting_start(next(d for d in _days(now, cfg) if d.isoformat() not in skip), cfg)
+
+
+def upcoming(now: datetime | None = None, cfg: dict | None = None, count: int = 6) -> list[dict]:
+    """The next `count` meeting days, with skipped ones flagged."""
+    skip = skipped(cfg)
+    out = []
+    for d in _days(now, cfg):
+        out.append({"date": d.isoformat(), "skipped": d.isoformat() in skip})
+        if len(out) >= count:
+            return out
 
 
 def reminder_due(now: datetime | None = None, cfg: dict | None = None) -> datetime | None:

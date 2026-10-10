@@ -1069,6 +1069,16 @@ async def process_platform_actions() -> None:
                 sent, failed = await dm_all([m for m in found.values() if m and not m.bot], text)
                 await bot_sync.finish_action(action["id"], result={"sent": sent, "failed": failed})
                 continue
+            if action["action"] == "meeting_skip_dm":
+                # Staff ticked "DM everyone" when skipping a meeting; same audience as the reminders.
+                role = guild.get_role(config.meeting_reminder_role_id) if config.meeting_reminder_role_id else None
+                if role is None:
+                    raise RuntimeError("Meeting reminder role not found")
+                unix = int(datetime.fromisoformat(action["payload"]["meeting"]).timestamp())
+                text = f"🔥 **Meeting skipped**\nThe meeting that was planned for <t:{unix}:F> will not take place. See you at the next one!"
+                sent, failed = await dm_all([m for m in role.members if not m.bot], text)
+                await bot_sync.finish_action(action["id"], result={"sent": sent, "failed": failed})
+                continue
             if action["action"] == "base_update":
                 await handle_base_update(guild, actor, action)
                 await bot_sync.finish_action(action["id"])
@@ -1436,6 +1446,8 @@ async def send_meeting_reminders() -> None:
         return  # e.g. a local test bot in the real server must not DM everyone
     from backend.app import meetings
     cfg = await bot_sync.meeting_config()
+    if cfg.get("dm_reminders") is False:
+        return  # staff turned reminder DMs off (weekly and custom meetings)
     guild = bot.get_guild(config.guild_id)
     role = guild.get_role(config.meeting_reminder_role_id) if guild else None
     if role is None:

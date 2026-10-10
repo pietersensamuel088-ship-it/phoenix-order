@@ -563,3 +563,28 @@ async def test_saved_game_name_is_cleaned(client, staff_setup):
     login(client, staff_setup["recruit"])
     await client.put("/api/member/game-name", json={"game_name": "Our Guy [AFK]"})
     assert (await client.get("/api/member/game-names")).json() == ["our guy"]
+
+
+# --- stale alerts and grouping ---------------------------------------------------------------
+
+async def test_alert_older_than_max_age_is_not_posted_but_kept(monkeypatch, sessions, db):
+    from backend.app.game_alerts import GAME_ALERT_MAX_AGE
+    monkeypatch.setattr(bot_sync, "SessionLocal", sessions)
+    now = datetime.now(UTC)
+    d = {"num": "1", "who": "A", "job": ""}
+    db.add_all([GameAlert(kind="scanner", dedup_key="old", details=d, reporter_id=1, reporters=[1], created_at=now - GAME_ALERT_MAX_AGE - timedelta(seconds=30)),
+                GameAlert(kind="scanner", dedup_key="new", details=d, reporter_id=1, reporters=[1], created_at=now - GAME_ALERT_MAX_AGE + timedelta(seconds=30))])
+    await db.commit()
+    [pending] = await bot_sync.pending_game_alerts()
+    assert pending["id"] == 2 and len(await alerts(db)) == 2
+
+
+def test_alerts_in_the_same_minute_share_one_message():
+    bot = pytest.importorskip("bot")
+    t = datetime(2026, 1, 1, 12, 0, 5, tzinfo=UTC)
+    a = lambda i, kind, dt: {"id": i, "kind": kind, "created_at": t + timedelta(seconds=dt)}
+    ch = {"scanner": 10, "raid": 10, "territory": 20}.get
+    groups = bot.group_game_alerts([a(1, "scanner", 0), a(2, "raid", 40), a(3, "scanner", 60), a(4, "territory", 1)], ch)
+    assert [(c, [x["id"] for x in g]) for c, g in groups] == [(10, [1, 2]), (10, [3]), (20, [4])]
+    many = bot.group_game_alerts([a(i, "scanner", 0) for i in range(12)], ch)
+    assert [len(g) for _, g in many] == [10, 2]

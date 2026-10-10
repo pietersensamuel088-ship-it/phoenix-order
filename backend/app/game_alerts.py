@@ -22,6 +22,8 @@ RAID_GAP = timedelta(minutes=5)
 # with the same event this far either side. Older than HISTORY_MAX_AGE is dropped. They are never posted.
 HISTORY_SLACK = timedelta(minutes=10)
 HISTORY_MAX_AGE = timedelta(days=14)
+# The bot never posts an alert older than this (it was down, or the post kept failing): a late alarm is noise. Still recorded.
+GAME_ALERT_MAX_AGE = timedelta(minutes=5)
 HISTORY_NOTE = "Read later from a console log, not posted"
 # Bot config field / Command Center channel setting each posted kind goes to (kills are not posted).
 CHANNEL_FIELDS = {"scanner": "scanner_alert_channel_id", "territory": "territory_alert_channel_id", "turfwar": "territory_alert_channel_id", "payout": "payout_alert_channel_id",

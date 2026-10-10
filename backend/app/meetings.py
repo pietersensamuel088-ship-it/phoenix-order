@@ -104,4 +104,5 @@ def schedule_info(now: datetime | None = None, cfg: dict | None = None) -> dict:
         "timezone": str(tz),
         "label": f"{start:%A} {start:%H:%M} (GMT{start:%z}"[:-2] + ")",
         "reminder_minutes": minutes,
+        "dm_reminders": (cfg or {}).get("dm_reminders", True),
     }

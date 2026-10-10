@@ -50,6 +50,7 @@ def test_schedule_info_before_and_during_meeting():
     assert before["label"] == "Friday 23:00 (GMT+02)"
     assert before["timezone"] == "Africa/Johannesburg"
     assert before["reminder_minutes"] == 60
+    assert before["dm_reminders"] is True
     during = meetings.schedule_info(datetime(2026, 10, 9, 21, 30, tzinfo=UTC))
     assert during["meeting_date"] == "2026-10-09"
     assert during["forms_open"] is False

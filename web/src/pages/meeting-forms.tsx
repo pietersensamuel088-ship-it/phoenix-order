@@ -109,7 +109,9 @@ export function MeetingFormsPage() {
 
     {isNext && <Text size="sm" c="dimmed" mb="md">
       Next meeting: {start.toLocaleString(undefined, { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })} (your time).
-      The bot DMs a reminder to {data.reminder_recipients} members {data.schedule.reminder_minutes} minutes before.
+      {data.schedule.dm_reminders === false
+        ? ' DM reminders are off.'
+        : ` The bot DMs a reminder to ${data.reminder_recipients} members ${data.schedule.reminder_minutes} minutes before.`}
     </Text>}
 
     <Box pos="relative">

@@ -125,3 +125,67 @@ async def test_history_non_manager_403(client, staff_setup):
     login(client, staff_setup["recruit"], [100])
     assert (await client.get("/api/meeting/history")).status_code in (401, 403)
     assert (await client.get("/api/meeting/history/w-2024-03-01")).status_code in (401, 403)
+
+
+# --- frequency, skip, dm_reminders ---
+from backend.app import meetings as _m
+
+BASE = {"weekday": 4, "time": "23:00", "reminder_minutes": 60}
+
+
+def _next_days(n=3):
+    return [u["date"] for u in _m.upcoming(count=n)]
+
+
+async def test_frequency_round_trip_and_anchor_required(client, admin):
+    assert (await client.put("/api/meeting/settings", json={**BASE, "every": 2, "unit": "weeks"})).status_code == 422
+    assert (await client.put("/api/meeting/settings", json={**BASE, "every": 3, "unit": "days"})).status_code == 422
+    r = await client.put("/api/meeting/settings", json={**BASE, "every": 2, "unit": "weeks", "anchor": "2026-10-09", "dm_reminders": False})
+    assert r.status_code == 200
+    got = (await client.get("/api/meeting/settings")).json()
+    assert (got["every"], got["unit"], got["anchor"], got["dm_reminders"]) == (2, "weeks", "2026-10-09", False)
+    assert got["skip"] == [] and len(got["upcoming"]) == 6
+
+
+async def test_defaults_for_old_config(client, admin):
+    got = (await client.get("/api/meeting/settings")).json()
+    assert (got["every"], got["unit"], got["dm_reminders"], got["skip"]) == (1, "weeks", True, [])
+
+
+async def test_skip_unskip_and_put_keeps_skips(client, admin, db):
+    day = _next_days()[1]
+    r = await client.post("/api/meeting/skip", json={"date": day})
+    assert r.status_code == 200 and r.json()["action_id"] is None
+    assert (await client.get("/api/meeting/settings")).json()["skip"] == [day]
+    assert (await client.put("/api/meeting/settings", json={**BASE, "reminder_minutes": 30})).status_code == 200
+    got = (await client.get("/api/meeting/settings")).json()
+    assert got["skip"] == [day] and got["reminder_minutes"] == 30
+    assert any(u == {"date": day, "skipped": True} for u in got["upcoming"])
+    hist = (await client.get("/api/meeting/history", params={"status": "skipped"})).json()
+    assert [h["id"] for h in hist] == [f"w-{day}"]
+    assert (await client.delete(f"/api/meeting/skip/{day}")).status_code == 200
+    assert (await client.delete(f"/api/meeting/skip/{day}")).status_code == 404
+    assert (await client.get("/api/meeting/settings")).json()["skip"] == []
+
+
+async def test_skip_422_not_occurrence_and_past(client, admin):
+    nxt = date.fromisoformat(_next_days(1)[0])
+    assert (await client.post("/api/meeting/skip", json={"date": (nxt + timedelta(days=1)).isoformat()})).status_code == 422
+    assert (await client.post("/api/meeting/skip", json={"date": (nxt - timedelta(days=28)).isoformat()})).status_code == 422
+
+
+async def test_skip_notify_queues_dm_only_when_true(client, admin, db):
+    a, b = _next_days()[:2]
+    await client.post("/api/meeting/skip", json={"date": a})
+    q = select(ManagedAction).where(ManagedAction.action == "meeting_skip_dm")
+    assert (await db.scalars(q)).all() == []
+    r = await client.post("/api/meeting/skip", json={"date": b, "notify": True})
+    assert r.json()["notify"] is True
+    (act,) = (await db.scalars(q)).all()
+    assert act.id == r.json()["action_id"] and act.payload["meeting"].startswith(b)
+
+
+async def test_skip_non_manager_403(client, staff_setup):
+    login(client, staff_setup["recruit"], [100])
+    assert (await client.post("/api/meeting/skip", json={"date": "2030-01-04"})).status_code in (401, 403)
+    assert (await client.delete("/api/meeting/skip/2030-01-04")).status_code in (401, 403)

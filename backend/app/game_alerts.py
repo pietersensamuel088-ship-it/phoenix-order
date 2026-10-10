@@ -95,7 +95,7 @@ def parse_line(line: str) -> dict | None:
         if amt > 0: return {"kind": "payment", "info": {"name": clean_name(m[1]), "amount": amt, "tip": False}}
     if m := TIP_RX.search(line):
         amt = int(float(m[1].replace(",", "")))
-        if amt > 0: return {"kind": "payment", "info": {"name": clean_name(m[2].rstrip("!")), "amount": amt, "tip": True}}
+        if amt > 0: return {"kind": "payment", "info": {"name": clean_name(m[2].strip().rstrip("!")), "amount": amt, "tip": True}}
     if m := KILL_RX.match(line.strip()):
         return {"kind": "kill", "info": details("kill", None, m[1].strip(), None, None, None, 0, False, m[2].strip(), m[3])}
     return None
@@ -173,7 +173,45 @@ def summary(kind: str, info: dict) -> str:
         return f"Withdrew ${info['amount']:,} from {info['src']}"
     if kind == "payment":
         return f"Paid {info['name']}: ${info['amount']:,}" + (" (tip)" if info.get("tip") else "")
-    return f"Payout to {info['name']}: ${info['amount']:,}" + (f" · {info['tax']:g}% tax" if info.get("tax") else "")
+    tag={"partial":"PARTIAL ","iou":"IOU "}.get(info.get("status"),"")  # manual marks; tray matches have no status = paid
+    return f"{tag}Payout to {info['name']}: ${info['amount']:,}" + (f" · {info['tax']:g}% tax" if info.get("tax") else "")
+
+
+def payout_report(entries: list[dict], closed: bool = False, paid_by: int | None = None, limit: int = 2000) -> str:
+    """The one Discord message of a payout round: ansi block, one block per entry, totals. Over the limit the
+    oldest entries are dropped from the text ("+N earlier"); totals and the player count still cover all."""
+    c = lambda code, text: f"\x1b[{code}m{text}\x1b[0m"
+    # Mirrors web discordReport: per person one Paid block (paid+partial summed) then one IOU block;
+    # key = casefold, [tags] stripped, trimmed; name and tax = the latest entry's.
+    by_person: dict[str, dict] = {}
+    for e in entries:
+        name = re.sub(r"[`\x00-\x1f]", "", str(e["name"]))
+        key = re.sub(r"\[[^\]]*\]", "", name).strip().casefold() or name.strip().casefold()
+        slot = by_person.setdefault(key, {})
+        slot["name"] = name
+        iou_kind = e["kind"] == "iou"
+        s = slot.setdefault("iou" if iou_kind else "paid", {"amount": 0, "partial": True})
+        s.update(tax=e.get("tax", 0), amount=s["amount"] + e["amount"], partial=s["partial"] and e["kind"] == "partial")
+    blocks = []
+    for person in by_person.values():
+        for slot in ("paid", "iou"):
+            if slot not in person: continue
+            s = person[slot]; name = person["name"]
+            pay = c(35, f"📝 IOU (owed, not paid): ${s['amount']:,}") if slot == "iou" else c(32, f"💵 {'Partial' if s['partial'] else 'Paid'}: ${s['amount']:,}")
+            blocks.append("\n".join([c(37, f"👤 {name}"), pay, c(31, f"🏦 Tax: {s['tax']:g}%")]))
+    people = len(by_person)
+    paid = sum(e["amount"] for e in entries if e["kind"] != "iou")
+    iou = sum(e["amount"] for e in entries if e["kind"] == "iou")
+    header = c(33, f"💰 PAYOUT REPORT — {people} PLAYER{'' if people == 1 else 'S'}")
+    footer = [c(36, "─" * 32), f"\x1b[36m💰 TOTAL PAID: {c(33, f'${paid:,}')}"]
+    if iou: footer.append(c(35, f"📝 TOTAL IOU: ${iou:,}"))
+    if closed: footer.append(c(33, "🔒 ROUND CLOSED"))
+    tail = f"\nPaid by <@{paid_by}>" if paid_by else ""
+    for skip in range(len(blocks) + 1):
+        parts = [header, *([c(37, f"… +{skip} earlier entr{'y' if skip == 1 else 'ies'}")] if skip else []), *blocks[skip:], "\n".join(footer)]
+        text = "```ansi\n" + "\n\n".join(parts) + "\n```" + tail
+        if len(text) <= limit: break
+    return text
 
 
 OUTCOMES = {

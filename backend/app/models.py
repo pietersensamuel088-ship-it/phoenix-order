@@ -1,6 +1,6 @@
 import enum
 from datetime import date, datetime
-from sqlalchemy import BigInteger, Boolean, Date, DateTime, ForeignKey, Integer, JSON, LargeBinary, String, Text, UniqueConstraint, func, true
+from sqlalchemy import BigInteger, Boolean, Date, DateTime, ForeignKey, Integer, JSON, LargeBinary, String, Text, UniqueConstraint, false, func, true
 from sqlalchemy.orm import DeclarativeBase, Mapped, deferred, mapped_column
 
 
@@ -261,7 +261,9 @@ class PayoutRound(Base):
     share: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())  # post a matched payment to Discord
     copied_amount: Mapped[int | None] = mapped_column(Integer)  # the /give amount copied to clipboard
     re_read_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # when tray was asked to re-read entire log
-    last_ignored_payment: Mapped[str | None] = mapped_column(String(400))  # JSON: the last payment that was not recorded and why (shown to the member)
+    last_ignored_payment: Mapped[str | None] = mapped_column(Text)  # JSON list (newest last, max 20): payments that were not recorded and why; the browser matches them to who is owed
+    report_message_id: Mapped[int | None] = mapped_column(BigInteger)  # the one Discord message of this round's payout report, edited in place
+    report_dirty: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())  # an entry changed since the bot last wrote the report
 
 
 class PayoutWithdrawal(Base):
@@ -284,3 +286,4 @@ class PayoutPayment(Base):
     amount: Mapped[int] = mapped_column(Integer)
     matched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     tax: Mapped[int] = mapped_column(Integer, default=0, server_default="0")  # the round's tax rate when matched
+    kind: Mapped[str] = mapped_column(String(8), default="paid", server_default="paid")  # paid | partial | iou (iou is not money paid)

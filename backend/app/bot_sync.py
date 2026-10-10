@@ -5,7 +5,7 @@ from sqlalchemy import func, select, text, update
 from .db import SessionLocal
 from .game_alerts import CHANNEL_FIELDS
 from .permissions import granted_by_discord, rank_number, rank_position
-from .models import Announcement, ActionStatus, AuditLog, Blacklist, CustomMeeting, DiscordRole, GameAlert, Loa, ManagedAction, Member, Rank, Setting, TempPartyGrant, Wheel
+from .models import Announcement, ActionStatus, AuditLog, Blacklist, CustomMeeting, DiscordRole, GameAlert, Loa, ManagedAction, Member, PayoutPayment, PayoutRound, Rank, Setting, TempPartyGrant, Wheel
 
 
 def member_payload(member) -> dict:
@@ -404,6 +404,36 @@ async def pending_game_alerts() -> list[dict]:
             result.append({"id": row.id, "kind": row.kind, "details": row.details, "reporters": list(row.reporters), "created_at": row.created_at})
         await db.commit()
         return result
+
+
+async def claim_payout_reports() -> list[dict]:
+    """Rounds whose entries changed. The dirty flag is cleared here and the report is rebuilt from the database,
+    so the next edit always carries every entry; a change made meanwhile sets the flag again."""
+    async with SessionLocal() as db:
+        rounds = (await db.scalars(select(PayoutRound).where(PayoutRound.report_dirty.is_(True)).order_by(PayoutRound.id).with_for_update(skip_locked=True).limit(10))).all()
+        result = []
+        for rnd in rounds:
+            rnd.report_dirty = False
+            pays = (await db.scalars(select(PayoutPayment).where(PayoutPayment.round_id == rnd.id).order_by(PayoutPayment.matched_at, PayoutPayment.id))).all()
+            if not pays and not rnd.report_message_id: continue  # nothing was ever posted and nothing to show
+            result.append({"id": rnd.id, "member_id": rnd.member_id, "message_id": rnd.report_message_id, "closed": rnd.closed_at is not None,
+                           "entries": [{"name": p.payer_name, "amount": p.amount, "tax": p.tax, "kind": p.kind} for p in pays]})
+        await db.commit()
+        return result
+
+
+async def reflag_payout_report(round_id: int) -> None:
+    """A Discord write failed after the claim cleared the flag: mark dirty so the next loop retries."""
+    async with SessionLocal() as db:
+        await db.execute(update(PayoutRound).where(PayoutRound.id == round_id).values(report_dirty=True))
+        await db.commit()
+
+
+async def set_payout_report_message(round_id: int, message_id: int) -> None:
+    async with SessionLocal() as db:
+        rnd = await db.get(PayoutRound, round_id)
+        if rnd: rnd.report_message_id = message_id
+        await db.commit()
 
 
 async def finish_game_alert(alert_id: int, channel_id: int | None = None, message_id: int | None = None, error: str | None = None) -> None:

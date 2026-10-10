@@ -10,6 +10,7 @@ import {
 import { ApiError } from '../api';
 import { AlertsHeaderActions, AlertsPage } from '../member/alerts';
 import { GameAlertsPage } from '../pages/game-alerts';
+import golden from './fixtures/payout-report.json';
 
 const api = vi.hoisted(() => vi.fn());
 vi.mock('../api', async importOriginal => ({ ...(await importOriginal<object>()), api }));
@@ -20,6 +21,9 @@ describe('payout round', () => {
   it('takes the tax cut, rounded down', () => {
     expect(roundNet(round, 10)).toBe(12555 - 1255);
     expect(giveCommand(round, 0)).toBe('/give 12555');
+  });
+  it('report sums per person and matches the shared golden (pinned in backend test_payout_rounds)', () => {
+    expect(discordReport(golden.entries as never)).toBe(golden.expected);
   });
   it('builds a Discord report', () => {
     expect(discordReport([])).toBe('');

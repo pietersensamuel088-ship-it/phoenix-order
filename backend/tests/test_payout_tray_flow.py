@@ -146,6 +146,16 @@ async def test_ignored_payment_is_reported_with_the_reason_and_not_counted_as_sa
     assert rnd["payments"] == [] and len(rnd["withdrawals"]) == 2 and rnd["copied_amount"] == 2032541
 
 
+async def test_same_ignored_payment_seen_twice_keeps_one_ts(client, db, staff_setup):
+    h = await pair(client)
+    line = "[DarkRP] You have donated $15,473 to TTVRecod [AFK]!"
+    await client.post(URL, json=body(line), headers=h)
+    first = (await _round(client))["last_ignored_payment"]
+    await client.post(URL, json=body(line), headers=h)
+    again = (await _round(client))["last_ignored_payment"]
+    assert (first["name"], first["amount"]) == ("TTVRecod", 15473) and again["ts"] == first["ts"]
+
+
 async def test_bearer_and_cookie_ingest_give_identical_payout_state(client, db, staff_setup):
     from sqlalchemy import delete
     h = await pair(client)
@@ -165,7 +175,7 @@ async def test_bearer_and_cookie_ingest_give_identical_payout_state(client, db, 
                 client.cookies.clear()
         r = await _round(client)
         r.pop("tray_active", None)
-        for x in r["payments"] + r["withdrawals"]:
+        for x in r["payments"] + r["withdrawals"] + r["ignored_payments"] + [r["last_ignored_payment"] or {}]:
             x.pop("ts", None)
         db.expire_all()
         snaps.append((r, sorted((p.amount, p.tax) for p in (await db.scalars(select(PayoutPayment))).all())))
@@ -173,3 +183,45 @@ async def test_bearer_and_cookie_ingest_give_identical_payout_state(client, db, 
             await db.execute(delete(m))
         await db.commit()
     assert snaps[0] == snaps[1], snaps
+
+
+async def test_donation_and_give_take_the_same_path_with_the_same_result(client, db, staff_setup):
+    from app.game_alerts import parse_line
+    d = parse_line("[DarkRP] You have donated $15,473 to TTVRecod [AFK]!\r")
+    g = parse_line("[DarkRP] You gave TTVRecod $15,473")
+    assert d["kind"] == g["kind"] == "payment" and (d["info"]["name"], d["info"]["amount"]) == (g["info"]["name"], g["info"]["amount"]) == ("TTVRecod", 15473)
+    h = await pair(client)
+    snaps = []
+    for line in ("[DarkRP] You have donated $15,473 to TTVRecod [AFK]!", "[DarkRP] You gave TTVRecod $15,473"):
+        await client.post(URL, json=body("[Printer] You withdrew $15,473"), headers=h)
+        await client.post(URL, json=body(line), headers=h)
+        r = await _round(client)
+        snaps.append([{k: x[k] for k in ("name", "amount", "reason", "expected")} for x in r["ignored_payments"]])
+        login(client, 3); await client.post("/api/member/payout-round/close"); client.cookies.clear()
+    assert snaps[0] == snaps[1] and snaps[0][0]["amount"] == 15473
+
+
+async def test_unmatched_payments_queue_per_person_and_a_match_only_clears_that_person(client, db, staff_setup):
+    h = await pair(client)
+    for line in ("[DarkRP] You have donated $100 to Ann!", "[DarkRP] You gave Bob $200", "[DarkRP] You have donated $300 to Ann [AFK]!"):
+        await client.post(URL, json=body(line), headers=h)
+    q = (await _round(client))["ignored_payments"]
+    assert [(x["name"], x["amount"]) for x in q] == [("Ann", 100), ("Bob", 200), ("Ann", 300)]
+    login(client, 3); await client.post("/api/member/payout-round/set-amount", json={"amount": 200}); client.cookies.clear()
+    await client.post(URL, json=body("[DarkRP] You gave Bob $200"), headers=h)
+    r = await _round(client)
+    assert [x["name"] for x in r["ignored_payments"]] == ["Ann", "Ann"] and r["last_ignored_payment"]["amount"] == 300
+
+
+async def test_exact_match_keeps_older_unmatched_for_same_person_and_web_mark_pops_only_its_ts(client, db, staff_setup):
+    h = await pair(client)
+    for line in ("[DarkRP] You gave Ann $100", "[DarkRP] You gave Ann $200", "[DarkRP] You gave Ann $300"):
+        await client.post(URL, json=body(line), headers=h)
+    login(client, 3); await client.post("/api/member/payout-round/set-amount", json={"amount": 200}); client.cookies.clear()
+    await client.post(URL, json=body("[DarkRP] You gave Ann $200"), headers=h)
+    q = (await _round(client))["ignored_payments"]
+    assert [(x["name"], x["amount"]) for x in q] == [("Ann", 100), ("Ann", 300)]
+    login(client, 3)
+    r = await client.post("/api/member/payout-round/mark", json={"name": "ann", "amount": 100, "kind": "partial", "ignored_ts": q[0]["ts"]})
+    assert r.status_code == 200
+    assert [x["amount"] for x in (await _round(client))["ignored_payments"]] == [300]

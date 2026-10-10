@@ -490,6 +490,10 @@ def test_parse_payment():
     assert parse_line("[DarkRP] You gave Bob Smith $10,000") == {"kind": "payment", "info": {"name": "Bob Smith", "amount": 10000, "tip": False}}
 
 
+def test_parse_real_donation_box_line():
+    assert parse_line("[DarkRP] You have donated $15,473 to TTVRecod [AFK]!") == {"kind": "payment", "info": {"name": "TTVRecod", "amount": 15473, "tip": True}}
+
+
 def test_parse_tip():
     assert parse_line("[DarkRP] You have donated $5000 to Alice!") == {"kind": "payment", "info": {"name": "Alice", "amount": 5000, "tip": True}}
     assert parse_line("[DarkRP] You have donated $5000 to Alice!!!") == {"kind": "payment", "info": {"name": "Alice", "amount": 5000, "tip": True}}

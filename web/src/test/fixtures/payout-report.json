@@ -1,0 +1,101 @@
+{
+  "entries": [
+    {
+      "name": "TTVRecod",
+      "amount": 1000,
+      "tax": 10,
+      "kind": "paid"
+    },
+    {
+      "name": "[AFK] ttvrecod ",
+      "amount": 2500,
+      "tax": 15,
+      "kind": "partial"
+    },
+    {
+      "name": "Bob",
+      "amount": 500,
+      "tax": 10,
+      "kind": "iou"
+    },
+    {
+      "name": "Zed",
+      "amount": 100,
+      "tax": 5,
+      "kind": "paid"
+    },
+    {
+      "name": "Zed",
+      "amount": 100,
+      "tax": 5,
+      "kind": "paid"
+    },
+    {
+      "name": "Zed",
+      "amount": 100,
+      "tax": 5,
+      "kind": "paid"
+    },
+    {
+      "name": "Zed",
+      "amount": 100,
+      "tax": 5,
+      "kind": "paid"
+    },
+    {
+      "name": "Zed",
+      "amount": 100,
+      "tax": 5,
+      "kind": "paid"
+    },
+    {
+      "name": "Zed",
+      "amount": 100,
+      "tax": 5,
+      "kind": "paid"
+    },
+    {
+      "name": "Zed",
+      "amount": 100,
+      "tax": 5,
+      "kind": "paid"
+    },
+    {
+      "name": "Zed",
+      "amount": 100,
+      "tax": 5,
+      "kind": "paid"
+    },
+    {
+      "name": "Zed",
+      "amount": 100,
+      "tax": 5,
+      "kind": "paid"
+    },
+    {
+      "name": "Zed",
+      "amount": 100,
+      "tax": 5,
+      "kind": "paid"
+    },
+    {
+      "name": "TTVRECOD",
+      "amount": 61172,
+      "tax": 20,
+      "kind": "paid"
+    },
+    {
+      "name": "Bob",
+      "amount": 700,
+      "tax": 10,
+      "kind": "paid"
+    },
+    {
+      "name": "bob",
+      "amount": 250,
+      "tax": 12.5,
+      "kind": "iou"
+    }
+  ],
+  "expected": "```ansi\n\u001b[33m💰 PAYOUT REPORT — 3 PLAYERS\u001b[0m\n\n\u001b[37m👤 TTVRECOD\u001b[0m\n\u001b[32m💵 Paid: $64,672\u001b[0m\n\u001b[31m🏦 Tax: 20%\u001b[0m\n\n\u001b[37m👤 bob\u001b[0m\n\u001b[32m💵 Paid: $700\u001b[0m\n\u001b[31m🏦 Tax: 10%\u001b[0m\n\n\u001b[37m👤 bob\u001b[0m\n\u001b[35m📝 IOU (owed, not paid): $750\u001b[0m\n\u001b[31m🏦 Tax: 12.5%\u001b[0m\n\n\u001b[37m👤 Zed\u001b[0m\n\u001b[32m💵 Paid: $1,000\u001b[0m\n\u001b[31m🏦 Tax: 5%\u001b[0m\n\n\u001b[36m────────────────────────────────\u001b[0m\n\u001b[36m💰 TOTAL PAID: \u001b[33m$66,372\u001b[0m\n\u001b[35m📝 TOTAL IOU: $750\u001b[0m\n```"
+}

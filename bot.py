@@ -1313,6 +1313,8 @@ def game_alert_embed(alert: dict) -> discord.Embed:
         embed.add_field(name="👤 Player", value=info["name"][:1024], inline=True)
         embed.add_field(name="💵 Payout", value=f"${info['amount']:,}" + (" (tip jar)" if info.get("tip") else ""), inline=True)
         embed.add_field(name="🏦 Tax", value=f"{info.get('tax', 0):g}%", inline=True)
+        if alert["kind"] == "payout":
+            embed.add_field(name="Status", value={"partial": "PARTIAL", "iou": "IOU (not paid yet)"}.get(info.get("status"), "PAID"), inline=True)
     reporters = alert["reporters"]
     embed.add_field(name="Paid by" if alert["kind"] == "payout" else "Reported by",
                     value=f"<@{reporters[0]}>" + (f" and {len(reporters) - 1} more" if len(reporters) > 1 else ""), inline=False)
@@ -1345,6 +1347,41 @@ async def deliver_game_alerts() -> None:
         except Exception as exc:
             logger.exception("Failed to post game alert %s", alert["id"])
             await bot_sync.finish_game_alert(alert["id"], error=str(exc)[:1000])
+    await deliver_payout_reports(guild)
+
+
+async def write_payout_report(channel, r: dict) -> int:
+    """Edit the round's report message in place; a deleted message (404) or a second failed edit posts a new one.
+    Returns the id of the message that now holds the report."""
+    from backend.app.game_alerts import payout_report
+    text = payout_report(r["entries"], r["closed"], r["member_id"])
+    none = discord.AllowedMentions.none()
+    if r["message_id"]:
+        part = discord.PartialMessage(channel=channel, id=r["message_id"])
+        for attempt in range(2):
+            try:
+                await part.edit(content=text, allowed_mentions=none)
+                return r["message_id"]
+            except discord.NotFound:
+                break
+            except discord.HTTPException:
+                if attempt: logger.exception("Payout report edit failed twice, posting a new message")
+    return (await channel.send(content=text, allowed_mentions=none)).id
+
+
+async def deliver_payout_reports(guild: discord.Guild) -> None:
+    for r in await bot_sync.claim_payout_reports():  # one at a time: the loop never overlaps itself, so edits of a round are ordered
+        try:
+            if not config.payout_alert_channel_id:
+                raise RuntimeError("No Discord channel is set for payout alerts (Command Center → Settings)")
+            channel = await get_messageable_channel(guild, config.payout_alert_channel_id)
+            message_id = await write_payout_report(channel, r)
+            if message_id != r["message_id"]:
+                await bot_sync.set_payout_report_message(r["id"], message_id)
+        except Exception:
+            logger.exception("Failed to write payout report for round %s", r["id"])
+            try: await bot_sync.reflag_payout_report(r["id"])
+            except Exception: logger.exception("Could not re-flag payout report for round %s", r["id"])
 
 
 @deliver_game_alerts.before_loop

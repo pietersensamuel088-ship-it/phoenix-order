@@ -292,7 +292,7 @@ async def member_roster(q: str="", user: dict=Depends(member_user), db: AsyncSes
     result=[]
     for m in rows:
         current=max((r for r in ranks if r.discord_role_id in (m.discord_roles or [])),key=lambda r:r.position,default=None)
-        result.append({"discord_id":str(m.discord_id),"display_name":m.display_name,"username":m.username,"avatar_url":m.avatar_url,"status":m.status or ("online" if m.is_online else "offline"),"rank":{"name":current.name,"position":current.position,"role_id":str(current.discord_role_id)} if current else None,"on_loa":m.discord_id in loa_ids})
+        result.append({"discord_id":str(m.discord_id),"display_name":m.display_name,"username":m.username,"game_name":m.game_name,"avatar_url":m.avatar_url,"status":m.status or ("online" if m.is_online else "offline"),"rank":{"name":current.name,"position":current.position,"role_id":str(current.discord_role_id)} if current else None,"on_loa":m.discord_id in loa_ids})
     # Highest rank first; within a rank, who is around first (online, idle, dnd, offline), then by name.
     activity={"online":0,"idle":1,"dnd":2}
     return sorted(result,key=lambda r:(-(r["rank"]["position"] if r["rank"] else -1),activity.get(r["status"],3),(r["display_name"] or "").casefold()))
@@ -374,7 +374,12 @@ async def open_round(db: AsyncSession, member_id: int) -> tuple[PayoutRound, boo
     row=PayoutRound(member_id=member_id,tax_rate=0,share=True); db.add(row); await db.flush()
     return row,True
 
-async def store_game_alert(db: AsyncSession, kind: str, info: dict, reporter: int, at: datetime | None=None) -> dict:
+def _ignored_list(row: PayoutRound) -> list[dict]:
+    v=json.loads(row.last_ignored_payment) if row.last_ignored_payment else []
+    return v if isinstance(v,list) else [v]  # old rows hold one object
+
+
+async def store_game_alert(db: AsyncSession, kind: str, info: dict, reporter: int, at: datetime | None=None, in_round: bool=False) -> dict:
     """Save a report, or add the reporter to the same event reported moments ago by someone else.
 
     `at` is set for events read later from an old console log: their time is only estimated, so they merge with
@@ -392,15 +397,24 @@ async def store_game_alert(db: AsyncSession, kind: str, info: dict, reporter: in
         else:  # payment: only counts when it equals the copied /give amount
             if not (round_row.copied_amount and info["amount"] == round_row.copied_amount):
                 reason="mismatch" if round_row.copied_amount else "no-copy"
-                round_row.last_ignored_payment=json.dumps({"name":info["name"],"amount":info["amount"],"reason":reason,"expected":round_row.copied_amount,"ts":int(now.timestamp()*1000)})
+                ts=int(now.timestamp()*1000)
+                ign=_ignored_list(round_row)
+                same=next((x for x in ign if x.get("name","").casefold()==info["name"].casefold() and x.get("amount")==info["amount"] and 0<=ts-x.get("ts",0)<15000),None)
+                if same: same.update(reason=reason,expected=round_row.copied_amount)  # tray and browser saw the same line: one entry (keeps its ts), so the web counts it once
+                else: ign=[*ign,{"name":info["name"],"amount":info["amount"],"reason":reason,"expected":round_row.copied_amount,"ts":ts}][-20:]
+                round_row.last_ignored_payment=json.dumps(ign)
                 await db.commit(); return {"id":0,"ignored":True,"reason":"No copied amount matches this payment","round_started":started}
             tax=round_row.tax_rate or 0; share=round_row.share
             db.add(PayoutPayment(round_id=round_row.id,payer_name=info["name"],amount=info["amount"],matched_at=now,tax=tax))
             # a recorded payment closes this player's collection: withdrawals and the copied amount reset, payouts stay
             await db.execute(update(PayoutWithdrawal).where(PayoutWithdrawal.round_id==round_row.id,PayoutWithdrawal.settled_at.is_(None)).values(settled_at=now))
-            round_row.copied_amount=None; round_row.last_ignored_payment=None
+            round_row.copied_amount=None
+            ts=int(now.timestamp()*1000)  # only the queued copy of THIS line goes (same name+amount, seen moments ago); older unmatched payments stay
+            rest=[x for x in _ignored_list(round_row) if not (x.get("name","").casefold()==info["name"].casefold() and x.get("amount")==info["amount"] and 0<=ts-x.get("ts",0)<15000)]
+            round_row.last_ignored_payment=json.dumps(rest) if rest else None
+            if share: await db.execute(update(PayoutRound).where(PayoutRound.id==round_row.id).values(report_dirty=True))  # explicit UPDATE: an ORM assign emits nothing if the session already holds True
             await db.commit()
-            if share: await store_game_alert(db,"payout",{"name":info["name"],"amount":info["amount"],"tax":tax,"tip":info.get("tip",False)},reporter)
+            if share: await store_game_alert(db,"payout",{"name":info["name"],"amount":info["amount"],"tax":tax,"tip":info.get("tip",False)},reporter,in_round=True)
             return {"id":0,"duplicate":False,"round_started":started}
         await db.commit(); return {"id":0,"duplicate":False,"round_started":started}
 
@@ -417,6 +431,7 @@ async def store_game_alert(db: AsyncSession, kind: str, info: dict, reporter: in
         await db.commit(); return {"id":existing.id,"duplicate":True}
     row=GameAlert(kind=kind,dedup_key=key,details=info,reporter_id=reporter,reporters=[reporter],created_at=now)
     if at: row.attempts,row.error=3,game_alerts.HISTORY_NOTE  # the bot only takes rows with attempts < 3
+    if in_round: row.posted_at=now  # feed row only: the round's report message is edited instead
     db.add(row); await db.commit()
     return {"id":row.id,"duplicate":False}
 
@@ -780,6 +795,44 @@ async def set_copied_amount(request: Request, data: PayoutAmountRequest, user: d
     row,_=await open_round(db,user["id"])
     row.copied_amount=data.amount; row.tax_rate=data.tax_rate; row.share=data.share; await db.commit(); return {"copied_amount":row.copied_amount}
 
+class PayoutMarkRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    amount: int = Field(ge=0, le=2_000_000_000)
+    kind: Literal["paid", "partial", "iou"]
+    tax: int = Field(default=0, ge=0, le=100)
+    ignored_ts: int | None = None  # ts of the queued unmatched payment this mark settles: it leaves the queue in the same transaction
+
+def _payment_json(p: PayoutPayment) -> dict:
+    return {"id":p.id,"ts":int(p.matched_at.timestamp()*1000),"name":p.payer_name,"amount":p.amount,"kind":p.kind,"tax":p.tax}
+
+@app.post("/api/member/payout-round/mark")
+@limiter.limit("60/minute")
+async def mark_payout(request: Request, data: PayoutMarkRequest, user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    """Record a manual payment line (paid, partial or IOU). Each call appends a row; withdrawals are not settled.
+    The Discord post is a GameAlert row keyed by the payment id, made in the same transaction, so it posts once."""
+    row,_=await open_round(db,user["id"])
+    now=datetime.now(timezone.utc); name=data.name.strip()
+    pay=PayoutPayment(round_id=row.id,payer_name=name,amount=data.amount,matched_at=now,tax=data.tax,kind=data.kind); db.add(pay); await db.flush()
+    if data.ignored_ts is not None:
+        rest=[x for x in _ignored_list(row) if not (x.get("ts")==data.ignored_ts and x.get("name","").casefold()==name.casefold())]
+        row.last_ignored_payment=json.dumps(rest) if rest else None
+    if row.share:  # feed row (already "posted"): the round's single report message is edited by the bot instead
+        await db.execute(update(PayoutRound).where(PayoutRound.id==row.id).values(report_dirty=True))
+        db.add(GameAlert(kind="payout",dedup_key=f"payout:mark:{pay.id}",details={"name":name,"amount":data.amount,"tax":data.tax,"tip":False,"status":data.kind},
+                         reporter_id=user["id"],reporters=[user["id"]],created_at=now,posted_at=now))
+    await db.commit(); return _payment_json(pay)
+
+@app.delete("/api/member/payout-round/mark/{payment_id}")
+@limiter.limit("60/minute")
+async def unmark_payout(request: Request, payment_id: int, user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    """Undo one payment row of the open round (manual or tray-matched). Does not re-post or un-settle withdrawals."""
+    pay=await db.get(PayoutPayment,payment_id)
+    rnd=await db.get(PayoutRound,pay.round_id) if pay else None
+    if not rnd or rnd.member_id!=user["id"] or rnd.closed_at: raise HTTPException(404,"No such payment in your open round")
+    await db.delete(pay)
+    if rnd.share: await db.execute(update(PayoutRound).where(PayoutRound.id==rnd.id).values(report_dirty=True))
+    await db.commit(); return {"deleted":payment_id}
+
 @app.get("/api/member/payout-round")
 @limiter.limit("30/minute")
 async def get_payout_round(request: Request, user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
@@ -795,9 +848,10 @@ async def get_payout_round(request: Request, user: dict=Depends(member_user), db
         "tax_rate":row.tax_rate,
         "copied_amount":row.copied_amount,
         "re_read_requested_at":int(row.re_read_requested_at.timestamp()*1000) if row.re_read_requested_at else None,
-        "last_ignored_payment":json.loads(row.last_ignored_payment) if row.last_ignored_payment else None,
+        "last_ignored_payment":(_ignored_list(row) or [None])[-1],
+        "ignored_payments":_ignored_list(row),
         "withdrawals":[{"ts":int(w.withdrawn_at.timestamp()*1000),"amount":w.amount,"src":w.source} for w in withdrawals],
-        "payments":[{"ts":int(p.matched_at.timestamp()*1000),"name":p.payer_name,"amount":p.amount} for p in payments],
+        "payments":[_payment_json(p) for p in payments],
         "tray_active":_is_tray_active(member)
     }
 
@@ -809,6 +863,7 @@ async def close_payout_round(request: Request, user: dict=Depends(member_user), 
     row=await db.scalar(select(PayoutRound).where(PayoutRound.member_id==member_id,PayoutRound.closed_at.is_(None)))
     if not row: raise HTTPException(404,"No open payout round")
     row.closed_at=datetime.now(timezone.utc)
+    if row.share: await db.execute(update(PayoutRound).where(PayoutRound.id==row.id).values(report_dirty=True))  # the bot's final edit appends ROUND CLOSED
     await db.commit()
     withdrawals=(await db.scalars(select(PayoutWithdrawal).where(PayoutWithdrawal.round_id==row.id,PayoutWithdrawal.settled_at.is_(None)).order_by(PayoutWithdrawal.withdrawn_at))).all()
     payments=(await db.scalars(select(PayoutPayment).where(PayoutPayment.round_id==row.id).order_by(PayoutPayment.matched_at))).all()
@@ -818,7 +873,7 @@ async def close_payout_round(request: Request, user: dict=Depends(member_user), 
         "copied_amount":row.copied_amount,
         "closed_at":row.closed_at,
         "withdrawals":[{"ts":int(w.withdrawn_at.timestamp()*1000),"amount":w.amount,"src":w.source} for w in withdrawals],
-        "payments":[{"ts":int(p.matched_at.timestamp()*1000),"name":p.payer_name,"amount":p.amount} for p in payments]
+        "payments":[_payment_json(p) for p in payments]
     }
 
 @app.post("/api/member/payout-round/request-re-read")
@@ -849,7 +904,7 @@ async def game_alerts_overview(days: int=7, user: dict=Depends(require("members.
         if row.kind=="scanner":
             entry=intruders.setdefault(row.details["who"].casefold(),{"name":row.details["who"],"trips":0,"kills":0,"deaths":0}); entry["trips"]+=1
         elif row.kind=="territory": territories[row.details["name"]]=territories.get(row.details["name"],0)+1
-        elif row.kind=="payout": payout_total+=row.details.get("amount",0)
+        elif row.kind=="payout": payout_total+=0 if row.details.get("status")=="iou" else row.details.get("amount",0)
     gang=await gang_game_names(db)
     fights=game_alerts.fights([{"kind":r.kind,"details":r.details,"at":r.created_at,"reporters":r.reporters} for r in rows],gang)
     raids=[f for f in fights if f["type"]=="raid"]; turf_fights=[f for f in fights if f["type"]=="turf"]

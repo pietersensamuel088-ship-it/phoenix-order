@@ -13,8 +13,14 @@ export const TERRITORIES = [
 // ─────────── Payout round ───────────
 
 export type Withdrawal = { ts: number; amount: number; src: 'printer' | 'bot' | 'vault' };
-export type Payout = { ts: number; name: string; amount: number; tax: number };
-export type IgnoredPayment = { name: string; amount: number; reason: 'no-copy' | 'mismatch'; expected: number | null };
+export type Payout = { id?: number; ts: number; name: string; amount: number; tax: number; kind?: 'paid' | 'partial' | 'iou' };
+/** IOU entries are owed, not paid out. */
+export const paidTotal = (payouts: Payout[]) => payouts.reduce((sum, p) => p.kind === 'iou' ? sum : sum + p.amount, 0);
+export type IgnoredPayment = { name: string; amount: number; reason: 'no-copy' | 'mismatch'; expected: number | null; ts?: number };
+/** A payment this far under what is owed is still a full payment: max(5% of owed, $1,000). */
+export const payTolerance = (owed: number) => Math.max(Math.floor(owed * 0.05), 1000);
+/** paid >= owed - tolerance settles the line (overpay too); anything lower is partial. */
+export const settleKind = (owed: number, paid: number): 'paid' | 'partial' => paid >= owed - payTolerance(owed) ? 'paid' : 'partial';
 export type Round = { id?: number | null; withdrawals: Withdrawal[]; payouts: Payout[]; copiedAmount: number | null; tray_active?: boolean; ignored?: IgnoredPayment | null };
 
 export const emptyRound = (): Round => ({ withdrawals: [], payouts: [], copiedAmount: null });
@@ -29,17 +35,33 @@ export const giveCommand = (round: Round, rate: number) => `/give ${roundNet(rou
 export function discordReport(payouts: Payout[]): string {
   if (!payouts.length) return '';
   const E = '\x1b';
-  const lines = [`${E}[33m💰 PAYOUT REPORT — ${payouts.length} ${payouts.length === 1 ? 'PLAYER' : 'PLAYERS'}${E}[0m`, ''];
-  payouts.forEach((p, i) => {
-    if (i) lines.push('');
-    lines.push(
-      `${E}[37m👤 ${p.name}${E}[0m`,
-      `${E}[32m💵 Payout: $${p.amount.toLocaleString()}${E}[0m`,
-      `${E}[31m🏦 Tax: ${p.tax}%${E}[0m`,
+  // One Paid block (paid+partial summed) and one IOU block per person; casefold + [tags] stripped + trimmed.
+  // Name = latest typed spelling, tax = latest entry's. Backend game_alerts.payout_report mirrors this byte for byte.
+  type Sum = { amount: number; tax: number; partial: boolean };
+  const people = new Map<string, { name: string; paid?: Sum; iou?: Sum }>();
+  for (const p of payouts) {
+    const name = p.name.replace(/[`\x00-\x1f]/g, '');
+    const key = name.replace(/\[[^\]]*\]/g, '').trim().toLowerCase() || name.trim().toLowerCase();
+    const person = people.get(key) ?? { name };
+    people.set(key, person);
+    person.name = name;
+    const slot = p.kind === 'iou' ? 'iou' : 'paid', cur = person[slot];
+    if (cur) Object.assign(cur, { tax: p.tax, amount: cur.amount + p.amount, partial: cur.partial && p.kind === 'partial' });
+    else person[slot] = { amount: p.amount, tax: p.tax, partial: p.kind === 'partial' };
+  }
+  const lines = [`${E}[33m💰 PAYOUT REPORT — ${people.size} ${people.size === 1 ? 'PLAYER' : 'PLAYERS'}${E}[0m`];
+  for (const { name, paid, iou } of people.values()) for (const [s, isIou] of [[paid, false], [iou, true]] as const) {
+    if (!s) continue;
+    lines.push('',
+      `${E}[37m👤 ${name}${E}[0m`,
+      isIou ? `${E}[35m📝 IOU (owed, not paid): $${s.amount.toLocaleString('en-US')}${E}[0m`
+        : `${E}[32m💵 ${s.partial ? 'Partial' : 'Paid'}: $${s.amount.toLocaleString('en-US')}${E}[0m`,
+      `${E}[31m🏦 Tax: ${s.tax}%${E}[0m`,
     );
-  });
-  const total = payouts.reduce((sum, p) => sum + p.amount, 0);
-  lines.push('', `${E}[36m${'─'.repeat(32)}${E}[0m`, `${E}[36m💰 TOTAL PAID: ${E}[33m$${total.toLocaleString()}${E}[0m`);
+  }
+  const total = paidTotal(payouts), iou = payouts.reduce((sum, p) => p.kind === 'iou' ? sum + p.amount : sum, 0);
+  lines.push('', `${E}[36m${'─'.repeat(32)}${E}[0m`, `${E}[36m💰 TOTAL PAID: ${E}[33m$${total.toLocaleString('en-US')}${E}[0m`);
+  if (iou) lines.push(`${E}[35m📝 TOTAL IOU: $${iou.toLocaleString('en-US')}${E}[0m`);
   return '```ansi\n' + lines.join('\n') + '\n```';
 }
 

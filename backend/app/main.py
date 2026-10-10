@@ -29,6 +29,7 @@ from .config import settings
 from .db import get_session
 from .permissions import granted_by_discord
 from . import game_alerts, meetings
+from .changelog import read_version
 from .channels import ANNOUNCEMENT_KEYS, CHANNEL_KEYS, CHANNEL_SETTINGS
 from .models import ActionStatus, Announcement, AuditLog, Blacklist, CustomMeeting, DiscordRole, EventLog, GameAlert, Loa, ManagedAction, Member, PayoutRound, PayoutWithdrawal, PayoutPayment, Rank, MeetingForm, Setting, TempPartyGrant, Ticket, Wheel
 
@@ -168,6 +169,9 @@ def require(permission: str):
 
 @app.get("/api/health")
 async def health(): return {"status":"ok"}
+
+@app.get("/api/version")
+async def app_version(): return {"version":read_version()}
 
 OAUTH_STATE_COOKIE = "phoenix_oauth_state"
 
@@ -1644,23 +1648,73 @@ class MeetingSettings(BaseModel):
     time: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     reminder_minutes: int = Field(ge=5, le=1440)
     timezone: str | None = None
+    every: int = Field(default=1, ge=1, le=365)
+    unit: Literal["days","weeks"] = "weeks"
+    anchor: date | None = None
+    dm_reminders: bool = True
 
 @app.get("/api/meeting/settings")
 async def meeting_settings(user:dict=Depends(require("meetings.manage")),db:AsyncSession=Depends(get_session)):
-    tz,weekday,at,minutes=meetings.resolve(await setting_value(db,"meeting_config"))
-    return {"weekday":weekday,"time":f"{at:%H:%M}","reminder_minutes":minutes,"timezone":str(tz)}
+    cfg=await setting_value(db,"meeting_config")
+    tz,weekday,at,minutes=meetings.resolve(cfg)
+    days=meetings.interval(cfg); weeks=days%7==0
+    return {"weekday":weekday,"time":f"{at:%H:%M}","reminder_minutes":minutes,"timezone":str(tz),
+        "every":days//7 if weeks else days,"unit":"weeks" if weeks else "days",
+        "anchor":cfg.get("anchor") or (None if days==7 else meetings.DEFAULT_ANCHOR.isoformat()),
+        "dm_reminders":cfg.get("dm_reminders",True),"skip":sorted(meetings.skipped(cfg)),"upcoming":meetings.upcoming(cfg=cfg)}
 
 @app.put("/api/meeting/settings")
 async def update_meeting_settings(data:MeetingSettings,user:dict=Depends(require("meetings.manage")),db:AsyncSession=Depends(get_session)):
     if data.timezone:
         try: ZoneInfo(data.timezone)
         except Exception: raise HTTPException(422,"Unknown timezone")
-    old=await setting_value(db,"meeting_config"); new=data.model_dump(exclude_none=True)
+    days=data.every*(7 if data.unit=="weeks" else 1)
+    if days!=7 and not data.anchor: raise HTTPException(422,"Pick the date of the first meeting when it is not every week.")
+    old=await setting_value(db,"meeting_config")
+    new=data.model_dump(exclude_none=True,exclude={"every","unit","anchor"})|{"interval_days":days}
+    if data.anchor: new["anchor"]=data.anchor.isoformat()
+    today=datetime.now(ZoneInfo(data.timezone) if data.timezone else meetings.resolve(None)[0]).date().isoformat()
+    kept=sorted(d for d in meetings.skipped(old) if d>=today)  # PUT replaces the JSON, so carry the skips over (minus past ones)
+    if kept: new["skip"]=kept
     row=await db.get(Setting,"meeting_config")
     if row is None: db.add(Setting(key="meeting_config",value=new))
     else: row.value=new
     if old!=new: await add_audit(db,"meeting_settings_updated",user["id"],None,old=old,new=new,reason="Weekly meeting schedule changed")
     await db.commit(); return {"updated":True}
+
+class MeetingSkip(BaseModel):
+    date: date
+    notify: bool = False
+
+async def save_skips(db:AsyncSession,cfg:dict,skip:set[str]):
+    new={k:v for k,v in cfg.items() if k!="skip"}|({"skip":sorted(skip)} if skip else {})
+    row=await db.get(Setting,"meeting_config")
+    if row is None: db.add(Setting(key="meeting_config",value=new))
+    else: row.value=new
+
+@app.post("/api/meeting/skip")
+async def skip_meeting(data:MeetingSkip,user:dict=Depends(require("meetings.manage")),db:AsyncSession=Depends(get_session)):
+    cfg=await setting_value(db,"meeting_config")
+    start=meetings.meeting_start(data.date,cfg)
+    if not meetings.is_occurrence(data.date,cfg): raise HTTPException(422,"That day is not a meeting day.")
+    if start+meetings.MEETING_LENGTH<=datetime.now(timezone.utc): raise HTTPException(422,"That meeting is already over.")
+    skip=meetings.skipped(cfg)|{data.date.isoformat()}
+    await save_skips(db,cfg,skip)
+    await add_audit(db,"meeting_skipped",user["id"],None,new={"date":data.date.isoformat(),"notify":data.notify},reason=f"Meeting on {data.date.isoformat()} skipped")
+    action_id=None
+    if data.notify:
+        action=ManagedAction(action="meeting_skip_dm",actor_id=user["id"],payload={"meeting":start.isoformat()})
+        db.add(action); await db.flush(); action_id=action.id
+    await db.commit()
+    return {"skipped":True,"notify":data.notify,"action_id":action_id}
+
+@app.delete("/api/meeting/skip/{day}")
+async def unskip_meeting(day:date,user:dict=Depends(require("meetings.manage")),db:AsyncSession=Depends(get_session)):
+    cfg=await setting_value(db,"meeting_config"); skip=meetings.skipped(cfg)
+    if day.isoformat() not in skip: raise HTTPException(404,"That meeting is not skipped.")
+    await save_skips(db,cfg,skip-{day.isoformat()})
+    await add_audit(db,"meeting_unskipped",user["id"],None,old={"date":day.isoformat()},reason=f"Meeting on {day.isoformat()} un-skipped")
+    await db.commit(); return {"skipped":False}
 
 class CustomMeetingIn(BaseModel):
     title: str = Field(min_length=1, max_length=200)
@@ -1694,10 +1748,10 @@ async def delete_custom_meeting(meeting_id:int,user:dict=Depends(require("meetin
     await add_audit(db,"custom_meeting_deleted",user["id"],None,old={"id":row.id,"title":row.title},reason=f"Custom meeting deleted: {row.title}")
     await db.delete(row); await db.commit(); return {"deleted":True}
 
-def history_row(key:str,start:datetime,title:str|None,audience:str|None,counts:dict) -> dict:
+def history_row(key:str,start:datetime,title:str|None,audience:str|None,counts:dict,skipped:bool=False) -> dict:
     c=counts or {}
     return {"id":key,"date":start.isoformat(),"type":"custom" if key[0]=="c" else "weekly","title":title,"audience":audience,
-        "status":"past" if start+meetings.MEETING_LENGTH<datetime.now(timezone.utc) else "upcoming",
+        "status":"skipped" if skipped else "past" if start+meetings.MEETING_LENGTH<datetime.now(timezone.utc) else "upcoming",
         "attendance_count":c.get("yes",0),"maybe_count":c.get("maybe",0),"no_count":c.get("no",0),"total_count":sum(c.values())}
 
 async def history_counts(db:AsyncSession) -> dict:
@@ -1711,13 +1765,14 @@ def custom_start(m:CustomMeeting) -> datetime:
     return s.replace(tzinfo=timezone.utc) if s.tzinfo is None else s
 
 @app.get("/api/meeting/history")
-async def meeting_history(date_from:date|None=None,date_to:date|None=None,type:Literal["weekly","custom"]|None=None,status:Literal["past","upcoming"]|None=None,attendance:Literal["yes","maybe","no"]|None=None,member_id:int|None=None,form_status:Literal["pending","approved","rejected"]|None=None,user:dict=Depends(require("meetings.manage")),db:AsyncSession=Depends(get_session)):
+async def meeting_history(date_from:date|None=None,date_to:date|None=None,type:Literal["weekly","custom"]|None=None,status:Literal["past","upcoming","skipped"]|None=None,attendance:Literal["yes","maybe","no"]|None=None,member_id:int|None=None,form_status:Literal["pending","approved","rejected"]|None=None,user:dict=Depends(require("meetings.manage")),db:AsyncSession=Depends(get_session)):
     cfg=await setting_value(db,"meeting_config"); counts=await history_counts(db)
     first=meetings.next_meeting(cfg=cfg).date()
-    days={first-timedelta(weeks=i) for i in range(53)}|set(counts)
+    skip=meetings.skipped(cfg); step=timedelta(days=meetings.interval(cfg))
+    days={first-step*i for i in range(53)}|set(counts)|{date.fromisoformat(s) for s in skip}
     form_filter=[c for c in (MeetingForm.attendance==attendance if attendance else None,MeetingForm.member_id==member_id if member_id is not None else None,MeetingForm.status==form_status if form_status else None) if c is not None]
     if form_filter: days&=set((await db.scalars(select(MeetingForm.meeting_date).where(*form_filter).distinct())).all())
-    rows=[history_row(f"w-{d.isoformat()}",meetings.meeting_start(d,cfg),None,None,counts.get(d,{})) for d in days] if type!="custom" else []
+    rows=[history_row(f"w-{d.isoformat()}",meetings.meeting_start(d,cfg),None,None,counts.get(d,{}),d.isoformat() in skip) for d in days] if type!="custom" else []
     if type!="weekly" and not form_filter:
         rows+=[history_row(f"c-{m.id}",custom_start(m),m.title,m.audience,{}) for m in (await db.scalars(select(CustomMeeting))).all()]
     rows=[r for r in rows if (not status or r["status"]==status) and (not date_from or r["date"][:10]>=date_from.isoformat()) and (not date_to or r["date"][:10]<=date_to.isoformat())]
@@ -1730,7 +1785,7 @@ async def meeting_history_detail(key:str,user:dict=Depends(require("meetings.man
         kind,val=key.split("-",1)
         if kind=="w":
             day=date.fromisoformat(val); start=meetings.meeting_start(day,cfg)
-            row=history_row(key,start,None,None,(await history_counts(db)).get(day,{}))
+            row=history_row(key,start,None,None,(await history_counts(db)).get(day,{}),day.isoformat() in meetings.skipped(cfg))
             rows=(await db.scalars(select(MeetingForm).where(MeetingForm.meeting_date==day).order_by(MeetingForm.created_at))).all()
             members={m.discord_id:m for m in (await db.scalars(select(Member).where(Member.discord_id.in_([r.member_id for r in rows])))).all()} if rows else {}
             forms=[meeting_form_payload(r,members.get(r.member_id),staff=True) for r in rows]
@@ -1806,7 +1861,7 @@ async def channel_settings(user:dict=Depends(require("admin")),db:AsyncSession=D
     overrides,defaults,guild=await setting_value(db,"channel_overrides"),await setting_value(db,"channel_defaults"),await setting_value(db,"guild_text_channels")
     items=[{**item,"default":str(defaults[item["key"]]) if defaults.get(item["key"]) else None,"override":str(overrides[item["key"]]) if overrides.get(item["key"]) else None} for item in CHANNEL_SETTINGS]
     for item in items: item["value"]=item["override"] or item["default"]
-    return {"settings":items,"channels":guild.get("channels",[]),"synced_at":guild.get("updated_at"),"bot_reported":bool(defaults)}
+    return {"settings":items,"channels":guild.get("channels",[]),"synced_at":guild.get("updated_at"),"bot_reported":bool(defaults),"changelog":await setting_value(db,"changelog_status")}
 
 @app.put("/api/channel-settings")
 async def update_channel_settings(data:ChannelSettingsUpdate,user:dict=Depends(require("admin")),db:AsyncSession=Depends(get_session)):

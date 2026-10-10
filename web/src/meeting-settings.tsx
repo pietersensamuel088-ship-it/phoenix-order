@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActionIcon, Badge, Box, Button, Divider, Group, NumberInput, Paper, Radio, Stack, Table, Text, TextInput } from '@mantine/core';
+import { ActionIcon, Badge, Box, Button, Checkbox, Divider, Group, Modal, NumberInput, Paper, Radio, Stack, Switch, Table, Text, TextInput } from '@mantine/core';
 import { LuTrash2 } from 'react-icons/lu';
 import { api, Row } from './api';
 import { MultiSelect, Select } from './select';
@@ -8,6 +8,7 @@ import { Eyebrow } from './components';
 import { mentionOptions, mentionsFrom } from './discord';
 
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map((label, i) => ({ value: String(i), label }));
+const UNITS = [{ value: 'weeks', label: 'weeks' }, { value: 'days', label: 'days' }];
 const AUDIENCES = [{ value: 'everyone', label: 'Everyone' }, { value: 'officers', label: 'Officers' }];
 
 export const LOCAL_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -42,6 +43,8 @@ const localHour = (instant: Date, tz: string) => {
 export function MeetingCard() {
   const [cfg, setCfg] = useState<Row>();
   const [weekday, setWeekday] = useState('4'), [time, setTime] = useState('23:00'), [minutes, setMinutes] = useState<number | string>(60);
+  const [every, setEvery] = useState<number | string>(1), [unit, setUnit] = useState('weeks'), [anchor, setAnchor] = useState(''), [dm, setDm] = useState(true);
+  const [skipping, setSkipping] = useState<string>(), [skipDm, setSkipDm] = useState(false);
   const [custom, setCustom] = useState<Row[]>([]);
   const [title, setTitle] = useState(''), [when, setWhen] = useState(''), [audience, setAudience] = useState('everyone');
   const [mode, setMode] = useState('me'), [picked, setPicked] = useState<string[]>([]);
@@ -50,8 +53,12 @@ export function MeetingCard() {
   const fail = (e: any) => notify.error(e.message);
 
   const loadCustom = () => api('/meeting/custom').then(setCustom).catch(fail);
+  const loadSettings = () => api('/meeting/settings').then((v: Row) => {
+    setCfg(v); setWeekday(String(v.weekday)); setTime(v.time); setMinutes(v.reminder_minutes);
+    setEvery(v.every ?? 1); setUnit(v.unit ?? 'weeks'); setAnchor(v.anchor ?? ''); setDm(v.dm_reminders !== false);
+  }).catch(fail);
   useEffect(() => {
-    api('/meeting/settings').then((v: Row) => { setCfg(v); setWeekday(String(v.weekday)); setTime(v.time); setMinutes(v.reminder_minutes); }).catch(fail);
+    loadSettings();
     loadCustom();
     api('/discord-roles').then(setRoles).catch(() => {});
     api('/members').then(setMembers).catch(() => {});
@@ -60,14 +67,35 @@ export function MeetingCard() {
 
   const mins = Number(minutes);
   const minsOk = Number.isInteger(mins) && mins >= 5 && mins <= 1440;
-  const dirty = cfg && (Number(weekday) !== cfg.weekday || time !== cfg.time || mins !== cfg.reminder_minutes);
+  const upcoming: Row[] = cfg?.upcoming ?? [];
+  const n = Number(every);
+  const everyOk = Number.isInteger(n) && n >= 1 && n <= 365;
+  const weekly = everyOk && n === 1 && unit === 'weeks';
+  const anchorOk = weekly || Boolean(anchor);
+  // Not weekly: the weekday follows the first meeting date (Mon = 0).
+  const effWeekday = weekly || !anchor ? Number(weekday) : (new Date(`${anchor}T00:00:00Z`).getUTCDay() + 6) % 7;
+  const dirty = cfg && (effWeekday !== cfg.weekday || time !== cfg.time || mins !== cfg.reminder_minutes || n !== cfg.every || unit !== cfg.unit || dm !== (cfg.dm_reminders !== false) || (!weekly && anchor !== (cfg.anchor ?? '')));
   const saveWeekly = async () => {
     setBusy('weekly');
     try {
-      const v = await api('/meeting/settings', { method: 'PUT', body: JSON.stringify({ weekday: Number(weekday), time, reminder_minutes: mins, timezone: cfg?.timezone }) });
-      setCfg({ ...cfg, ...v, weekday: Number(weekday), time, reminder_minutes: mins });
-      notify.success('Weekly meeting saved.');
+      await api('/meeting/settings', { method: 'PUT', body: JSON.stringify({ weekday: effWeekday, time, reminder_minutes: mins, timezone: cfg?.timezone, every: n, unit, dm_reminders: dm, ...(weekly ? {} : { anchor }) }) });
+      notify.success('Meeting schedule saved.');
+      await loadSettings();
     } catch (e: any) { fail(e); } finally { setBusy(''); }
+  };
+  const skip = async () => {
+    if (!skipping) return;
+    setBusy('skip');
+    try {
+      await api('/meeting/skip', { method: 'POST', body: JSON.stringify({ date: skipping, notify: skipDm }) });
+      notify.success(`Meeting on ${skipping} skipped.`);
+      setSkipping(undefined); setSkipDm(false);
+      await loadSettings();
+    } catch (e: any) { fail(e); } finally { setBusy(''); }
+  };
+  const unskip = async (date: string) => {
+    setBusy(`unskip-${date}`);
+    try { await api(`/meeting/skip/${date}`, { method: 'DELETE' }); await loadSettings(); } catch (e: any) { fail(e); } finally { setBusy(''); }
   };
 
   const create = async () => {
@@ -103,20 +131,45 @@ export function MeetingCard() {
     } catch (e: any) { fail(e); } finally { setBusy(''); }
   };
 
-  const instant = useMemo(() => time ? meetingInstant(Number(weekday), time, cfg?.timezone || 'Africa/Johannesburg') : undefined, [weekday, time, cfg?.timezone]);
+  const instant = useMemo(() => time ? meetingInstant(effWeekday, time, cfg?.timezone || 'Africa/Johannesburg') : undefined, [effWeekday, time, cfg?.timezone]);
 
   return <>
   <Paper p="lg" radius="md">
     <Stack gap="md">
       <Eyebrow>Meetings</Eyebrow>
       <Group gap="xs" align="flex-end">
-        <Select label="Weekday" value={weekday} onChange={setWeekday} options={DAYS} w={160} />
+        <NumberInput label="Every" min={1} max={365} allowDecimal={false} w={90} value={every} onChange={setEvery} />
+        <Select label="Unit" value={unit} onChange={setUnit} options={UNITS} w={110} />
+        {weekly
+          ? <Select label="Weekday" value={weekday} onChange={setWeekday} options={DAYS} w={160} />
+          : <TextInput label="First meeting" type="date" value={anchor} onChange={e => setAnchor(e.currentTarget.value)} w={170} />}
         <TextInput label="Time" type="time" value={time} onChange={e => setTime(e.currentTarget.value)} w={120} />
         <NumberInput label="Remind (minutes before)" min={5} max={1440} allowDecimal={false} w={190} value={minutes} onChange={setMinutes} />
-        <Button color="ember" loading={busy === 'weekly'} disabled={!dirty || !time || !minsOk} onClick={saveWeekly}>Save</Button>
+        <Button color="ember" loading={busy === 'weekly'} disabled={!dirty || !time || !minsOk || !everyOk || !anchorOk} onClick={saveWeekly}>Save</Button>
       </Group>
+      <Switch label="DM reminders" description="Off: the bot sends no reminder DMs for the meeting." checked={dm} onChange={e => setDm(e.currentTarget.checked)} />
       {instant && <Text size="sm">Your time: <b>{formatMeetingTime(instant, LOCAL_TZ)}</b> ({LOCAL_TZ})</Text>}
       {instant && <TimezoneChart instant={instant} />}
+
+      {upcoming.length > 0 && <Table>
+        <Table.Thead><Table.Tr><Table.Th>Upcoming meetings</Table.Th><Table.Th /></Table.Tr></Table.Thead>
+        <Table.Tbody>{upcoming.map((u: Row) => <Table.Tr key={u.date} opacity={u.skipped ? 0.6 : 1}>
+          <Table.Td>{u.date} {u.skipped && <Badge size="xs" variant="light" color="gray">skipped</Badge>}</Table.Td>
+          <Table.Td>{u.skipped
+            ? <Button size="xs" variant="default" loading={busy === `unskip-${u.date}`} onClick={() => unskip(u.date)}>Unskip</Button>
+            : <Button size="xs" variant="default" onClick={() => { setSkipDm(false); setSkipping(u.date); }}>Skip</Button>}</Table.Td>
+        </Table.Tr>)}</Table.Tbody>
+      </Table>}
+      <Modal opened={Boolean(skipping)} onClose={() => setSkipping(undefined)} title={`Skip the meeting on ${skipping}?`}>
+        <Stack gap="md">
+          <Text size="sm">No reminder is sent and forms stay closed for that day. Unskip any time.</Text>
+          <Checkbox label="Send a DM to everyone about this skip?" checked={skipDm} onChange={e => setSkipDm(e.currentTarget.checked)} />
+          <Group justify="flex-end" gap="xs">
+            <Button variant="default" onClick={() => setSkipping(undefined)}>Cancel</Button>
+            <Button color="ember" loading={busy === 'skip'} onClick={skip}>Skip meeting</Button>
+          </Group>
+        </Stack>
+      </Modal>
 
       <Divider />
       <Eyebrow>Test DM</Eyebrow>

@@ -78,6 +78,7 @@ class BotConfig:
     steam_unlink_log_channel_id: int
     announcement_channel_id: int | None
     officer_announcement_channel_id: int | None
+    changelog_channel_id: int | None
     scanner_alert_channel_id: int | None
     territory_alert_channel_id: int | None
     payout_alert_channel_id: int | None
@@ -115,6 +116,7 @@ config = BotConfig(
     steam_unlink_log_channel_id=optional_int_env("STEAM_UNLINK_LOG_CHANNEL_ID") or 1556268762431229993,
     announcement_channel_id=optional_int_env("ANNOUNCEMENT_CHANNEL_ID"),
     officer_announcement_channel_id=optional_int_env("OFFICER_ANNOUNCEMENT_CHANNEL_ID"),
+    changelog_channel_id=optional_int_env("CHANGELOG_CHANNEL_ID"),
     scanner_alert_channel_id=optional_int_env("SCANNER_ALERT_CHANNEL_ID") or 1520162455982968993,
     territory_alert_channel_id=optional_int_env("TERRITORY_ALERT_CHANNEL_ID") or 1554182782714904636,
     payout_alert_channel_id=optional_int_env("PAYOUT_ALERT_CHANNEL_ID") or 1516016435850252291,
@@ -1067,6 +1069,16 @@ async def process_platform_actions() -> None:
                 sent, failed = await dm_all([m for m in found.values() if m and not m.bot], text)
                 await bot_sync.finish_action(action["id"], result={"sent": sent, "failed": failed})
                 continue
+            if action["action"] == "meeting_skip_dm":
+                # Staff ticked "DM everyone" when skipping a meeting; same audience as the reminders.
+                role = guild.get_role(config.meeting_reminder_role_id) if config.meeting_reminder_role_id else None
+                if role is None:
+                    raise RuntimeError("Meeting reminder role not found")
+                unix = int(datetime.fromisoformat(action["payload"]["meeting"]).timestamp())
+                text = f"🔥 **Meeting skipped**\nThe meeting that was planned for <t:{unix}:F> will not take place. See you at the next one!"
+                sent, failed = await dm_all([m for m in role.members if not m.bot], text)
+                await bot_sync.finish_action(action["id"], result={"sent": sent, "failed": failed})
+                continue
             if action["action"] == "base_update":
                 await handle_base_update(guild, actor, action)
                 await bot_sync.finish_action(action["id"])
@@ -1322,6 +1334,14 @@ def game_alert_embed(alert: dict) -> discord.Embed:
     return embed
 
 
+def group_game_alerts(alerts: list[dict], channel_for) -> list[tuple]:
+    """One message per channel and minute: [(channel_id, [alert, ...]), ...], at most 10 embeds (Discord's cap) each."""
+    groups: dict[tuple, list[dict]] = {}
+    for alert in alerts:
+        groups.setdefault((channel_for(alert["kind"]), alert["created_at"].replace(second=0, microsecond=0)), []).append(alert)
+    return [(key[0], items[i:i + 10]) for key, items in groups.items() for i in range(0, len(items), 10)]
+
+
 @tasks.loop(seconds=2)
 async def deliver_game_alerts() -> None:
     """Post member-reported game alerts; the API already merged duplicates, so each event posts once."""
@@ -1331,22 +1351,23 @@ async def deliver_game_alerts() -> None:
     if guild is None:
         return
     from backend.app.game_alerts import CHANNEL_FIELDS
-    for alert in await bot_sync.pending_game_alerts():
-        channel_id = getattr(config, CHANNEL_FIELDS[alert["kind"]])
+    for channel_id, group in group_game_alerts(await bot_sync.pending_game_alerts(), lambda kind: getattr(config, CHANNEL_FIELDS[kind])):
         try:
             if not channel_id:
-                raise RuntimeError(f"No Discord channel is set for {alert['kind']} alerts (Command Center → Settings)")
+                raise RuntimeError(f"No Discord channel is set for {group[0]['kind']} alerts (Command Center → Settings)")
             channel = await get_messageable_channel(guild, channel_id)
-            role = config.defender_role_id if alert["kind"] in GAME_ALERT_PINGS else None
+            role = config.defender_role_id if any(a["kind"] in GAME_ALERT_PINGS for a in group) else None
             message = await channel.send(
                 content=f"<@&{role}>" if role else None,
-                embed=game_alert_embed(alert),
+                embeds=[game_alert_embed(a) for a in group],
                 allowed_mentions=discord.AllowedMentions(everyone=False, users=False, roles=[discord.Object(role)] if role else False),
             )
-            await bot_sync.finish_game_alert(alert["id"], channel_id, message.id)
+            for alert in group:
+                await bot_sync.finish_game_alert(alert["id"], channel_id, message.id)
         except Exception as exc:
-            logger.exception("Failed to post game alert %s", alert["id"])
-            await bot_sync.finish_game_alert(alert["id"], error=str(exc)[:1000])
+            logger.exception("Failed to post game alerts %s", [a["id"] for a in group])
+            for alert in group:
+                await bot_sync.finish_game_alert(alert["id"], error=str(exc)[:1000])
     await deliver_payout_reports(guild)
 
 
@@ -1434,6 +1455,8 @@ async def send_meeting_reminders() -> None:
         return  # e.g. a local test bot in the real server must not DM everyone
     from backend.app import meetings
     cfg = await bot_sync.meeting_config()
+    if cfg.get("dm_reminders") is False:
+        return  # staff turned reminder DMs off (weekly and custom meetings)
     guild = bot.get_guild(config.guild_id)
     role = guild.get_role(config.meeting_reminder_role_id) if guild else None
     if role is None:
@@ -1558,6 +1581,25 @@ async def before_expire_temp_party_roles() -> None:
     await bot.wait_until_ready()
 
 
+changelog_announced = False
+
+
+async def announce_changelog() -> None:
+    """Once per start: post release notes not yet in Discord. Never blocks startup."""
+    global changelog_announced
+    if changelog_announced or not bot_sync or not config.guild_id:
+        return
+    changelog_announced = True
+    try:
+        from backend.app import changelog
+        apply_channel_overrides(await bot_sync.channel_overrides())  # the website's channel choice, not only the .env default
+        channel_id = config.changelog_channel_id or config.officer_announcement_channel_id
+        channel = await get_messageable_channel(bot.get_guild(config.guild_id), channel_id) if channel_id else None
+        await changelog.announce(channel.send if channel else None, channel_id)
+    except Exception:
+        logger.exception("Could not post the changelog")
+
+
 @bot.event
 async def on_ready() -> None:
     global loa_view_registered
@@ -1580,6 +1622,7 @@ async def on_ready() -> None:
     if not refresh_channel_settings.is_running():
         refresh_channel_settings.start()
     await publish_channels()
+    await announce_changelog()
 
     if config.guild_id:
         live_guild = bot.get_guild(config.guild_id)

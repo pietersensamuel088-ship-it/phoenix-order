@@ -8,7 +8,7 @@ import { ATTENDANCE_LABEL, Answer, STATUS_COLOR, meetingLabel } from './meeting-
 
 const opts = (o: Record<string, string>) => [{ value: '', label: 'All' }, ...Object.entries(o).map(([value, label]) => ({ value, label }))];
 const TYPES = opts({ weekly: 'Weekly', custom: 'Custom' });
-const STATUSES = opts({ past: 'Past', upcoming: 'Upcoming' });
+const STATUSES = opts({ past: 'Past', upcoming: 'Upcoming', skipped: 'Skipped' });
 const ATTENDANCES = opts(ATTENDANCE_LABEL);
 const FORM_STATUSES = opts({ pending: 'Pending', approved: 'Approved', rejected: 'Declined' });
 const EMPTY = { date_from: '', date_to: '', type: '', status: '', attendance: '', member_id: '', form_status: '' };
@@ -32,7 +32,7 @@ function Detail({ id, close }: { id?: string; close: () => void }) {
     {!data ? <Loader size="sm" /> : <Stack gap="md">
       <Group gap="xs">
         <Badge variant="light" color={m.type === 'weekly' ? 'gray' : 'ember'}>{m.type}</Badge>
-        <Badge variant="light" color={m.status === 'past' ? 'gray' : 'teal'}>{m.status}</Badge>
+        <Badge variant="light" color={m.status === 'past' || m.status === 'skipped' ? 'gray' : 'teal'}>{m.status}</Badge>
         {m.audience && <Badge variant="light">{m.audience}</Badge>}
       </Group>
       <Paper p="md" radius="md">
@@ -115,7 +115,7 @@ export function MeetingsHistoryPage() {
           <Table.Tbody>{rows.map(m => <Table.Tr key={m.id}>
             <Table.Td>{when(m)}{m.title && <Text size="xs" c="dimmed">{m.title}</Text>}</Table.Td>
             <Table.Td><Badge variant="light" color={m.type === 'weekly' ? 'gray' : 'ember'}>{m.type}</Badge></Table.Td>
-            <Table.Td><Badge variant="light" color={m.status === 'past' ? 'gray' : 'teal'}>{m.status}</Badge></Table.Td>
+            <Table.Td><Badge variant="light" color={m.status === 'past' || m.status === 'skipped' ? 'gray' : 'teal'}>{m.status}</Badge></Table.Td>
             <Table.Td>{m.attendance_count}/{m.total_count}</Table.Td>
             <Table.Td>{m.maybe_count}</Table.Td>
             <Table.Td>{m.no_count}</Table.Td>

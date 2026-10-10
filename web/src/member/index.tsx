@@ -95,6 +95,8 @@ export function MemberPanel({ path }: { path: string }) {
   }, []);
 
   useEffect(() => { loadMe(); }, [loadMe]);
+  const [version, setVersion] = useState('');
+  useEffect(() => { api('/version').then((v: Row) => setVersion(v.version)).catch(() => {}); }, []);
   useEffect(() => {
     document.title = `${current?.label || 'Not found'} · Member Panel · Phoenix Order`;
   }, [current]);
@@ -225,6 +227,7 @@ export function MemberPanel({ path }: { path: string }) {
             </Box>
           </Group>
           <NavLink component="a" href="/" label="Return to public site" leftSection={<LuArrowLeft />} />
+          {version && <Text size="xs" c="dimmed" ta="center" mt="xs">v{version}</Text>}
         </AppShell.Section>
       </AppShell.Navbar>
 

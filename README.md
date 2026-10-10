@@ -327,7 +327,8 @@ Every push to the `production` branch redeploys the website and the bot. The wor
    - checks the public site through Cloudflare (`PUBLIC_APP_URL/api/health`), so a dead tunnel fails the deploy.
 
    The Cloudflare tunnel (`cloudflared`) is never recreated by a deploy, only started if it is stopped. Keep `CLOUDFLARE_TUNNEL_TOKEN` in the server's `.env`; if you change it, apply it with `docker compose up -d --force-recreate cloudflared`.
-4. Follow the run in the repository's **Actions** tab. A failed deploy shows the API, bot and web logs.
+4. Every release bumps `VERSION` and adds `changelog/<version>.md` in monkey language (emoji, short steps, Discord markdown). When the bot starts it posts each changelog entry not yet posted, oldest first, once, to the **Changelog** channel (Settings; falls back to Officer announcements). The bot needs Send Messages and Embed Links there. A test fails if `VERSION` has no matching changelog file.
+5. Follow the run in the repository's **Actions** tab. A failed deploy shows the API, bot and web logs.
 
 To redeploy without a code change, open **Actions → Deploy production → Run workflow**. To roll back, revert the change on `production`; the revert push deploys the previous code.
 

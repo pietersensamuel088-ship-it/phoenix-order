@@ -6,6 +6,7 @@ defaults (from the code / .env) and applies the overrides saved on the website.
 CHANNEL_SETTINGS: list[dict] = [
     {"key": "announcement_channel_id", "group": "Announcements", "label": "Announcements", "description": "Offered under “Post to” when publishing announcements and meeting notes."},
     {"key": "officer_announcement_channel_id", "group": "Announcements", "label": "Officer announcements", "description": "Offered under “Post to” for staff-only announcements."},
+    {"key": "changelog_channel_id", "group": "Operations", "label": "Changelog", "description": "Release notes, posted once per version when the bot starts. Falls back to Officer announcements. The bot needs Send Messages and Embed Links here."},
     {"key": "welcome_channel_id", "group": "Community", "label": "Welcome", "description": "Welcome message for new members."},
     {"key": "rules_channel_id", "group": "Community", "label": "Rules", "description": "Linked from the welcome message."},
     {"key": "application_channel_id", "group": "Community", "label": "Applications", "description": "Linked from the welcome message."},

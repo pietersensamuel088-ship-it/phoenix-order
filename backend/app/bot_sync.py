@@ -3,7 +3,7 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from sqlalchemy import func, select, text, update
 from .db import SessionLocal
-from .game_alerts import CHANNEL_FIELDS
+from .game_alerts import CHANNEL_FIELDS, GAME_ALERT_MAX_AGE
 from .permissions import granted_by_discord, rank_number, rank_position
 from .models import Announcement, ActionStatus, AuditLog, Blacklist, CustomMeeting, DiscordRole, GameAlert, Loa, ManagedAction, Member, PayoutPayment, PayoutRound, Rank, Setting, TempPartyGrant, Wheel
 
@@ -395,7 +395,7 @@ async def save_announcement_post(announcement_id: int, channel_key: str, channel
 async def pending_game_alerts() -> list[dict]:
     """Alerts members reported that are not in Discord yet. Stale ones are skipped: a late alarm is noise."""
     async with SessionLocal() as db:
-        fresh = datetime.now(timezone.utc) - timedelta(minutes=10)
+        fresh = datetime.now(timezone.utc) - GAME_ALERT_MAX_AGE
         rows = (await db.scalars(select(GameAlert).where(GameAlert.kind.in_(list(CHANNEL_FIELDS)), GameAlert.posted_at.is_(None), GameAlert.attempts < 3, GameAlert.created_at >= fresh)
                                  .order_by(GameAlert.id).with_for_update(skip_locked=True).limit(20))).all()
         result = []

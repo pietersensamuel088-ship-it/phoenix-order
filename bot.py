@@ -78,6 +78,7 @@ class BotConfig:
     steam_unlink_log_channel_id: int
     announcement_channel_id: int | None
     officer_announcement_channel_id: int | None
+    changelog_channel_id: int | None
     scanner_alert_channel_id: int | None
     territory_alert_channel_id: int | None
     payout_alert_channel_id: int | None
@@ -115,6 +116,7 @@ config = BotConfig(
     steam_unlink_log_channel_id=optional_int_env("STEAM_UNLINK_LOG_CHANNEL_ID") or 1556268762431229993,
     announcement_channel_id=optional_int_env("ANNOUNCEMENT_CHANNEL_ID"),
     officer_announcement_channel_id=optional_int_env("OFFICER_ANNOUNCEMENT_CHANNEL_ID"),
+    changelog_channel_id=optional_int_env("CHANGELOG_CHANNEL_ID"),
     scanner_alert_channel_id=optional_int_env("SCANNER_ALERT_CHANNEL_ID") or 1520162455982968993,
     territory_alert_channel_id=optional_int_env("TERRITORY_ALERT_CHANNEL_ID") or 1554182782714904636,
     payout_alert_channel_id=optional_int_env("PAYOUT_ALERT_CHANNEL_ID") or 1516016435850252291,
@@ -1558,6 +1560,25 @@ async def before_expire_temp_party_roles() -> None:
     await bot.wait_until_ready()
 
 
+changelog_announced = False
+
+
+async def announce_changelog() -> None:
+    """Once per start: post release notes not yet in Discord. Never blocks startup."""
+    global changelog_announced
+    if changelog_announced or not bot_sync or not config.guild_id:
+        return
+    changelog_announced = True
+    try:
+        from backend.app import changelog
+        apply_channel_overrides(await bot_sync.channel_overrides())  # the website's channel choice, not only the .env default
+        channel_id = config.changelog_channel_id or config.officer_announcement_channel_id
+        channel = await get_messageable_channel(bot.get_guild(config.guild_id), channel_id) if channel_id else None
+        await changelog.announce(channel.send if channel else None, channel_id)
+    except Exception:
+        logger.exception("Could not post the changelog")
+
+
 @bot.event
 async def on_ready() -> None:
     global loa_view_registered
@@ -1580,6 +1601,7 @@ async def on_ready() -> None:
     if not refresh_channel_settings.is_running():
         refresh_channel_settings.start()
     await publish_channels()
+    await announce_changelog()
 
     if config.guild_id:
         live_guild = bot.get_guild(config.guild_id)

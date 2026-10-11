@@ -1,7 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActionIcon, Anchor, Avatar, Badge, Box, Button, Container, CopyButton,
-  Group, Paper, SimpleGrid, Stack, Switch,
+  Group, Loader, Paper, SimpleGrid, Stack, Switch,
   Text, TextInput,
 } from '@mantine/core';
 import {
@@ -93,6 +93,52 @@ export function PunishmentCalculatorTab() {
 
   const steamValidation = useMemo(() => validateSteamInput(steamInput), [steamInput]);
 
+  // Automatically fetch Steam profile data whenever a valid SteamID32 or SteamID64 is entered
+  useEffect(() => {
+    if (!steamValidation.valid) {
+      setResolvedPlayer(null);
+      setLookupLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setLookupLoading(true);
+    setLookupError(null);
+
+    const timer = setTimeout(async () => {
+      try {
+        const data = await api('/mutiny/steam/lookup', {
+          method: 'POST',
+          body: JSON.stringify({ steam: steamInput.trim() }),
+        });
+        if (!cancelled) {
+          setResolvedPlayer({
+            steam_id64: data.steam_id64,
+            steam_id32: data.steam_id32 || steamValidation.steamId32,
+            persona_name: data.persona_name,
+            avatar_url: data.avatar_url,
+            profile_url: data.profile_url,
+          });
+          setLookupError(null);
+        }
+      } catch (err: any) {
+        if (!cancelled) {
+          setLookupError(err.message || 'Could not resolve Steam profile.');
+          setResolvedPlayer(null);
+        }
+      } finally {
+        if (!cancelled) {
+          setLookupLoading(false);
+        }
+      }
+    }, 300);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [steamInput, steamValidation.valid, steamValidation.steamId32]);
+
   const selectedRule = useMemo(
     () => PUNISHMENT_RULES.find(r => r.id === selectedRuleId) || PUNISHMENT_RULES[0],
     [selectedRuleId]
@@ -112,36 +158,6 @@ export function PunishmentCalculatorTab() {
     setSteamInput('');
     setResolvedPlayer(null);
     setLookupError(null);
-  };
-
-  const handleLookupSteam = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    if (!steamValidation.valid) {
-      setLookupError(steamValidation.error || 'Invalid Steam ID.');
-      setResolvedPlayer(null);
-      return;
-    }
-
-    setLookupLoading(true);
-    setLookupError(null);
-    try {
-      const data = await api('/mutiny/steam/lookup', {
-        method: 'POST',
-        body: JSON.stringify({ steam: steamInput.trim() }),
-      });
-      setResolvedPlayer({
-        steam_id64: data.steam_id64,
-        steam_id32: data.steam_id32 || steamValidation.steamId32,
-        persona_name: data.persona_name,
-        avatar_url: data.avatar_url,
-        profile_url: data.profile_url,
-      });
-    } catch (err: any) {
-      setLookupError(err.message || 'Could not resolve Steam profile.');
-      setResolvedPlayer(null);
-    } finally {
-      setLookupLoading(false);
-    }
   };
 
   const filteredRules = useMemo(() => {
@@ -179,17 +195,23 @@ export function PunishmentCalculatorTab() {
 
     const requiresSlt = Boolean(finalStep.requiresSlt || rawStep.requiresSlt);
 
-    // Target SteamID for the command (prevent ambiguous player identification by using validated SteamID)
-    const targetSteamId = resolvedPlayer?.steam_id64
-      || (steamValidation.valid ? steamValidation.normalizedId : '<SteamID>');
+    // Target SteamID for the command (uses whatever valid SteamID the staff entered or resolved SteamID64)
+    const targetSteamId = steamValidation.valid
+      ? steamInput.trim()
+      : resolvedPlayer?.steam_id64 || '<SteamID>';
 
-    // 1. Warning Command Format:
-    // !warn (SteamID) (Penalty Points) (Rule) (Offence) (Punishment)
-    const warnCommand = `!warn ${targetSteamId} ${selectedRule.points} ${selectedRule.shortName} ${finalStep.label} ${finalPunishmentText}`;
+    const stackSuffix = selectedRule.stackable && effectiveStack > 1 ? ` x${effectiveStack}` : '';
+    const ltapSuffix = isLtap ? ' + LTAP' : '';
+    const ruleLabel = `${selectedRule.shortName}${stackSuffix}${ltapSuffix}`;
 
-    // 3. Warning Description Format:
-    // Rule | [Offence] [Punishment]  e.g. RDM | [2nd] [30m Dmgban/Weapon Blacklist]
-    const warnDescription = `${selectedRule.shortName} | [${finalStep.label}] [${finalPunishmentText}]`;
+    // Warning Description Format:
+    // Rule | [Offence] [Punishment] -> e.g. RDM | [1st] [Warn Player] or RDM | [2nd] [30m Dmgban/Weapon Blacklist]
+    const warnDescription = `${ruleLabel} | [${finalStep.label}] [${finalPunishmentText}]`;
+
+    // Warning Command Format with point count and [ ] / | brackets:
+    // !warn (SteamID) (Points) (Rule) | [(Offence)] [(Punishment)]
+    // e.g. !warn 76561198000000000 1 RDM | [1st] [Warn Player]
+    const warnCommand = `!warn ${targetSteamId} ${selectedRule.points} ${warnDescription}`;
 
     return {
       effectiveStack,
@@ -205,7 +227,7 @@ export function PunishmentCalculatorTab() {
       warnDescription,
       suggestMassRule: selectedRule.stackable && effectiveStack >= 5 && selectedRule.massEquivalentId,
     };
-  }, [selectedRule, priorWarnings, stackCount, isLtap, resolvedPlayer, steamValidation]);
+  }, [selectedRule, priorWarnings, stackCount, isLtap, resolvedPlayer, steamValidation, steamInput]);
 
   return (
     <Container size="lg" py="xl">
@@ -217,7 +239,7 @@ export function PunishmentCalculatorTab() {
               Punishment Calculator &amp; Warning Generator
             </Text>
             <Text size="sm" c="dimmed">
-              Prepares the exact <Text span ff="monospace" c="orange.3">!warn</Text> command and warning description for you to copy and paste into Garry&apos;s Mod chat.
+              Paste a SteamID to auto-fetch player info and generate the exact <Text span ff="monospace" c="orange.3">!warn</Text> command.
             </Text>
           </Box>
 
@@ -233,7 +255,7 @@ export function PunishmentCalculatorTab() {
           </Button>
         </Group>
 
-        {/* STEP 1: Target Player SteamID32 / SteamID64 Verification */}
+        {/* STEP 1: Target Player SteamID32 / SteamID64 Auto-Fetch */}
         <Paper
           p="xl"
           radius="lg"
@@ -248,66 +270,53 @@ export function PunishmentCalculatorTab() {
               <Group gap="xs">
                 <LuGamepad2 size={18} color="#ff6826" />
                 <Text fw={700} size="md" c="white">
-                  1. Target Player Identification (SteamID32 or SteamID64)
+                  1. Player SteamID (Auto-Fetches Profile)
                 </Text>
               </Group>
-              {steamInput.trim() && (
-                <Badge
-                  color={steamValidation.valid ? 'teal' : 'red'}
-                  variant="light"
-                  radius="xl"
-                >
-                  {steamValidation.valid ? 'Valid SteamID Format' : 'Invalid SteamID'}
-                </Badge>
-              )}
+              <Group gap="xs">
+                {lookupLoading && <Loader size="xs" color="orange" />}
+                {steamInput.trim() && (
+                  <Badge
+                    color={steamValidation.valid ? 'teal' : 'red'}
+                    variant="light"
+                    radius="xl"
+                  >
+                    {steamValidation.valid ? 'Valid SteamID' : 'Invalid SteamID'}
+                  </Badge>
+                )}
+              </Group>
             </Group>
 
-            <form onSubmit={handleLookupSteam}>
-              <Group gap="sm" align="flex-start" wrap="wrap">
-                <TextInput
-                  style={{ flex: 1, minWidth: 260 }}
-                  placeholder="Enter SteamID32 (STEAM_0:1:12345678) or SteamID64 (76561198000000000)…"
-                  value={steamInput}
-                  onChange={e => {
-                    setSteamInput(e.currentTarget.value);
-                    setLookupError(null);
-                    if (resolvedPlayer) setResolvedPlayer(null);
-                  }}
-                  error={steamInput.trim() && !steamValidation.valid ? steamValidation.error : lookupError}
-                  rightSection={
-                    steamInput ? (
-                      <ActionIcon
-                        size="xs"
-                        variant="subtle"
-                        color="gray"
-                        onClick={() => {
-                          setSteamInput('');
-                          setResolvedPlayer(null);
-                          setLookupError(null);
-                        }}
-                        aria-label="Clear SteamID"
-                      >
-                        <LuX size={14} />
-                      </ActionIcon>
-                    ) : undefined
-                  }
-                  radius="xl"
-                  size="md"
-                />
-                <Button
-                  type="submit"
-                  radius="xl"
-                  size="md"
-                  loading={lookupLoading}
-                  disabled={!steamValidation.valid}
-                  variant="gradient"
-                  gradient={{ from: '#f04418', to: '#ff912d', deg: 110 }}
-                  leftSection={<LuUserCheck size={16} />}
-                >
-                  Lookup Steam Profile
-                </Button>
-              </Group>
-            </form>
+            <TextInput
+              placeholder="Paste SteamID32 (STEAM_0:1:12345678) or SteamID64 (76561198000000000) — auto-fetches player…"
+              value={steamInput}
+              onChange={e => {
+                setSteamInput(e.currentTarget.value);
+                setLookupError(null);
+              }}
+              error={steamInput.trim() && !steamValidation.valid ? steamValidation.error : lookupError}
+              rightSection={
+                lookupLoading ? (
+                  <Loader size="xs" color="orange" />
+                ) : steamInput ? (
+                  <ActionIcon
+                    size="xs"
+                    variant="subtle"
+                    color="gray"
+                    onClick={() => {
+                      setSteamInput('');
+                      setResolvedPlayer(null);
+                      setLookupError(null);
+                    }}
+                    aria-label="Clear SteamID"
+                  >
+                    <LuX size={14} />
+                  </ActionIcon>
+                ) : undefined
+              }
+              radius="xl"
+              size="md"
+            />
 
             {/* Resolved Steam Profile Card */}
             {resolvedPlayer && (
@@ -334,7 +343,7 @@ export function PunishmentCalculatorTab() {
                           {resolvedPlayer.persona_name || 'Verified Steam Account'}
                         </Text>
                         <Badge color="teal" size="xs" radius="xl">
-                          Verified
+                          Steam Verified
                         </Badge>
                       </Group>
                       <Group gap="md" mt={2} wrap="wrap">
@@ -362,7 +371,7 @@ export function PunishmentCalculatorTab() {
                       variant="default"
                       rightSection={<LuExternalLink size={13} />}
                     >
-                      Steam Profile
+                      Open Steam Profile
                     </Button>
                   </Anchor>
                 </Group>
@@ -490,7 +499,7 @@ export function PunishmentCalculatorTab() {
                   </Badge>
                 </Group>
                 <Text size="xs" c="dimmed" mb="md">
-                  Select active warnings on record (0 prior = 1st Offence, 1 prior = 2nd Offence, etc.)
+                  Select active warnings on record (0 prior = [1st], 1 prior = [2nd], etc.)
                 </Text>
 
                 <SimpleGrid cols={5} spacing="xs">
@@ -655,7 +664,7 @@ export function PunishmentCalculatorTab() {
                     variant="gradient"
                     gradient={{ from: '#f04418', to: '#ff912d', deg: 110 }}
                   >
-                    {calc.finalStep.label} Offence
+                    [{calc.finalStep.label}]
                   </Badge>
                   <Badge color="orange" variant="light" radius="xl" size="lg">
                     {selectedRule.points} {selectedRule.points === 1 ? 'Point' : 'Points'}
@@ -694,7 +703,7 @@ export function PunishmentCalculatorTab() {
 
                 {calc.isAutoEscalated && (
                   <Text size="xs" c="orange.3" mt={6}>
-                    ↗ Escalated automatically from {calc.rawStep.label} to {calc.finalStep.label} Offence.
+                    ↗ Escalated automatically from [{calc.rawStep.label}] to [{calc.finalStep.label}].
                   </Text>
                 )}
               </Box>
@@ -730,11 +739,11 @@ export function PunishmentCalculatorTab() {
                 <Stack gap="xs">
                   <Group justify="space-between" align="center">
                     <Text size="xs" c="orange.4" fw={700}>
-                      Prepared Warning Command (Paste in GMod Chat)
+                      Prepared !warn Command (With Points &amp; Brackets)
                     </Text>
                     {!steamValidation.valid && (
                       <Text size="11px" c="yellow.4">
-                        Enter valid SteamID above
+                        Paste SteamID in Step 1
                       </Text>
                     )}
                   </Group>
@@ -764,7 +773,7 @@ export function PunishmentCalculatorTab() {
                         leftSection={copied ? <LuCheck size={15} /> : <LuCopy size={15} />}
                         onClick={copy}
                       >
-                        {copied ? 'Command Copied to Clipboard' : 'Copy Command'}
+                        {copied ? 'Command Copied!' : 'Copy Command'}
                       </Button>
                     )}
                   </CopyButton>
@@ -782,7 +791,7 @@ export function PunishmentCalculatorTab() {
               >
                 <Stack gap="xs">
                   <Text size="xs" c="gray.3" fw={700}>
-                    Warning Description (For Warning Menu)
+                    Warning Description (Rule | [Offence] [Punishment])
                   </Text>
 
                   <TextInput
@@ -810,7 +819,7 @@ export function PunishmentCalculatorTab() {
                         leftSection={copied ? <LuCheck size={15} /> : <LuCopy size={15} />}
                         onClick={copy}
                       >
-                        {copied ? 'Description Copied to Clipboard' : 'Copy Description'}
+                        {copied ? 'Description Copied!' : 'Copy Description'}
                       </Button>
                     )}
                   </CopyButton>
@@ -873,7 +882,7 @@ export function PunishmentCalculatorTab() {
                       color={isCurrent ? 'orange' : step.requiresSlt ? 'red' : 'gray'}
                       variant={isCurrent ? 'filled' : 'light'}
                     >
-                      {step.label}
+                      [{step.label}]
                     </Badge>
                     {step.requiresSlt && (
                       <Text size="10px" c="red.4" fw={700}>

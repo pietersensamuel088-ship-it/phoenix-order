@@ -7,17 +7,17 @@ import { useDisclosure } from '@mantine/hooks';
 import {
   LuArrowLeft, LuLock, LuLogOut, LuShieldAlert, LuShieldCheck,
 } from 'react-icons/lu';
-import { api } from '../lib/api';
-import { navigate } from '../app/router';
-import { startDiscordLogin } from '../lib/session';
-import { BRAND_GRADIENT } from '../app/theme';
-import { MUTINY_NAV_ITEMS, MUTINY_PATH, MutinyMe, MutinyNavItem } from './shared';
-import { WelcomeTab } from './welcome';
-import { DetailsTab } from './details';
-import { PunishmentCalculatorTab } from './punishment-calculator';
-import { StaffHandbookTab } from './staff-handbook';
-import { ServerRulesTab } from './server-rules';
-import { StaffTrainingTab } from './staff-training';
+import { api } from '../../lib/api';
+import { navigate } from '../../app/router';
+import { startDiscordLogin } from '../../lib/session';
+import { BRAND_GRADIENT } from '../../app/theme';
+import { MUTINY_NAV_ITEMS, MUTINY_PATH, MutinyMe, MutinyNavItem } from '../../components/mutiny/shared';
+import { WelcomeTab } from '../../components/mutiny/welcome';
+import { DetailsTab } from '../../components/mutiny/details';
+import { PunishmentCalculatorTab } from '../../components/mutiny/punishment-calculator';
+import { StaffHandbookTab } from '../../components/mutiny/staff-handbook';
+import { ServerRulesTab } from '../../components/mutiny/server-rules';
+import { StaffTrainingTab } from '../../components/mutiny/staff-training';
 
 function AccessDenied({ error }: { error?: string }) {
   const [busy, setBusy] = useState(false);

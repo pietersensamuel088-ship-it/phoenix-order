@@ -16,7 +16,7 @@ import {
   TRAINING_SECTIONS,
   TrainingChecklistItem,
   TrainingSection,
-} from './training-data';
+} from './data/training-data';
 
 type ActiveViewId =
   | 'interview-prep'

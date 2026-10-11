@@ -7,7 +7,7 @@ import {
   LuScrollText, LuShieldCheck, LuUserRound,
 } from 'react-icons/lu';
 import { MutinyMe } from './shared';
-import { BRAND_GRADIENT } from '../app/theme';
+import { BRAND_GRADIENT } from '../../app/theme';
 
 export function WelcomeTab({ me, onNavigate }: { me: MutinyMe; onNavigate: (slug: string) => void }) {
   const steamConnected = Boolean(me.steam?.steam_id64);

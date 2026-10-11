@@ -11,7 +11,7 @@ import {
   SERVER_RULE_SECTIONS,
   SERVER_RULES_META,
   ServerRuleItem,
-} from './rules-data';
+} from './data/rules-data';
 
 function RuleCard({ rule, query }: { rule: ServerRuleItem; query: string }) {
   const fullCitation = `Rule ${rule.number} (${rule.title}): ${rule.paragraphs.join(' ')}`;

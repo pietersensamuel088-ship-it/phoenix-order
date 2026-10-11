@@ -3,7 +3,7 @@ import { Anchor, Badge, Box, Button, Group, Image, Modal, Paper, Stack, Text, Te
 import { notify } from '../../app/ui';
 import { BRAND_GRADIENT } from '../../app/theme';
 import { Eyebrow } from '../common/blocks';
-import classes from '../../wheel.module.css';
+import classes from '../../styles/wheel.module.css';
 
 // A Wheel of Names style picker. The pointer sits on the right (angle 0); a
 // segment wins when it is under the pointer once the wheel stops.

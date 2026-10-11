@@ -9,7 +9,7 @@ import {
   LuExternalLink, LuGamepad2, LuLayers, LuRotateCcw, LuSearch,
   LuShieldAlert, LuTerminal, LuUserX, LuX,
 } from 'react-icons/lu';
-import { api } from '../lib/api';
+import { api } from '../../lib/api';
 import { MutinyMe } from './shared';
 import {
   computeLtapJailConversion,
@@ -17,7 +17,7 @@ import {
   PUNISHMENT_RULES,
   PunishmentRule,
   TRIAL_MODERATOR_COMMANDS,
-} from './punishment-data';
+} from './data/punishment-data';
 
 const STEAM_ID32_REGEX = /^STEAM_[0-5]:([01]):(\d+)$/i;
 const STEAM_ID64_REGEX = /^7656\d{13}$/;

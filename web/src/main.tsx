@@ -3,8 +3,8 @@ import { createRoot } from 'react-dom/client';
 import { Center, Loader } from '@mantine/core';
 import '@mantine/core/styles.css';
 import '@mantine/notifications/styles.css';
-import './style.css';
-import './phoenix.css';
+import './styles/style.css';
+import './styles/phoenix.css';
 import { AppProviders } from './app/ui';
 import { usePath } from './app/router';
 import { CC } from './components/command-center/nav';
@@ -19,7 +19,7 @@ import { GuideTrayFileLoadingPage } from './pages/guide-tray-file-loading';
 const CommandCenter = lazy(() => import('./pages/command-center').then(m => ({ default: m.CommandCenter })));
 const MemberPanel = lazy(() => import('./pages/member').then(m => ({ default: m.MemberPanel })));
 const WheelPage = lazy(() => import('./pages/giveaway').then(m => ({ default: m.WheelPage })));
-const MutinyStaffHub = lazy(() => import('./mutiny').then(m => ({ default: m.MutinyStaffHub })));
+const MutinyStaffHub = lazy(() => import('./pages/mutiny').then(m => ({ default: m.MutinyStaffHub })));
 
 function App() {
   const path = usePath();

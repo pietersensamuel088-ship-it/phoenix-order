@@ -8,7 +8,7 @@ import { BRAND_GRADIENT } from '../app/theme';
 import { Eyebrow } from '../components/common/blocks';
 import { startDiscordLogin } from '../lib/session';
 import { LuShieldCheck } from 'react-icons/lu';
-import classes from './public.module.css';
+import classes from '../styles/public.module.css';
 
 const PHOENIX_PATH =
   'M80 145c-9-24-8-42 0-60 8 18 9 36 0 60Zm0-60C54 71 38 53 30 25c24 9 41 22 50 43C89 47 106 34 130 25c-8 28-24 46-50 60';

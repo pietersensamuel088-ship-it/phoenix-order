@@ -8,10 +8,10 @@ import {
 } from 'react-icons/lu';
 import { FaDiscord } from 'react-icons/fa6';
 import { MUTINY_STAFF_HIERARCHY, MutinyMe } from './shared';
-import { api } from '../lib/api';
-import { notify } from '../app/ui';
-import { BRAND_GRADIENT } from '../app/theme';
-import { Eyebrow } from '../components/common/blocks';
+import { api } from '../../lib/api';
+import { notify } from '../../app/ui';
+import { BRAND_GRADIENT } from '../../app/theme';
+import { Eyebrow } from '../common/blocks';
 
 export function DetailsTab({ me, onReload }: { me: MutinyMe; onReload: () => void }) {
   const [steamInput, setSteamInput] = useState('');

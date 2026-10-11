@@ -10,7 +10,7 @@ import {
 import {
   PUNISHMENT_RULES,
   TRIAL_MODERATOR_COMMANDS,
-} from './punishment-data';
+} from './data/punishment-data';
 
 type HandbookSubTab = 'punishment-table' | 'commands-sits' | 'failbase-guide';
 

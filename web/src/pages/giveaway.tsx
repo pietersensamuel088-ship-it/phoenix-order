@@ -6,11 +6,11 @@ import { Select } from '../components/common/select';
 import { date } from '../lib/format';
 import { PageHeader as Header } from '../components/common/blocks';
 import { navigate } from '../app/router';
-import { WheelOfNames } from '../wheel';
-import { CC } from './nav';
+import { WheelOfNames } from '../components/giveaway/wheel';
+import { CC } from '../components/command-center/nav';
 import { Brand } from './public';
 import classes from './public.module.css';
-import { imageProblem, PrizeEditor, PrizeImage, usePastedImage } from './giveaway-prize';
+import { imageProblem, PrizeEditor, PrizeImage, usePastedImage } from '../components/giveaway/prize-editor';
 
 const uploadImage = (id: string, file: File) => {
   const form = new FormData();

@@ -1,6 +1,6 @@
 import React from 'react';
 import { LuCalendarClock, LuHistory, LuSiren, LuClipboardList, LuCrown, LuGift, LuHouse, LuLayoutDashboard, LuMegaphone, LuScrollText, LuSettings, LuShieldBan, LuTags, LuTicket, LuUsers } from 'react-icons/lu';
-import { Row } from '../lib/api';
+import { Row } from '../../lib/api';
 
 export const navSections = [
   { label: 'Overview', items: ['Dashboard', 'Members'] },

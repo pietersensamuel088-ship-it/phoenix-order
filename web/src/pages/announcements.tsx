@@ -4,7 +4,7 @@ import { api, Row } from '../lib/api';
 import { confirmAction, notify } from '../app/ui';
 import { date } from '../lib/format';
 import { EmptyState, FormModal, PageHeader as Header } from '../components/common/blocks';
-import { MeetingEditor, emptyMeeting, meetingText } from '../meeting';
+import { MeetingEditor, emptyMeeting, meetingText } from '../components/meeting/meeting';
 import { DiscordTarget, reportDiscord, useDiscordTarget } from '../components/discord/discord';
 
 export function AnnouncementsPage({ members, ranks }: { members: Row[]; ranks: Row[] }) {

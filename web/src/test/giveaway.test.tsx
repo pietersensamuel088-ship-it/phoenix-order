@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { api } from '../lib/api';
-import { imageProblem, MAX_IMAGE_BYTES } from '../pages/giveaway-prize';
+import { imageProblem, MAX_IMAGE_BYTES } from '../components/giveaway/prize-editor';
 import { GiveawayPage } from '../pages/giveaway';
 import { renderWithProviders } from './render';
 

@@ -6,7 +6,7 @@ import { confirmAction, notify } from '../app/ui';
 import { date } from '../lib/format';
 import { Eyebrow, FormModal, PageHeader as Header } from '../components/common/blocks';
 import { ChannelsCard } from '../components/discord/channels';
-import { MeetingCard } from '../meeting-settings';
+import { MeetingCard } from '../components/meeting/meeting-settings';
 
 const PERMISSION_DESCRIPTIONS: Record<string, string> = {
   admin: 'Full administrator access to the Command Center, rank configuration, and Discord roles.',

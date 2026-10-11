@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatMeetingTime, meetingInstant } from '../meeting-settings';
+import { formatMeetingTime, meetingInstant } from '../components/meeting/meeting-settings';
 
 describe('meeting timezone math', () => {
   it('Fri 23:00 Johannesburg is Fri 17:00 New York during DST', () => {

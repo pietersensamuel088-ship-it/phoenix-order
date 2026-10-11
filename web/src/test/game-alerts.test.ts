@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildLeaderboard, turfSummary } from './game-alerts';
+import { buildLeaderboard, turfSummary } from '../pages/game-alerts';
 
 const fights = [
   { war: true, territory: 'A', start: '1', won: 2, lost: 1, outcome: 'fight', kills: [

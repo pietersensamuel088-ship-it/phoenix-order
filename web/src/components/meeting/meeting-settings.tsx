@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ActionIcon, Badge, Box, Button, Checkbox, Divider, Group, Modal, NumberInput, Paper, Radio, Stack, Switch, Table, Text, TextInput } from '@mantine/core';
 import { LuTrash2 } from 'react-icons/lu';
-import { api, Row } from './lib/api';
-import { MultiSelect, Select } from './components/common/select';
-import { confirmAction, notify } from './app/ui';
-import { Eyebrow } from './components/common/blocks';
-import { mentionOptions, mentionsFrom } from './components/discord/discord';
+import { api, Row } from '../../lib/api';
+import { MultiSelect, Select } from '../common/select';
+import { confirmAction, notify } from '../../app/ui';
+import { Eyebrow } from '../common/blocks';
+import { mentionOptions, mentionsFrom } from '../discord/discord';
 
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map((label, i) => ({ value: String(i), label }));
 const UNITS = [{ value: 'weeks', label: 'weeks' }, { value: 'days', label: 'days' }];

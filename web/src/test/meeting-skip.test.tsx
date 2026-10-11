@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from './render';
-import { MeetingCard } from '../meeting-settings';
+import { MeetingCard } from '../components/meeting/meeting-settings';
 
 const api = vi.hoisted(() => vi.fn());
 vi.mock('../lib/api', async importOriginal => ({ ...(await importOriginal<object>()), api }));

@@ -7,7 +7,7 @@ import './style.css';
 import './phoenix.css';
 import { AppProviders } from './app/ui';
 import { usePath } from './app/router';
-import { CC } from './pages/nav';
+import { CC } from './components/command-center/nav';
 import { NotFound, PublicPage } from './pages/public';
 import { applyPreferences } from './pages/settings';
 import { AboutPage } from './pages/about';

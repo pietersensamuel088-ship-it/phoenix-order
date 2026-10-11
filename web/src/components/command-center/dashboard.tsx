@@ -1,8 +1,8 @@
 import React from 'react';
 import { Paper, Stack, Table as MantineTable, Text, Title } from '@mantine/core';
-import { Row } from '../lib/api';
-import { date, pretty } from '../lib/format';
-import { EmptyState, PageHeader as Header, StatGrid } from '../components/common/blocks';
+import { Row } from '../../lib/api';
+import { date, pretty } from '../../lib/format';
+import { EmptyState, PageHeader as Header, StatGrid } from '../common/blocks';
 
 const cell = (value: unknown) =>
   typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value ?? '—');

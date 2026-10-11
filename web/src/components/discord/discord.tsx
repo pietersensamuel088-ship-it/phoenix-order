@@ -4,6 +4,7 @@ import { api, Row } from '../../lib/api';
 import { MultiSelect, Option, Select } from '../common/select';
 import { notify } from '../../app/ui';
 import { roleColor } from '../../lib/format';
+import { readStorage, writeStorage } from '../../lib/storage';
 
 // Announcement channels (Settings → Discord channels) the bot can post announcements to.
 // Successful loads are cached for the session; a failed load is not, so the next editor retries.
@@ -61,8 +62,8 @@ export function mentionOptions(roles: Row[], members: Row[]): Option[] {
   ];
 }
 
-const remembered = (key: string) => { try { return localStorage.getItem(key) || ''; } catch { return ''; } };
-const remember = (key: string, value: string) => { try { localStorage.setItem(key, value); } catch {} };
+const remembered = (key: string) => readStorage(key) || '';
+const remember = writeStorage;
 
 /** Where to post on publish. Remembers the last choice per editor (`storageKey`) for this browser. */
 export function useDiscordTarget(storageKey: string, initialMentions?: Partial<Mentions> | null) {

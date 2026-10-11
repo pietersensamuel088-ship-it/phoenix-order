@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { ApiError, api } from '../../lib/api';
+import { readStorage, writeJson, writeStorage } from '../../lib/storage';
 import { AlertModule, FIGHT_WINDOW_MS, IgnoredPayment, Round, SIT_MARKER, clampTax, emptyRound, estimateTimes, roundNet, settleKind, taxCut } from './engine';
 import type { Cursor, TailMessage } from './tail.worker';
 
@@ -120,26 +121,26 @@ const listeners = new Set<() => void>();
 function set(patch: Partial<AlertsState>) {
   state = { ...state, ...patch };
   if ('settings' in patch) {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ settings: state.settings })); } catch { /* private mode */ }
+    writeJson(STORAGE_KEY, { settings: state.settings });
   }
   if ('ledger' in patch) {
-    try { localStorage.setItem(LEDGER_KEY, JSON.stringify(state.ledger)); } catch { /* private mode */ }
+    writeJson(LEDGER_KEY, state.ledger);
   }
   if ('mark' in patch) {
-    try { localStorage.setItem(MARK_KEY, JSON.stringify(state.mark)); } catch { /* private mode */ }
+    writeJson(MARK_KEY, state.mark);
   }
   if ('assign' in patch) {
-    try { localStorage.setItem(ASSIGN_KEY, JSON.stringify(state.assign)); } catch { /* private mode */ }
+    writeJson(ASSIGN_KEY, state.assign);
   }
   if ('links' in patch) {
-    try { localStorage.setItem(LINKS_KEY, JSON.stringify(state.links)); } catch { /* private mode */ }
+    writeJson(LINKS_KEY, state.links);
   }
   if ('payee' in patch) {
-    try { localStorage.setItem(PAYEE_KEY, state.payee); } catch { /* private mode */ }
+    writeStorage(PAYEE_KEY, state.payee);
   }
   if ('report' in patch && state.report) {
     state = { ...state, report: { ...state.report, turf: state.report.turf.slice(-REPORT_TURF_MAX) } };
-    try { localStorage.setItem(REPORT_KEY, JSON.stringify(state.report)); } catch { /* quota or private mode */ }
+    writeJson(REPORT_KEY, state.report);
   }
   listeners.forEach(l => l());
 }
@@ -273,7 +274,7 @@ export async function syncPayoutRound() {
     reconcileIgnored(data?.ignored_payments ?? (data?.last_ignored_payment ? [data.last_ignored_payment] : []));
     if (state.round.id) {
       seen = { round: state.round.id, keys: withdrawalKeys(state.round), unpaid: unpaidOnClose() };
-      try { localStorage.setItem(SEEN_KEY, JSON.stringify(seen)); } catch { /* private mode */ }
+      writeJson(SEEN_KEY, seen);
     }
   } catch { /* keep the last round */ }
 }
@@ -282,8 +283,8 @@ export async function syncPayoutRound() {
 // The server keeps every unmatched payment of the round (a queue); one stays queued until its person has a line AND something owed.
 const HANDLED_KEY = 'po.alerts.handled';
 const parseHandled = (v: string | null): string[] => { try { const a = JSON.parse(v || '[]'); return Array.isArray(a) ? a.filter(x => typeof x === 'string') : []; } catch { return v ? [v] : []; } };
-let handled: string[] = parseHandled((() => { try { return localStorage.getItem(HANDLED_KEY); } catch { return null; } })());
-const setHandled = (next: string[]) => { handled = next.slice(-100); try { localStorage.setItem(HANDLED_KEY, JSON.stringify(handled)); } catch { /* private mode */ } };
+let handled: string[] = parseHandled(readStorage(HANDLED_KEY));
+const setHandled = (next: string[]) => { handled = next.slice(-100); writeJson(HANDLED_KEY, handled); };
 // another tab marked the line: see its key so this tab does not post it again
 if (typeof window !== 'undefined') window.addEventListener('storage', e => { if (e.key === HANDLED_KEY) handled = [...new Set([...handled, ...parseHandled(e.newValue)])]; });
 const WAIT_MS = 10 * 60 * 1000;  // owed 0 this long after the payment: it really was already settled
@@ -472,7 +473,7 @@ export const setMyGameName = (name: string) => { myName = stripTags(name).toLowe
 // The viewer's own chat name when me.game_name is unset: the first !loground speaker is taken as the viewer (persisted).
 // ponytail: if someone else types first it is trusted as the viewer; set the in-game name to be strict.
 const ALIAS_KEY = 'po.alerts.alias';
-let myAlias = (() => { try { return localStorage.getItem(ALIAS_KEY) || ''; } catch { return ''; } })();
+let myAlias = readStorage(ALIAS_KEY) || '';
 function pickFromChat(text: string) {
   // console.log only has Party Chat: `{yellow Party Chat |} Name: !loground X`; the chat display adds `12:17:23 PM - `
   const m = /^(?:\d{1,2}:\d{2}:\d{2}\s*[AP]M\s*-\s*)?(?:\{[^}]*\}\s*)?(.+?):\s*!loground(?:\s+(.*))?$/i.exec(text.trim());
@@ -481,7 +482,7 @@ function pickFromChat(text: string) {
   const speaker = said.toLowerCase();
   if (!myName && !myAlias) {
     myAlias = speaker;
-    try { localStorage.setItem(ALIAS_KEY, myAlias); } catch { /* private mode */ }
+    writeStorage(ALIAS_KEY, myAlias);
     log('system', `!loground accepted from ${said}; set your in-game name to restrict`);
   } else if (speaker !== myName && speaker !== myAlias) {
     log('system', `!loground ${target || '(no name)'} ignored: said by ${said}, not by you (${[myName, myAlias].filter(Boolean).join(' / ')}).`);
@@ -757,19 +758,19 @@ function clearRound(next: number | null) {
   }
   windows.length = 0;
   seen = { round: null, keys: [] };
-  try { localStorage.setItem(WINDOWS_KEY, '[]'); localStorage.setItem(SEEN_KEY, JSON.stringify(seen)); } catch { /* private mode */ }
+  writeStorage(WINDOWS_KEY, '[]'); writeJson(SEEN_KEY, seen);
   set({ ledger, payee: '', mark: { round: null, ts: 0 }, assign: {} });
 }
 
 /** Close `name`'s window at `t` (only the mark moves with it, see freeze). */
 function stamp(name: string, t: number) {
   windows.push({ name, to: t, round: roundId() });
-  try { localStorage.setItem(WINDOWS_KEY, JSON.stringify(windows.slice(-200))); } catch { /* private mode */ }
+  writeJson(WINDOWS_KEY, windows.slice(-200));
 }
 /** Point `from`'s switch windows at `to` ('' = unassigned) so late records follow a rename or delete. */
 function renameWindows(from: string, to: string) {
   for (const w of windows) if (key(w.name) === key(from)) w.name = to;
-  try { localStorage.setItem(WINDOWS_KEY, JSON.stringify(windows.slice(-200))); } catch { /* private mode */ }
+  writeJson(WINDOWS_KEY, windows.slice(-200));
 }
 /** Leave a payee: freeze when money is live, else just window + mark so a late sync still goes to them (no empty $0 line). */
 function leave(name: string) {

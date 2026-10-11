@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Accordion, Avatar, Badge, Box, Code, Group, Paper, SimpleGrid, Stack, Text, TextInput, ThemeIcon } from '@mantine/core';
 import { Row } from '../lib/api';
 import { Select } from '../components/common/select';
-import { date, pretty } from '../lib/format';
+import { date, dateShort, pretty } from '../lib/format';
 import { EmptyState, PageHeader as Header, StatGrid } from '../components/common/blocks';
 
 export const AUDIT_ACTION_MAP: Record<string, { label: string; icon: string; category: string; color?: string }> = {
@@ -38,7 +38,7 @@ export function formatAuditSummary(action: string, oldVal: any, newVal: any, act
   }
   if (action === 'loa_started' || action === 'loa_updated' || action === 'member_loa_request') {
     const start = newVal?.starts_at ? new Date(newVal.starts_at).toLocaleDateString() : 'Now';
-    const end = newVal?.ends_at ? new Date(newVal.ends_at).toLocaleDateString() : '—';
+    const end = dateShort(newVal?.ends_at);
     return `Leave timeframe: ${start} to ${end}`;
   }
   if (action === 'temp_party_granted' || action === 'temp_party_removed') {

@@ -8,9 +8,9 @@ export const navSections = [
   { label: 'Administration', items: ['Tickets', 'Meetings', 'Meeting History', 'Announcements'] },
   { label: 'System', items: ['Ranks', 'Discord Roles', 'Audit Logs', 'Settings'] },
 ];
-// Collapsed sidebar groups are remembered per browser.
-export const readCollapsed = (): string[] => { try { return JSON.parse(localStorage.getItem('po_nav_collapsed') || '[]'); } catch { return []; } };
-export const saveCollapsed = (labels: string[]) => { try { localStorage.setItem('po_nav_collapsed', JSON.stringify(labels)); } catch {} };
+// Collapsed sidebar groups are remembered per browser (useStoredState with this key).
+export const COLLAPSED_KEY = 'po_nav_collapsed';
+export const parseCollapsed = (raw: string | null): string[] => { try { return JSON.parse(raw || '[]'); } catch { return []; } };
 export const pageSlug = (page: string) => page.toLowerCase().replaceAll(' ', '-');
 export const allPages = navSections.flatMap(section => section.items);
 export const CC = '/command-center';

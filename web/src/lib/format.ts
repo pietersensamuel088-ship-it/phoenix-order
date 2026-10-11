@@ -2,6 +2,8 @@
 export const date = (value: unknown) => value ? new Date(value as string).toLocaleString() : '—';
 export const dateShort = (value: unknown) => value ? new Date(value as string).toLocaleDateString() : '—';
 export const pretty = (value: string) => String(value || '').replaceAll('_', ' ').replace(/\b\w/g, c => c.toUpperCase());
+/** Canonical Steam profile link for a SteamID64. */
+export const steamProfileUrl = (steamId: string) => `https://steamcommunity.com/profiles/${encodeURIComponent(steamId)}`;
 /** Discord role colour (an int) as a CSS hex colour, or undefined for "no colour". */
 export const roleColor = (color?: number | null) => color ? `#${color.toString(16).padStart(6, '0')}` : undefined;
 /** Value for an <input type="datetime-local"> in the browser's own timezone. */

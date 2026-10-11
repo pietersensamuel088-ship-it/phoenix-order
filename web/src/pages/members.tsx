@@ -5,13 +5,12 @@ import {
 import { api, Row } from '../lib/api';
 import { confirmAction, notify } from '../app/ui';
 import { MultiSelect, Select } from '../components/common/select';
-import { date, pretty, presenceColors, presenceLabels, presenceOf, roleColor } from '../lib/format';
+import { date, pretty, presenceColors, steamProfileUrl, presenceLabels, presenceOf, roleColor } from '../lib/format';
 import { EmptyState, PageHeader as Header } from '../components/common/blocks';
 import { AUDIT_ACTION_MAP, formatAuditSummary } from './audit';
 
 const statusLabel = (m: Row) => presenceLabels[presenceOf(m)];
 const list = <T,>(value: T[] | undefined | null): T[] => (Array.isArray(value) ? value : []);
-const steamProfileUrl = (steamId: string) => `https://steamcommunity.com/profiles/${encodeURIComponent(steamId)}`;
 
 /** Presence dot plus its text label, so status is never conveyed by colour alone. */
 function Presence({ member }: { member: Row }) {

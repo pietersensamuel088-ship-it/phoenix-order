@@ -2,13 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Accordion, Alert, Anchor, Badge, Button, Group, Paper, Stack, Table, Text, TextInput, Textarea, Title, Tooltip, VisuallyHidden } from '@mantine/core';
 import { api, Row } from '../lib/api';
 import { confirmAction, notify } from '../app/ui';
-import { date } from '../lib/format';
+import { date, steamProfileUrl } from '../lib/format';
 import { EmptyState, FormModal, PageHeader as Header, Person } from '../components/common/blocks';
 
 /** Steam profile link: the API's profile_url only when it is https, otherwise the canonical profile URL. */
-const steamProfileUrl = (row: Row) => {
+const profileUrl = (row: Row) => {
   const url = row.steam?.profile_url;
-  return typeof url === 'string' && url.startsWith('https://') ? url : `https://steamcommunity.com/profiles/${encodeURIComponent(row.steam_id64)}`;
+  return typeof url === 'string' && url.startsWith('https://') ? url : steamProfileUrl(row.steam_id64);
 };
 
 export function BlacklistPage({ rows, members = [], reload }: { rows: Row[]; members?: Row[]; reload: () => void }) {
@@ -135,7 +135,7 @@ export function BlacklistPage({ rows, members = [], reload }: { rows: Row[]; mem
       </>}
     </>}
   />;
-  const steamCell = (row: Row) => <Anchor href={steamProfileUrl(row)} target="_blank" rel="noreferrer" size="sm" ff="monospace">
+  const steamCell = (row: Row) => <Anchor href={profileUrl(row)} target="_blank" rel="noreferrer" size="sm" ff="monospace">
     {row.steam_id64}
   </Anchor>;
 

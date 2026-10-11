@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Accordion, ActionIcon, Avatar, Badge, Button, Grid, Group, Loader, Paper, SegmentedControl, Select, Stack, Table, Text, Tooltip } from '@mantine/core';
 import { LuChevronDown, LuChevronRight, LuRotateCcw } from 'react-icons/lu';
 import { api, Row } from '../lib/api';
+import { useStoredState } from '../lib/storage';
 import { confirmAction, notify } from '../app/ui';
 import { EmptyState, PageHeader as Header, Person, StatGrid } from '../components/common/blocks';
 
@@ -11,12 +12,8 @@ const RANGES = [{ value: '1', label: '24 hours' }, { value: '7', label: '7 days'
 const OUTCOME_COLOR: Record<string, string> = { lost: 'red', defended: 'teal', fight: 'orange', no_kills: 'gray' };
 const CARDS = ['raids', 'turf', 'scanner', 'territory', 'payouts', 'week', 'reporters', 'purge'];
 const CLOSED_KEY = 'po.gameAlerts.closed';
-function readClosed(): string[] {
-  try { const v = JSON.parse(localStorage.getItem(CLOSED_KEY) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; }
-}
-function saveClosed(ids: string[]) {
-  try { localStorage.setItem(CLOSED_KEY, JSON.stringify(ids)); } catch { /* storage unavailable */ }
-}
+const readOpen = (raw: string | null) => { let closed: unknown = []; try { closed = JSON.parse(raw || '[]'); } catch { /* none closed */ } return CARDS.filter(id => !(Array.isArray(closed) ? closed : []).includes(id)); };
+const writeOpen = (open: string[]) => JSON.stringify(CARDS.filter(id => !open.includes(id)));
 const time = (value: string) => new Date(value).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 const day = (value: string) => new Date(value).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
 
@@ -106,7 +103,7 @@ function TurfScoreboard({ fights, ourNames }: { fights: Row[]; ourNames: string[
   </Stack>;
 }
 
-function Section({ value, title, count, children }: { value: string; title: string; count?: number | string; children: React.ReactNode }) {
+function AlertSection({ value, title, count, children }: { value: string; title: string; count?: number | string; children: React.ReactNode }) {
   return <Accordion.Item value={value}>
     <Accordion.Control>
       <Group gap="sm"><Text fw={700} tt="uppercase">{title}</Text>{count !== undefined && <Badge variant="light" color="gray">{count}</Badge>}</Group>
@@ -175,7 +172,7 @@ function WeeklyCounters({ canReset }: { canReset: boolean }) {
     if (!await confirmAction({ title: 'Reset the weekly counters?', message: 'Everyone starts from 0 again. Raids, turf fights and alert history are kept.', confirmLabel: 'Reset', danger: true })) return;
     try { await api('/game-alerts/counters/reset', { method: 'POST' }); notify.success('Counters reset'); load(); } catch (e) { notify.error((e as Error).message); }
   };
-  return <Section value="week" title="This week" count={data?.people.length}>
+  return <AlertSection value="week" title="This week" count={data?.people.length}>
     {canReset && <Group justify="flex-end" mb="sm"><Button size="xs" variant="subtle" color="gray" leftSection={<LuRotateCcw />} onClick={reset}>Reset</Button></Group>}
     {!data ? <Loader size="xs" /> : data.people.length
       ? <Table>
@@ -190,15 +187,14 @@ function WeeklyCounters({ canReset }: { canReset: boolean }) {
       </Table>
       : <Text size="sm" c="dimmed">Nothing reported since {new Date(data.since).toLocaleString()}.</Text>}
     {data && <Text size="xs" c="dimmed" mt="sm">Counting since {new Date(data.since).toLocaleString()} · next automatic reset {new Date(data.next_reset).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short' })}</Text>}
-  </Section>;
+  </AlertSection>;
 }
 
 export function GameAlertsPage({ canReset = false }: { canReset?: boolean }) {
   const [days, setDays] = useState('7');
   const [data, setData] = useState<Row>();
   const latest = useRef(0);
-  const [open, setOpen] = useState(() => CARDS.filter(id => !readClosed().includes(id)));
-  const toggle = (v: string[]) => { setOpen(v); saveClosed(CARDS.filter(id => !v.includes(id))); };
+  const [open, toggle] = useStoredState(CLOSED_KEY, readOpen, writeOpen);
 
   useEffect(() => {
     const load = async () => {
@@ -240,7 +236,7 @@ export function GameAlertsPage({ canReset = false }: { canReset?: boolean }) {
     <Grid gap="lg">
       <Grid.Col span={{ base: 12, lg: 8 }}>
         <Accordion multiple variant="separated" radius="md" value={open} onChange={toggle}>
-          <Section value="raids" title="Raids" count={data.raids.length}>
+          <AlertSection value="raids" title="Raids" count={data.raids.length}>
             <Text size="sm" c="dimmed" mb="md">
               A raid is a scanner trip plus everything that followed within 5 minutes. Kills are matched on members' saved in-game names,
               and whoever tripped a scanner counts as an intruder. Only we lost people: <b>we got killed</b>; only they did: <b>defended</b>;
@@ -249,9 +245,9 @@ export function GameAlertsPage({ canReset = false }: { canReset?: boolean }) {
             {data.raids.length
               ? <Stack gap="sm">{data.raids.map((raid: Row) => <RaidCard key={raid.start} raid={raid} />)}</Stack>
               : <EmptyState title="No raids">No scanner trips were reported in this period.</EmptyState>}
-          </Section>
+          </AlertSection>
 
-          <Section value="turf" title="Turf wars" count={data.turf.wars}>
+          <AlertSection value="turf" title="Turf wars" count={data.turf.wars}>
             <Text size="sm" c="dimmed" mb="md">
               A turf war is the server-wide "TURF WAR started" announcement plus the kills involving members in the 5 minutes after it.
               {' '}{data.turf.wars} wars · <Text span c="teal" fw={700}>{data.turf.won} kills</Text> · <Text span c="red" fw={700}>{data.turf.lost} deaths</Text>
@@ -259,13 +255,13 @@ export function GameAlertsPage({ canReset = false }: { canReset?: boolean }) {
             {data.turf_fights.some((f: Row) => f.war)
               ? <TurfScoreboard fights={data.turf_fights} ourNames={[]} />
             : <EmptyState title="No turf wars">No turf wars were reported in this period.</EmptyState>}
-          </Section>
+          </AlertSection>
         </Accordion>
       </Grid.Col>
 
       <Grid.Col span={{ base: 12, lg: 4 }}>
         <Accordion multiple variant="separated" radius="md" value={open} onChange={toggle}>
-          <Section value="scanner" title="Who raids us" count={data.intruders.length}>
+          <AlertSection value="scanner" title="Who raids us" count={data.intruders.length}>
             {data.intruders.length
               ? <Table>
                 <Table.Thead><Table.Tr><Table.Th>Player</Table.Th><Table.Th ta="right">Trips</Table.Th><Table.Th ta="right">Kills</Table.Th><Table.Th ta="right">Died</Table.Th></Table.Tr></Table.Thead>
@@ -279,34 +275,34 @@ export function GameAlertsPage({ canReset = false }: { canReset?: boolean }) {
                 </Table.Tbody>
               </Table>
               : <Text size="sm" c="dimmed">Nobody tripped a scanner.</Text>}
-          </Section>
+          </AlertSection>
 
           <WeeklyCounters canReset={canReset} />
 
-          <Section value="reporters" title="Top reporters" count={data.reporters.length}>
+          <AlertSection value="reporters" title="Top reporters" count={data.reporters.length}>
             {data.reporters.length
               ? <Stack gap="xs">{data.reporters.map((p: Row) => <Group key={p.discord_id} justify="space-between" wrap="nowrap">
                 <Person avatar={p.avatar_url} name={p.name} size={28} />
                 <Badge variant="light" color="gray">{p.reports}</Badge>
               </Group>)}</Stack>
               : <Text size="sm" c="dimmed">No member reported anything yet.</Text>}
-          </Section>
+          </AlertSection>
 
-          <Section value="territory" title="Turf alerts" count={data.totals.territory}>
+          <AlertSection value="territory" title="Turf alerts" count={data.totals.territory}>
             {data.territories.length
               ? <Stack gap={4}>{data.territories.map((t: Row) => <Group key={t.name} justify="space-between">
                 <Text size="sm">{t.name}</Text><Badge variant="light" color="lime">{t.captures}</Badge>
               </Group>)}</Stack>
               : <Text size="sm" c="dimmed">No turf alerts.</Text>}
-          </Section>
+          </AlertSection>
 
-          <Section value="payouts" title="Payouts" count={data.totals.payout}>
+          <AlertSection value="payouts" title="Payouts" count={data.totals.payout}>
             <Text size="sm" c="dimmed">{data.totals.payout} payouts recorded · ${data.payout_total.toLocaleString()} paid</Text>
-          </Section>
+          </AlertSection>
 
-          <Section value="purge" title="Purge">
+          <AlertSection value="purge" title="Purge">
             <EmptyState title="No purges">Purge tracking is coming soon.</EmptyState>
-          </Section>
+          </AlertSection>
         </Accordion>
       </Grid.Col>
     </Grid>

@@ -7,6 +7,7 @@ import { date } from '../lib/format';
 import { Eyebrow, FormModal, PageHeader as Header } from '../components/common/blocks';
 import { ChannelsCard } from '../components/discord/channels';
 import { MeetingCard } from '../components/meeting/meeting-settings';
+import { readStorage, writeStorage } from '../lib/storage';
 
 const PERMISSION_DESCRIPTIONS: Record<string, string> = {
   admin: 'Full administrator access to the Command Center, rank configuration, and Discord roles.',
@@ -21,8 +22,8 @@ const PERMISSION_DESCRIPTIONS: Record<string, string> = {
 };
 
 // Interface preferences live in this browser's localStorage, which can throw (private mode, blocked storage).
-const readPref = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
-const writePref = (key: string, value: boolean) => { try { localStorage.setItem(key, String(value)); } catch {} };
+const readPref = readStorage;
+const writePref = (key: string, value: boolean) => writeStorage(key, String(value));
 const prefs = {
   autoSync: () => readPref('po_autosync') !== 'false',
   glow: () => readPref('po_glow') !== 'false',

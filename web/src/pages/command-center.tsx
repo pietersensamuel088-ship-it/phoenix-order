@@ -7,7 +7,8 @@ import { notify } from '../app/ui';
 import { Ambient, EmptyState } from '../components/common/blocks';
 import { linkHandler, navigate } from '../app/router';
 import { startDiscordLogin } from '../lib/session';
-import { CC, allPages, navIcons, navPermission, navSections, pageSlug, readCollapsed, saveCollapsed } from '../components/command-center/nav';
+import { readStorage, useStoredState } from '../lib/storage';
+import { CC, allPages, navIcons, navPermission, navSections, pageSlug, COLLAPSED_KEY, parseCollapsed } from '../components/command-center/nav';
 import { Dashboard, Table } from '../components/command-center/dashboard';
 import { MembersPage, ProfileModal } from './members';
 import { TicketsPage } from './tickets';
@@ -39,12 +40,12 @@ const SOURCES: { key: string; path: string; permission?: string }[] = [
   { key: 'roles', path: '/discord-roles', permission: 'admin' },
 ];
 
-const autoSyncEnabled = () => { try { return localStorage.getItem('po_autosync') !== 'false'; } catch { return true; } };
+const autoSyncEnabled = () => readStorage('po_autosync') !== 'false';
 
 export function CommandCenter({ path }: { path: string }) {
   const [navOpened, nav] = useDisclosure(false);
-  const [collapsed, setCollapsed] = useState<string[]>(readCollapsed);
-  const toggleGroup = (label: string) => setCollapsed(old => { const next = old.includes(label) ? old.filter(l => l !== label) : [...old, label]; saveCollapsed(next); return next; });
+  const [collapsed, setCollapsed] = useStoredState(COLLAPSED_KEY, parseCollapsed, v => JSON.stringify(v));
+  const toggleGroup = (label: string) => setCollapsed(collapsed.includes(label) ? collapsed.filter(l => l !== label) : [...collapsed, label]);
 
   const [, slug = '', param] = path.slice(CC.length).split('/');
   const page = allPages.find(item => pageSlug(item) === slug);

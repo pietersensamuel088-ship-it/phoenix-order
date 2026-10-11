@@ -9,6 +9,7 @@ import {
 } from 'react-icons/lu';
 import { FormModal } from '../../components/common/blocks';
 import { api, ApiError, errorMessage, isUnauthorized, Row } from '../../lib/api';
+import { useStoredState } from '../../lib/storage';
 import { notify, confirmAction } from '../../app/ui';
 import { AlertModule, SIT_BIND, TERRITORIES, clampTax, discordReport, paidTotal, roundNet, roundTotal, taxCut } from '../../components/alerts/engine';
 import {
@@ -557,17 +558,11 @@ const feedBadge: Record<FeedItem['module'], { label: string; color: string }> = 
 };
 
 const ACTIVITY_KEY = 'po.alerts.activityOpen';
-function activityOpen() {
-  try { return localStorage.getItem(ACTIVITY_KEY) !== '0'; } catch { return true; }
-}
 
 function ActivityFeed() {
   const feed = useAlerts().feed;
-  const [open, setOpen] = useState(activityOpen);
-  const toggle = (v: string | null) => {
-    setOpen(!!v);
-    try { localStorage.setItem(ACTIVITY_KEY, v ? '1' : '0'); } catch { /* storage unavailable */ }
-  };
+  const [open, setOpen] = useStoredState(ACTIVITY_KEY, raw => raw !== '0', v => v ? '1' : '0');
+  const toggle = (v: string | null) => setOpen(!!v);
   return <Accordion variant="contained" radius="md" mt="md" value={open ? 'activity' : null} onChange={toggle}>
     <Accordion.Item value="activity">
       <Accordion.Control>Activity</Accordion.Control>

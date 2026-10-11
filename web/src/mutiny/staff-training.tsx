@@ -904,6 +904,8 @@ function InterviewCheatSheetView({ sheet }: { sheet: InterviewSheet }) {
 export function StaffTrainingTab() {
   const [activeId, setActiveId] = useState<ActiveViewId>('interview-prep');
   const [checkedIds, setCheckedIds] = useState<Record<string, boolean>>({});
+  const [traineeName, setTraineeName] = useState('');
+  const [traineeSteamId, setTraineeSteamId] = useState('');
 
   // Total checklist items across Interview, Training, and Post-Training
   const allChecklistIds = useMemo(() => {
@@ -949,6 +951,9 @@ export function StaffTrainingTab() {
   const activeSection = TRAINING_SECTIONS.find(s => s.id === activeId);
   const activeCheatSheet = INTERVIEW_CHEAT_SHEETS.find(s => s.id === activeId);
 
+  const displayTrainee = traineeName.trim() || '@NewStaff';
+  const newStaffAnnouncement = `Please welcome ${displayTrainee} to the Mutiny Staff Team as our newest Trial Moderator! 🎉`;
+
   return (
     <Container size="xl" py="lg">
       <Stack gap="lg">
@@ -967,7 +972,7 @@ export function StaffTrainingTab() {
               Staff Recruitment, Interview &amp; Training Guide
             </Title>
             <Text size="sm" c="dimmed">
-              Use the category sub-sidebar to step through Interviews, Live Training, Post-Training, and Cheat Sheets.
+              Use the category sub-sidebar to step through Interviews, Live Training, Post-Training, and Cheat Sheets (with answers &amp; scoring).
             </Text>
           </Box>
 
@@ -984,15 +989,118 @@ export function StaffTrainingTab() {
           )}
         </Group>
 
-        {/* Layout: Left Sub-Sidebar + Right Active Section Content */}
-        <Box
+        {/* Trainer Quick Copy-Paste Generator Bar */}
+        <Paper
+          p="md"
+          radius="lg"
           style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
-            gap: 20,
-            alignItems: ' start',
+            borderRadius: 16,
+            background: 'rgba(20, 22, 29, 0.9)',
+            border: '1px solid rgba(255, 104, 38, 0.25)',
           }}
         >
+          <Group justify="space-between" align="center" wrap="wrap" gap="sm">
+            <Group gap="xs" style={{ flex: 1, minWidth: 260 }}>
+              <TextInput
+                placeholder="Trainee Name or @Discord..."
+                size="xs"
+                radius="xl"
+                value={traineeName}
+                onChange={e => setTraineeName(e.currentTarget.value)}
+                style={{ flex: 1, maxWidth: 220 }}
+              />
+              <TextInput
+                placeholder="Trainee SteamID64 (optional)..."
+                size="xs"
+                radius="xl"
+                value={traineeSteamId}
+                onChange={e => setTraineeSteamId(e.currentTarget.value)}
+                style={{ flex: 1, maxWidth: 220 }}
+              />
+              {traineeSteamId.trim() && (
+                <CopyButton value={traineeSteamId.trim()} timeout={1500}>
+                  {({ copied, copy }) => (
+                    <Button
+                      size="compact-xs"
+                      radius="xl"
+                      variant="light"
+                      color={copied ? 'teal' : 'cyan'}
+                      leftSection={copied ? <LuCheck size={12} /> : <LuCopy size={12} />}
+                      onClick={copy}
+                    >
+                      {copied ? 'Copied ID64' : 'Copy ID64'}
+                    </Button>
+                  )}
+                </CopyButton>
+              )}
+            </Group>
+
+            <Group gap={6} wrap="wrap">
+              <CopyButton value={newStaffAnnouncement} timeout={1600}>
+                {({ copied, copy }) => (
+                  <Button
+                    size="compact-xs"
+                    radius="xl"
+                    color={copied ? 'teal' : 'orange'}
+                    variant={copied ? 'filled' : 'light'}
+                    leftSection={copied ? <LuCheck size={12} /> : <LuCopy size={12} />}
+                    onClick={copy}
+                  >
+                    {copied ? 'Copied #new-staff!' : 'Copy #new-staff Post'}
+                  </Button>
+                )}
+              </CopyButton>
+
+              <CopyButton value="interview passed, training completed" timeout={1600}>
+                {({ copied, copy }) => (
+                  <Button
+                    size="compact-xs"
+                    radius="xl"
+                    color={copied ? 'teal' : 'teal'}
+                    variant={copied ? 'filled' : 'light'}
+                    leftSection={copied ? <LuCheck size={12} /> : <LuCopy size={12} />}
+                    onClick={copy}
+                  >
+                    {copied ? 'Copied!' : 'Passed + Trained'}
+                  </Button>
+                )}
+              </CopyButton>
+
+              <CopyButton value="interview passed, training pending" timeout={1600}>
+                {({ copied, copy }) => (
+                  <Button
+                    size="compact-xs"
+                    radius="xl"
+                    color={copied ? 'teal' : 'blue'}
+                    variant={copied ? 'filled' : 'light'}
+                    leftSection={copied ? <LuCheck size={12} /> : <LuCopy size={12} />}
+                    onClick={copy}
+                  >
+                    {copied ? 'Copied!' : 'Passed + Pending'}
+                  </Button>
+                )}
+              </CopyButton>
+
+              <CopyButton value="interview failed" timeout={1600}>
+                {({ copied, copy }) => (
+                  <Button
+                    size="compact-xs"
+                    radius="xl"
+                    color={copied ? 'teal' : 'red'}
+                    variant={copied ? 'filled' : 'light'}
+                    leftSection={copied ? <LuCheck size={12} /> : <LuCopy size={12} />}
+                    onClick={copy}
+                  >
+                    {copied ? 'Copied!' : 'Interview Failed'}
+                  </Button>
+                )}
+              </CopyButton>
+            </Group>
+          </Group>
+        </Paper>
+
+        {/* Layout: Left Sub-Sidebar + Right Active Section Content */}
+        <Box>
           <style>{`
             @media (min-width: 960px) {
               .mutiny-training-grid {

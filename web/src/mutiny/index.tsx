@@ -15,6 +15,7 @@ import { MUTINY_NAV_ITEMS, MUTINY_PATH, MutinyMe, MutinyNavItem } from './shared
 import { WelcomeTab } from './welcome';
 import { DetailsTab } from './details';
 import { PunishmentCalculatorTab } from './punishment-calculator';
+import { StaffHandbookTab } from './staff-handbook';
 import { ServerRulesTab } from './server-rules';
 import { StaffTrainingTab } from './staff-training';
 
@@ -331,6 +332,9 @@ export function MutinyStaffHub({ path }: { path: string }) {
             )}
             {activeItem.slug === 'calculator' && (
               <PunishmentCalculatorTab me={me} />
+            )}
+            {activeItem.slug === 'handbook' && (
+              <StaffHandbookTab />
             )}
             {activeItem.slug === 'rules' && (
               <ServerRulesTab />

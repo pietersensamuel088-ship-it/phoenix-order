@@ -7,6 +7,7 @@ import { api, Row } from '../api';
 import { BRAND_GRADIENT } from '../theme';
 import { Eyebrow } from '../components';
 import { startDiscordLogin } from './session';
+import { LuShieldCheck } from 'react-icons/lu';
 import classes from './public.module.css';
 
 const PHOENIX_PATH =
@@ -192,11 +193,13 @@ export function HeroAuthCard({ session }: { session?: Row }) {
             <Box miw={0} style={{ flex: 1 }}>
               <Text fw={700} size="md" truncate>{session.display_name}</Text>
               <Group gap={6} mt={2}>
-                {session.is_staff ? (
-                  <Badge color="orange" size="xs" variant="filled">Staff</Badge>
-                ) : (
-                  <Badge color="red" size="xs" variant="light">Member</Badge>
+                {session.is_mutiny_staff && (
+                  <Badge color="red" size="xs" variant="filled">Mutiny Staff</Badge>
                 )}
+                {session.is_staff && (
+                  <Badge color="orange" size="xs" variant="filled">Staff</Badge>
+                )}
+                <Badge color="gray" size="xs" variant="light">Member</Badge>
                 {session.username && (
                   <Text size="xs" c="dimmed" truncate>@{session.username}</Text>
                 )}
@@ -205,6 +208,19 @@ export function HeroAuthCard({ session }: { session?: Row }) {
           </Group>
 
           <Stack gap="xs" mt="xs">
+            {session.is_mutiny_staff && (
+              <Button
+                component="a"
+                href="/mutiny"
+                variant="gradient"
+                gradient={{ from: '#d9480f', to: '#f76707' }}
+                className={classes.glowButton}
+                leftSection={<LuShieldCheck size={18} />}
+                fullWidth
+              >
+                Enter Mutiny Staff Hub →
+              </Button>
+            )}
             {session.is_staff && (
               <Button
                 component="a"
@@ -220,9 +236,9 @@ export function HeroAuthCard({ session }: { session?: Row }) {
             <Button
               component="a"
               href="/member"
-              variant={session.is_staff ? 'default' : 'gradient'}
+              variant={session.is_staff || session.is_mutiny_staff ? 'default' : 'gradient'}
               gradient={BRAND_GRADIENT}
-              className={session.is_staff ? undefined : classes.glowButton}
+              className={session.is_staff || session.is_mutiny_staff ? undefined : classes.glowButton}
               fullWidth
             >
               Enter Member Panel →
@@ -248,20 +264,38 @@ export function HeroAuthCard({ session }: { session?: Row }) {
           </Text>
         </Box>
 
-        <Button
-          size="lg"
-          variant="gradient"
-          gradient={BRAND_GRADIENT}
-          className={`${classes.glowButton} ${classes.authButton}`}
-          leftSection={<DiscordIcon size={22} />}
-          onClick={startDiscordLogin}
-          fullWidth
-        >
-          Login with Discord
-        </Button>
+        <Stack gap="xs">
+          <Button
+            size="lg"
+            variant="gradient"
+            gradient={BRAND_GRADIENT}
+            className={`${classes.glowButton} ${classes.authButton}`}
+            leftSection={<DiscordIcon size={22} />}
+            onClick={() => startDiscordLogin()}
+            fullWidth
+          >
+            Login with Discord
+          </Button>
+
+          <Button
+            size="md"
+            variant="default"
+            className={classes.glowButton}
+            style={{
+              borderColor: 'rgba(255, 104, 38, 0.45)',
+              background: 'rgba(255, 104, 38, 0.08)',
+              fontWeight: 700,
+            }}
+            leftSection={<LuShieldCheck size={18} color="#ff6826" />}
+            onClick={() => startDiscordLogin('/mutiny')}
+            fullWidth
+          >
+            Mutiny Staff Login
+          </Button>
+        </Stack>
 
         <Text size="xs" c="dimmed" ta="center" className={classes.authNote}>
-          🛡️ Permissions (Staff & Member) are automatically synchronized from your Discord roles.
+          🛡️ Mutiny Staff section is restricted. Access requires authorization by an assigned website staff member.
         </Text>
       </Stack>
     </Card>
@@ -297,6 +331,7 @@ const NAV_LINKS = [
   { href: '#about', label: 'About' },
   { href: '#rules', label: 'Rules' },
   { href: '#members', label: 'Members' },
+  { href: '/mutiny', label: 'Mutiny Staff' },
 ];
 
 export function PublicPage() {

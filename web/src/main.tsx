@@ -19,12 +19,14 @@ import { GuideTrayFileLoadingPage } from './pages/guide-tray-file-loading';
 const CommandCenter = lazy(() => import('./pages/command-center').then(m => ({ default: m.CommandCenter })));
 const MemberPanel = lazy(() => import('./member').then(m => ({ default: m.MemberPanel })));
 const WheelPage = lazy(() => import('./pages/giveaway').then(m => ({ default: m.WheelPage })));
+const MutinyStaffHub = lazy(() => import('./mutiny').then(m => ({ default: m.MutinyStaffHub })));
 
 function App() {
   const path = usePath();
   if (path === '/') return <PublicPage />;
   if (path === CC || path.startsWith(`${CC}/`)) return <CommandCenter path={path} />;
   if (path === '/member' || path.startsWith('/member/')) return <MemberPanel path={path} />;
+  if (path === '/mutiny' || path.startsWith('/mutiny/')) return <MutinyStaffHub path={path} />;
   if (path === '/about') return <AboutPage />;
   if (path === '/guide/console-log') return <GuideConsoleLogPage />;
   if (path === '/guide/browser-picker') return <GuideBrowserPickerPage />;

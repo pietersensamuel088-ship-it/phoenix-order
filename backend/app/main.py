@@ -176,10 +176,12 @@ async def app_version(): return {"version":read_version()}
 OAUTH_STATE_COOKIE = "phoenix_oauth_state"
 
 @app.get("/api/auth/login")
-async def login(response: Response):
+async def login(response: Response, target: str | None = None):
     # The state ties the Discord callback to this browser, so nobody can log a victim into their own account (login CSRF).
     state = secrets.token_urlsafe(24)
     response.set_cookie(OAUTH_STATE_COOKIE, state, httponly=True, secure=cfg.cookie_secure, samesite="lax", max_age=600, path="/api/auth")
+    if target and target.startswith("/"):
+        response.set_cookie("phoenix_target", target, httponly=True, secure=cfg.cookie_secure, samesite="lax", max_age=600, path="/api/auth")
     query = urlencode({"client_id":cfg.discord_client_id,"redirect_uri":cfg.discord_redirect_uri,"response_type":"code","scope":"identify guilds.members.read","state":state})
     return {"url": f"https://discord.com/oauth2/authorize?{query}"}
 
@@ -204,13 +206,18 @@ async def callback(request: Request, code: str | None = None, state: str | None 
     highest=max(ranks,key=lambda r:r.position,default=None)
     is_staff=bool(highest and highest.staff_access)
     login_action="staff_login" if is_staff else "member_login"
-    redirect_path="/command-center" if is_staff else "/member"
+    target = request.cookies.get("phoenix_target")
+    if target and target.startswith("/"):
+        redirect_path = target
+    else:
+        redirect_path = "/command-center" if is_staff else "/member"
     # Audit the login — deliver_audit_logs routes staff_login/member_login to the login channel
     db.add(AuditLog(action=login_action,actor_id=int(identity["id"]),target_id=None,old_value=None,new_value={"username":identity.get("username"),"display_name":member.display_name,"rank":highest.name if highest else None,"is_staff":is_staff},reason="Discord OAuth login"))
     await db.commit()
     response=Response(status_code=302,headers={"Location":cfg.public_app_url+redirect_path})
     response.set_cookie("phoenix_session",serializer.dumps({"id":int(identity["id"]),"roles":roles}),httponly=True,secure=cfg.cookie_secure,samesite="lax",max_age=28800,path="/")
     response.delete_cookie(OAUTH_STATE_COOKIE,path="/api/auth")
+    response.delete_cookie("phoenix_target",path="/api/auth")
     return response
 
 @app.post("/api/auth/logout")
@@ -227,7 +234,23 @@ async def auth_session(request: Request, db: AsyncSession = Depends(get_session)
     if not member or member.left_at is not None: return {"logged_in": False}
     ranks = (await db.scalars(select(Rank).where(Rank.active.is_(True), Rank.discord_role_id.in_(member.discord_roles or [])))).all()
     highest = max(ranks, key=lambda r: r.position, default=None)
-    return {"logged_in": True, "is_staff": bool(highest and highest.staff_access), "discord_id": str(member.discord_id)}
+    all_perms = set()
+    for r in ranks:
+        if r.permissions: all_perms.update(r.permissions)
+    mutiny_setting = await setting_value(db, "mutiny_staff")
+    mutiny_role_ids = {int(x) for x in mutiny_setting.get("role_ids", []) if str(x).isdigit()}
+    member_roles_set = set(member.discord_roles or [])
+    has_mutiny_role = bool(mutiny_role_ids & member_roles_set)
+    is_mutiny_staff = bool("admin" in all_perms or "mutiny.staff" in all_perms or has_mutiny_role)
+    return {
+        "logged_in": True,
+        "is_staff": bool(highest and highest.staff_access),
+        "is_mutiny_staff": is_mutiny_staff,
+        "discord_id": str(member.discord_id),
+        "display_name": member.display_name,
+        "username": member.username,
+        "avatar_url": member.avatar_url,
+    }
 
 @app.get("/api/me")
 async def me(user: dict=Depends(current_user), db: AsyncSession=Depends(get_session)):
@@ -1898,3 +1921,79 @@ async def update_temp_party_settings(data:TempPartySettings,user:dict=Depends(re
     else: row.value={**(row.value or {}),"max_hours":data.max_hours}
     if old!=data.max_hours: await add_audit(db,"temp_party_settings_updated",user["id"],None,old={"max_hours":old},new={"max_hours":data.max_hours},reason=f"Temp party max duration changed from {old}h to {data.max_hours}h")
     await db.commit(); return {"updated":True}
+
+# ---------------------------------------------------------------------------
+# Mutiny Staff Hub
+# ---------------------------------------------------------------------------
+async def mutiny_staff_user(request: Request, db: AsyncSession = Depends(get_session)) -> dict:
+    raw = request.cookies.get("phoenix_session")
+    try: user = serializer.loads(raw, max_age=28800) if raw else None
+    except BadSignature: user = None
+    if not user: raise HTTPException(401, "Login required")
+    member = await db.get(Member, user["id"])
+    if not member or member.left_at is not None:
+        raise HTTPException(403, "You must be an active Phoenix Order / Mutiny member")
+    ranks = (await db.scalars(select(Rank).where(Rank.active.is_(True), Rank.discord_role_id.in_(member.discord_roles or [])))).all()
+    all_perms = set()
+    for r in ranks:
+        if r.permissions: all_perms.update(r.permissions)
+    mutiny_setting = await setting_value(db, "mutiny_staff")
+    mutiny_role_ids = {int(x) for x in mutiny_setting.get("role_ids", []) if str(x).isdigit()}
+    member_roles_set = set(member.discord_roles or [])
+    has_mutiny_role = bool(mutiny_role_ids & member_roles_set)
+    if "admin" not in all_perms and "mutiny.staff" not in all_perms and not has_mutiny_role:
+        raise HTTPException(403, "Mutiny Staff clearance required. An authorized staff member must grant you the Mutiny Staff role.")
+    highest = max(ranks, key=lambda r: r.position, default=None)
+    return {**user, "member": member, "highest_rank": highest, "permissions": all_perms, "ranks": ranks}
+
+@app.get("/api/mutiny/me")
+async def mutiny_me(data: dict = Depends(mutiny_staff_user), db: AsyncSession = Depends(get_session)):
+    member: Member = data["member"]
+    steam_info = None
+    if member.steam_id64:
+        try:
+            steam_info = await resolve_steam(member.steam_id64)
+        except Exception:
+            steam_info = {
+                "steam_id64": member.steam_id64,
+                "persona_name": None,
+                "avatar_url": None,
+                "profile_url": f"https://steamcommunity.com/profiles/{member.steam_id64}"
+            }
+    highest = data.get("highest_rank")
+    return {
+        "discord": {
+            "id": str(member.discord_id),
+            "username": member.username,
+            "display_name": member.display_name,
+            "avatar_url": member.avatar_url,
+            "joined_at": member.joined_at.isoformat() if member.joined_at else None,
+            "status": member.status,
+            "roles": member.discord_roles or [],
+        },
+        "steam": steam_info,
+        "rank": {
+            "name": highest.name,
+            "position": highest.position,
+            "role_id": str(highest.discord_role_id)
+        } if highest else None,
+        "permissions": list(data.get("permissions") or []),
+    }
+
+@app.get("/api/mutiny/settings")
+async def get_mutiny_settings(user: dict = Depends(require("admin")), db: AsyncSession = Depends(get_session)):
+    setting = await setting_value(db, "mutiny_staff")
+    return {"role_ids": [str(x) for x in setting.get("role_ids", [])]}
+
+@app.put("/api/mutiny/settings")
+async def update_mutiny_settings(data: dict, user: dict = Depends(require("admin")), db: AsyncSession = Depends(get_session)):
+    row = await db.get(Setting, "mutiny_staff")
+    if not row:
+        row = Setting(key="mutiny_staff", value=data)
+        db.add(row)
+    else:
+        row.value = data
+    await add_audit(db, "mutiny_settings_updated", user["id"], new=data, reason="Mutiny staff configuration updated")
+    await db.commit()
+    return {"ok": True}
+

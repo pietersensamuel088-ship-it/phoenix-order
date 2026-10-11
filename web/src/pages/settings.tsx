@@ -10,6 +10,7 @@ import { MeetingCard } from '../meeting-settings';
 
 export const PERMISSION_DESCRIPTIONS: Record<string, string> = {
   admin: 'Full administrator access to the Command Center, rank configuration, and Discord roles.',
+  'mutiny.staff': 'Access to the Mutiny Staff Hub (welcome dashboard, staff commands, personal details).',
   'members.read': 'View active Discord roster, individual profiles, Steam IDs, and member history.',
   'members.rank': 'Elevate and demote member positions in the Phoenix Order hierarchy.',
   'blacklist.manage': 'Add, edit, remove, and sync Steam-enriched blacklist records.',

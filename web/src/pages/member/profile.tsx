@@ -17,7 +17,7 @@ const safeHttps = (url: unknown) => typeof url === 'string' && url.startsWith('h
 
 function Detail({ label, children }: { label: string; children: React.ReactNode }) {
   return <Paper p="md" radius="md">
-    <Text size="xs" c="dimmed" tt="uppercase" style={{ letterSpacing: 1 }}>{label}</Text>
+    <Text size="xs" c="dimmed" tt="uppercase" className="u-letter-spacing-1px">{label}</Text>
     <Box mt={4} fw={700}>{children}</Box>
   </Paper>;
 }
@@ -68,7 +68,7 @@ export function ProfilePage({ me }: { me: Row }) {
       </Detail>
       <Detail label="Steam ID">
         {me.steam_id64
-          ? <Text span fw={700} style={{ wordBreak: 'break-all' }}>{me.steam_id64}</Text>
+          ? <Text span fw={700} className="u-word-break-break-all">{me.steam_id64}</Text>
           : <Anchor href={steamPath} onClick={linkHandler(steamPath)} fw={700}>Link your Steam account →</Anchor>}
       </Detail>
       <Detail label="Rank">{me.rank?.name || 'Unranked'}</Detail>
@@ -157,7 +157,7 @@ export function SteamPage({ me, onChanged }: { me: Row; onChanged: () => void })
 
     <Stack gap="md" maw={720}>
       <Paper p="md" radius="md">
-        <Text size="xs" c="dimmed" tt="uppercase" style={{ letterSpacing: 1 }}>Linked account</Text>
+        <Text size="xs" c="dimmed" tt="uppercase" className="u-letter-spacing-1px">Linked account</Text>
         {me.steam_id64
           ? <Group justify="space-between" mt={6} wrap="wrap">
             <Anchor
@@ -165,7 +165,7 @@ export function SteamPage({ me, onChanged }: { me: Row; onChanged: () => void })
               target="_blank"
               rel="noreferrer"
               fw={700}
-              style={{ wordBreak: 'break-all' }}
+              className="u-word-break-break-all"
             >
               {me.steam_id64}
             </Anchor>
@@ -209,7 +209,7 @@ export function SteamPage({ me, onChanged }: { me: Row; onChanged: () => void })
                   {profileHref && <>
                     {' · '}
                     <Anchor href={profileHref} target="_blank" rel="noreferrer" size="xs">
-                      open profile <LuExternalLink style={{ verticalAlign: 'middle' }} />
+                      open profile <LuExternalLink className="u-vertical-align-middle" />
                     </Anchor>
                   </>}
                 </Text>

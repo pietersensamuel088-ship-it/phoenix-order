@@ -341,7 +341,7 @@ export function MeetingEditor({ initial, members, ranks, onClose, onSaved }: { i
             </div>
             <Button variant="default" size="xs" onClick={copy}>Copy for Discord</Button>
           </Group>
-          <Code block style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{text}</Code>
+          <Code block className="meeting-1">{text}</Code>
           <DiscordTarget target={target} />
           <Group gap="xs">
             <Button loading={busy === 'publish'} disabled={otherBusy('publish')} onClick={() => save('publish')}>

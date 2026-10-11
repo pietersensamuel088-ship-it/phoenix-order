@@ -18,6 +18,7 @@ import {
   PunishmentRule,
   TRIAL_MODERATOR_COMMANDS,
 } from './data/punishment-data';
+import '../../styles/mutiny.css';
 
 const STEAM_ID32_REGEX = /^STEAM_[0-5]:([01]):(\d+)$/i;
 const STEAM_ID64_REGEX = /^7656\d{13}$/;
@@ -264,7 +265,7 @@ export function PunishmentCalculatorTab({ me }: { me?: MutinyMe }) {
         {/* Clean Minimal Header */}
         <Group justify="space-between" align="center" wrap="wrap">
           <Box>
-            <Text size="xl" fw={800} c="white" style={{ letterSpacing: '0.4px' }}>
+            <Text size="xl" fw={800} c="white" className="u-letter-spacing-0-4px">
               Punishment Calculator &amp; Command Generator
             </Text>
             <Text size="sm" c="dimmed">
@@ -288,11 +289,7 @@ export function PunishmentCalculatorTab({ me }: { me?: MutinyMe }) {
         <Paper
           p="xl"
           radius="lg"
-          style={{
-            background: 'rgba(20, 22, 28, 0.75)',
-            border: '1px solid rgba(255, 255, 255, 0.08)',
-            borderRadius: 18,
-          }}
+          className="punishment-calculator-1"
         >
           <Stack gap="md">
             <Group justify="space-between" align="center" wrap="wrap">
@@ -406,11 +403,7 @@ export function PunishmentCalculatorTab({ me }: { me?: MutinyMe }) {
             {resolvedPlayer && (
               <Paper
                 p="md"
-                style={{
-                  borderRadius: 14,
-                  background: 'rgba(20, 184, 166, 0.08)',
-                  border: '1px solid rgba(20, 184, 166, 0.3)',
-                }}
+                className="punishment-calculator-2"
               >
                 <Group justify="space-between" align="center" wrap="wrap" gap="sm">
                   <Group gap="md" wrap="nowrap">
@@ -419,7 +412,7 @@ export function PunishmentCalculatorTab({ me }: { me?: MutinyMe }) {
                       alt={resolvedPlayer.persona_name || 'Steam Player'}
                       size={48}
                       radius="xl"
-                      style={{ border: '2px solid #2dd4bf' }}
+                      className="u-border-2px-solid-2dd4bf"
                     />
                     <Box>
                       <Group gap="xs" align="center">
@@ -481,11 +474,7 @@ export function PunishmentCalculatorTab({ me }: { me?: MutinyMe }) {
         <Paper
           p="xl"
           radius="lg"
-          style={{
-            background: 'rgba(20, 22, 28, 0.75)',
-            border: '1px solid rgba(255, 255, 255, 0.08)',
-            borderRadius: 18,
-          }}
+          className="punishment-calculator-1"
         >
           <Stack gap="lg">
             <Group justify="space-between" align="center" wrap="wrap" gap="sm">
@@ -570,19 +559,12 @@ export function PunishmentCalculatorTab({ me }: { me?: MutinyMe }) {
         </Paper>
 
         {/* STEP 3 & GENERATED OUTPUT SIDE BY SIDE */}
-        <SimpleGrid cols={{ base: 1, md: 2 }} spacing="xl" style={{ alignItems: 'stretch' }}>
+        <SimpleGrid cols={{ base: 1, md: 2 }} spacing="xl" className="u-align-items-stretch">
           {/* Left Card: Offence Number, Stacking, LTAP */}
           <Paper
             p="xl"
             radius="lg"
-            style={{
-              background: 'rgba(20, 22, 28, 0.75)',
-              border: '1px solid rgba(255, 255, 255, 0.08)',
-              borderRadius: 18,
-              display: 'flex',
-              flexDirection: 'column',
-              justifyContent: 'space-between',
-            }}
+            className="punishment-calculator-3"
           >
             <Stack gap="xl">
               {/* Active Warnings / Offence Number */}
@@ -610,11 +592,7 @@ export function PunishmentCalculatorTab({ me }: { me?: MutinyMe }) {
                         variant={active ? 'filled' : 'default'}
                         color={active ? 'ember' : 'gray'}
                         onClick={() => setPriorWarnings(num)}
-                        style={{
-                          borderRadius: 12,
-                          fontWeight: 700,
-                          fontSize: 15,
-                        }}
+                        className="punishment-calculator-4"
                       >
                         {num}
                       </Button>
@@ -627,11 +605,7 @@ export function PunishmentCalculatorTab({ me }: { me?: MutinyMe }) {
               {selectedRule.stackable ? (
                 <Box
                   p="md"
-                  style={{
-                    borderRadius: 14,
-                    background: 'rgba(20, 184, 166, 0.07)',
-                    border: '1px solid rgba(20, 184, 166, 0.25)',
-                  }}
+                  className="punishment-calculator-5"
                 >
                   <Group justify="space-between" mb="xs">
                     <Group gap="xs">
@@ -654,7 +628,7 @@ export function PunishmentCalculatorTab({ me }: { me?: MutinyMe }) {
                         variant={stackCount === count ? 'filled' : 'default'}
                         color={count === 5 ? 'red' : stackCount === count ? 'teal' : 'gray'}
                         onClick={() => setStackCount(count)}
-                        style={{ borderRadius: 10 }}
+                        className="u-border-radius-10px"
                       >
                         {count === 5 ? '5+' : `×${count}`}
                       </Button>
@@ -662,7 +636,7 @@ export function PunishmentCalculatorTab({ me }: { me?: MutinyMe }) {
                   </SimpleGrid>
 
                   {calc.suggestMassRule && (
-                    <Group justify="space-between" align="center" mt="sm" pt="xs" style={{ borderTop: '1px solid rgba(255,255,255,0.08)' }}>
+                    <Group justify="space-between" align="center" mt="sm" pt="xs" className="u-border-top-1px-solid-rgba-255-255-255-0-08">
                       <Text size="xs" c="red.3" fw={600}>
                         5+ counts is {selectedRule.massEquivalentId?.toUpperCase()}
                       </Text>
@@ -686,11 +660,7 @@ export function PunishmentCalculatorTab({ me }: { me?: MutinyMe }) {
                   justify="space-between"
                   px="md"
                   py="sm"
-                  style={{
-                    borderRadius: 14,
-                    background: 'rgba(255, 255, 255, 0.02)',
-                    border: '1px solid rgba(255, 255, 255, 0.06)',
-                  }}
+                  className="punishment-calculator-6"
                 >
                   <Text size="xs" c="dimmed">
                     Stacking is only enabled for RDM, ARDM, and RDA.
@@ -790,10 +760,7 @@ export function PunishmentCalculatorTab({ me }: { me?: MutinyMe }) {
                 <Text
                   fw={800}
                   c="white"
-                  style={{
-                    fontSize: 'clamp(1.45rem, 2.5vw, 2rem)',
-                    lineHeight: 1.2,
-                  }}
+                  className="punishment-calculator-7"
                 >
                   {calc.finalPunishmentText}
                 </Text>
@@ -809,14 +776,10 @@ export function PunishmentCalculatorTab({ me }: { me?: MutinyMe }) {
               {calc.requiresSlt && (
                 <Paper
                   p="sm"
-                  style={{
-                    borderRadius: 12,
-                    background: 'rgba(220, 38, 38, 0.22)',
-                    border: '1px solid rgba(248, 113, 113, 0.5)',
-                  }}
+                  className="punishment-calculator-8"
                 >
                   <Group gap="xs" wrap="nowrap">
-                    <LuShieldAlert size={18} color="#fca5a5" style={{ flexShrink: 0 }} />
+                    <LuShieldAlert size={18} color="#fca5a5" className="u-flex-shrink-0" />
                     <Text size="xs" c="red.1" fw={600}>
                       SLT+ Required: {calc.finalStep.sltNote || calc.rawStep.sltNote || 'Consult SLT+'}
                     </Text>
@@ -828,14 +791,10 @@ export function PunishmentCalculatorTab({ me }: { me?: MutinyMe }) {
               {calc.isServerBan && !staffCanBan && (
                 <Paper
                   p="sm"
-                  style={{
-                    borderRadius: 12,
-                    background: 'rgba(245, 158, 11, 0.16)',
-                    border: '1px solid rgba(251, 191, 36, 0.45)',
-                  }}
+                  className="punishment-calculator-9"
                 >
                   <Group gap="xs" wrap="nowrap" align="flex-start">
-                    <LuShieldAlert size={18} color="#fbbf24" style={{ flexShrink: 0, marginTop: 2 }} />
+                    <LuShieldAlert size={18} color="#fbbf24" className="punishment-calculator-10" />
                     <Box>
                       <Text size="xs" c="yellow.2" fw={700}>
                         S-Mod+ Ban Clearance Required ({staffRankName} Cannot Ban)
@@ -851,11 +810,7 @@ export function PunishmentCalculatorTab({ me }: { me?: MutinyMe }) {
               {/* 1. Prepared Warning Command Field + Copy Command Button */}
               <Paper
                 p="md"
-                style={{
-                  borderRadius: 14,
-                  background: 'rgba(0, 0, 0, 0.4)',
-                  border: '1px solid rgba(255, 255, 255, 0.1)',
-                }}
+                className="punishment-calculator-11"
               >
                 <Stack gap="xs">
                   <Group justify="space-between" align="center">
@@ -914,11 +869,7 @@ export function PunishmentCalculatorTab({ me }: { me?: MutinyMe }) {
               {calc.actionCommands.length > 0 && (
                 <Paper
                   p="md"
-                  style={{
-                    borderRadius: 14,
-                    background: 'rgba(255, 104, 38, 0.07)',
-                    border: '1px solid rgba(255, 104, 38, 0.3)',
-                  }}
+                  className="punishment-calculator-12"
                 >
                   <Stack gap="sm">
                     <Group gap="xs">
@@ -932,11 +883,7 @@ export function PunishmentCalculatorTab({ me }: { me?: MutinyMe }) {
                       <Box
                         key={`${act.id}-${idx}`}
                         p="xs"
-                        style={{
-                          borderRadius: 10,
-                          background: 'rgba(0, 0, 0, 0.35)',
-                          border: '1px solid rgba(255, 255, 255, 0.08)',
-                        }}
+                        className="punishment-calculator-13"
                       >
                         <Stack gap={6}>
                           <Group justify="space-between" align="center">
@@ -954,7 +901,7 @@ export function PunishmentCalculatorTab({ me }: { me?: MutinyMe }) {
                             <TextInput
                               readOnly
                               size="xs"
-                              style={{ flex: 1 }}
+                              className="u-flex-1"
                               value={act.command}
                               styles={{
                                 input: {
@@ -985,13 +932,13 @@ export function PunishmentCalculatorTab({ me }: { me?: MutinyMe }) {
                           {/* Optional SteamID / Secondary Command (e.g. !jailid or !jblacklist) */}
                           {act.altCommand && (
                             <Group gap="xs" wrap="nowrap" mt={2}>
-                              <Text size="11px" c="dimmed" fw={600} style={{ whiteSpace: 'nowrap' }}>
+                              <Text size="11px" c="dimmed" fw={600} className="u-white-space-nowrap">
                                 {act.altLabel}:
                               </Text>
                               <TextInput
                                 readOnly
                                 size="xs"
-                                style={{ flex: 1 }}
+                                className="u-flex-1"
                                 value={act.altCommand}
                                 styles={{
                                   input: {
@@ -1033,11 +980,7 @@ export function PunishmentCalculatorTab({ me }: { me?: MutinyMe }) {
         <Paper
           p="xl"
           radius="lg"
-          style={{
-            background: 'rgba(20, 22, 28, 0.75)',
-            border: '1px solid rgba(255, 255, 255, 0.08)',
-            borderRadius: 18,
-          }}
+          className="punishment-calculator-1"
         >
           <Group justify="space-between" mb="md">
             <Text fw={700} size="sm" c="white">
@@ -1103,11 +1046,7 @@ export function PunishmentCalculatorTab({ me }: { me?: MutinyMe }) {
         <Paper
           p="xl"
           radius="lg"
-          style={{
-            background: 'rgba(20, 22, 28, 0.75)',
-            border: '1px solid rgba(255, 255, 255, 0.08)',
-            borderRadius: 18,
-          }}
+          className="punishment-calculator-1"
         >
           <Stack gap="lg">
             <Group justify="space-between" align="center" wrap="wrap">
@@ -1126,11 +1065,7 @@ export function PunishmentCalculatorTab({ me }: { me?: MutinyMe }) {
                 <Paper
                   key={cmd.command}
                   p="sm"
-                  style={{
-                    borderRadius: 12,
-                    background: 'rgba(255, 255, 255, 0.02)',
-                    border: '1px solid rgba(255, 255, 255, 0.06)',
-                  }}
+                  className="punishment-calculator-14"
                 >
                   <Group justify="space-between" align="center" mb={2}>
                     <Text ff="monospace" size="xs" fw={700} c="orange.3">

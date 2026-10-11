@@ -45,7 +45,7 @@ function Detail({ id, close }: { id?: string; close: () => void }) {
       {data.forms.length ? <Table highlightOnHover>
         <Table.Thead><Table.Tr><Table.Th>Member</Table.Th><Table.Th>Attendance</Table.Th><Table.Th>Status</Table.Th></Table.Tr></Table.Thead>
         <Table.Tbody>{data.forms.map((f: Row) => <Fragment key={f.id}>
-          <Table.Tr style={{ cursor: 'pointer' }} onClick={() => setOpen(open === f.id ? undefined : f.id)}>
+          <Table.Tr className="u-cursor-pointer" onClick={() => setOpen(open === f.id ? undefined : f.id)}>
             <Table.Td><Person avatar={f.member?.avatar_url} name={f.member?.display_name || f.member_id} sub={`@${f.member?.username || 'unknown'}`} /></Table.Td>
             <Table.Td><Badge variant="light" color={f.attendance === 'no' ? 'red' : 'gray'}>{ATTENDANCE_LABEL[f.attendance]}</Badge></Table.Td>
             <Table.Td><Badge variant="light" color={STATUS_COLOR[f.status] || 'gray'}>{f.status}</Badge></Table.Td>
@@ -107,7 +107,7 @@ export function MeetingsHistoryPage() {
       {loading && <Loader size="sm" mb={8} aria-label="Loading meetings" />}
     </Group>
     {!rows ? <Loader size="sm" /> : rows.length
-      ? <Box style={{ overflowX: 'auto' }}><Table highlightOnHover>
+      ? <Box className="u-overflow-x-auto"><Table highlightOnHover>
           <Table.Thead><Table.Tr>
             <Table.Th>Date</Table.Th><Table.Th>Type</Table.Th><Table.Th>Status</Table.Th>
             <Table.Th>Attending</Table.Th><Table.Th>Maybe</Table.Th><Table.Th>No</Table.Th><Table.Th />

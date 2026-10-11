@@ -47,7 +47,7 @@ export function applyPreferences() {
 
 function Value({ label, children }: { label: string; children: React.ReactNode }) {
   return <Box>
-    <Text size="xs" c="dimmed" tt="uppercase" style={{ letterSpacing: 1 }}>{label}</Text>
+    <Text size="xs" c="dimmed" tt="uppercase" className="u-letter-spacing-1px">{label}</Text>
     <Text fw={700}>{children}</Text>
   </Box>;
 }

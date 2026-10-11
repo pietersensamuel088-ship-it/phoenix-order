@@ -217,17 +217,17 @@ function TicketCard({ ticket: t, onMessages }: { ticket: Row; onMessages: (messa
           </Text>
         )}
 
-        <Text size="sm" style={{ whiteSpace: 'pre-wrap' }}>{t.description}</Text>
+        <Text size="sm" className="u-white-space-pre-wrap">{t.description}</Text>
 
         {t.staff_notes && (
           <Alert variant="light" color="teal" title="Staff resolution note">
-            <Text size="sm" style={{ whiteSpace: 'pre-wrap' }}>{t.staff_notes}</Text>
+            <Text size="sm" className="u-white-space-pre-wrap">{t.staff_notes}</Text>
           </Alert>
         )}
 
         {messages.length > 0 && (
           <Stack gap="xs">
-            <Text size="xs" c="dimmed" tt="uppercase" style={{ letterSpacing: 1 }}>
+            <Text size="xs" c="dimmed" tt="uppercase" className="u-letter-spacing-1px">
               Conversation & staff replies ({messages.length})
             </Text>
             {messages.map((m, idx) => (
@@ -247,7 +247,7 @@ function TicketCard({ ticket: t, onMessages }: { ticket: Row; onMessages: (messa
                   </Text>
                   <Text size="xs" c="dimmed" component="time">{date(m.at)}</Text>
                 </Group>
-                <Text size="sm" mt={4} style={{ whiteSpace: 'pre-wrap' }}>{m.text}</Text>
+                <Text size="sm" mt={4} className="u-white-space-pre-wrap">{m.text}</Text>
               </Paper>
             ))}
           </Stack>

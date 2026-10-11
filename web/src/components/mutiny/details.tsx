@@ -12,6 +12,7 @@ import { api } from '../../lib/api';
 import { notify } from '../../app/ui';
 import { BRAND_GRADIENT } from '../../app/theme';
 import { Eyebrow } from '../common/blocks';
+import '../../styles/mutiny.css';
 
 export function DetailsTab({ me, onReload }: { me: MutinyMe; onReload: () => void }) {
   const [steamInput, setSteamInput] = useState('');
@@ -56,12 +57,7 @@ export function DetailsTab({ me, onReload }: { me: MutinyMe; onReload: () => voi
           <Paper
             p="xl"
             radius="lg"
-            style={{
-              background: 'linear-gradient(145deg, rgba(24, 21, 26, 0.95), rgba(15, 16, 20, 0.95))',
-              border: '1px solid rgba(88, 101, 242, 0.3)',
-              borderRadius: 18,
-              boxShadow: '0 10px 30px rgba(0, 0, 0, 0.4)',
-            }}
+            className="details-1"
           >
             <Stack gap="lg">
               <Group justify="space-between" align="center">
@@ -80,9 +76,9 @@ export function DetailsTab({ me, onReload }: { me: MutinyMe; onReload: () => voi
                   alt={me.discord.display_name}
                   size={84}
                   radius="xl"
-                  style={{ border: '3px solid #5865F2', boxShadow: '0 0 16px rgba(88, 101, 242, 0.3)' }}
+                  className="details-2"
                 />
-                <Box miw={0} style={{ flex: 1 }}>
+                <Box miw={0} className="u-flex-1">
                   <Text fw={700} size="xl" truncate>{me.discord.display_name}</Text>
                   {me.discord.username && (
                     <Text size="sm" c="dimmed">@{me.discord.username}</Text>
@@ -106,7 +102,7 @@ export function DetailsTab({ me, onReload }: { me: MutinyMe; onReload: () => voi
                 <Box>
                   <Text size="xs" c="dimmed" tt="uppercase" fw={600}>Discord User ID</Text>
                   <Group gap="xs" mt={4} wrap="nowrap">
-                    <Code style={{ fontSize: 14, padding: '6px 10px', flex: 1 }}>{me.discord.id}</Code>
+                    <Code className="details-3">{me.discord.id}</Code>
                     <CopyButton value={me.discord.id}>
                       {({ copied, copy }) => (
                         <ActionIcon color={copied ? 'teal' : 'gray'} variant="light" onClick={copy} size="lg">
@@ -151,13 +147,13 @@ export function DetailsTab({ me, onReload }: { me: MutinyMe; onReload: () => voi
                     Rank Clearance &amp; Capabilities
                   </Text>
                   <SimpleGrid cols={1} spacing={6}>
-                    <Group justify="space-between" px="sm" py={6} style={{ borderRadius: 10, background: 'rgba(255,255,255,0.03)' }}>
+                    <Group justify="space-between" px="sm" py={6} className="details-4">
                       <Text size="xs" fw={600} c="white">Warnings, Jails, Dmgbans, Mutes &amp; Gags</Text>
                       <Badge color="teal" variant="light" size="xs" radius="xl" leftSection={<LuShieldCheck size={11} />}>
                         Allowed (T-Mod+)
                       </Badge>
                     </Group>
-                    <Group justify="space-between" px="sm" py={6} style={{ borderRadius: 10, background: 'rgba(255,255,255,0.03)' }}>
+                    <Group justify="space-between" px="sm" py={6} className="details-4">
                       <Text size="xs" fw={600} c="white">Server Bans (Executing Bans)</Text>
                       {canBan ? (
                         <Badge color="teal" variant="light" size="xs" radius="xl" leftSection={<LuShieldCheck size={11} />}>
@@ -169,7 +165,7 @@ export function DetailsTab({ me, onReload }: { me: MutinyMe; onReload: () => voi
                         </Badge>
                       )}
                     </Group>
-                    <Group justify="space-between" px="sm" py={6} style={{ borderRadius: 10, background: 'rgba(255,255,255,0.03)' }}>
+                    <Group justify="space-between" px="sm" py={6} className="details-4">
                       <Text size="xs" fw={600} c="white">Staff Training &amp; Onboarding</Text>
                       {canTrain ? (
                         <Badge color="teal" variant="light" size="xs" radius="xl" leftSection={<LuShieldCheck size={11} />}>
@@ -216,9 +212,9 @@ export function DetailsTab({ me, onReload }: { me: MutinyMe; onReload: () => voi
                       alt={me.steam.persona_name || 'Steam Avatar'}
                       size={84}
                       radius="md"
-                      style={{ border: '3px solid #66c0f4', boxShadow: '0 0 16px rgba(102, 192, 244, 0.3)' }}
+                      className="details-5"
                     />
-                    <Box miw={0} style={{ flex: 1 }}>
+                    <Box miw={0} className="u-flex-1">
                       <Text fw={700} size="xl" truncate>{me.steam.persona_name || 'Steam User'}</Text>
                       <Text size="sm" c="dimmed">Verified In-Game Profile</Text>
                       <Anchor
@@ -227,7 +223,7 @@ export function DetailsTab({ me, onReload }: { me: MutinyMe; onReload: () => voi
                         rel="noreferrer"
                         size="xs"
                         c="blue"
-                        style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginTop: 4 }}
+                        className="details-6"
                       >
                         Open Community Profile <LuExternalLink size={12} />
                       </Anchor>
@@ -240,7 +236,7 @@ export function DetailsTab({ me, onReload }: { me: MutinyMe; onReload: () => voi
                     <Box>
                       <Text size="xs" c="dimmed" tt="uppercase" fw={600}>SteamID64 (Decimal)</Text>
                       <Group gap="xs" mt={4} wrap="nowrap">
-                        <Code style={{ fontSize: 14, padding: '6px 10px', flex: 1 }}>{me.steam.steam_id64}</Code>
+                        <Code className="details-3">{me.steam.steam_id64}</Code>
                         <CopyButton value={me.steam.steam_id64}>
                           {({ copied, copy }) => (
                             <ActionIcon color={copied ? 'teal' : 'gray'} variant="light" onClick={copy} size="lg">
@@ -261,7 +257,7 @@ export function DetailsTab({ me, onReload }: { me: MutinyMe; onReload: () => voi
                 </>
               ) : (
                 <Stack gap="md">
-                  <Box p="md" style={{ background: 'rgba(255, 142, 82, 0.08)', borderRadius: 8, border: '1px solid rgba(255, 142, 82, 0.2)' }}>
+                  <Box p="md" className="details-7">
                     <Text fw={600} size="sm" c="orange">No Steam Account Linked Yet</Text>
                     <Text size="xs" c="dimmed" mt={4}>
                       Connecting your Steam profile enables server commands to identify you and logs in-game staff actions accurately.
@@ -275,7 +271,7 @@ export function DetailsTab({ me, onReload }: { me: MutinyMe; onReload: () => voi
                         placeholder="e.g. 76561198000000000 or steamcommunity.com/id/name"
                         value={steamInput}
                         onChange={e => setSteamInput(e.currentTarget.value)}
-                        style={{ flex: 1 }}
+                        className="u-flex-1"
                       />
                       <Button
                         variant="gradient"
@@ -297,11 +293,7 @@ export function DetailsTab({ me, onReload }: { me: MutinyMe; onReload: () => voi
         <Paper
           p="xl"
           radius="lg"
-          style={{
-            background: 'linear-gradient(145deg, rgba(22, 20, 26, 0.9), rgba(14, 15, 20, 0.95))',
-            border: '1px solid rgba(255, 255, 255, 0.08)',
-            borderRadius: 18,
-          }}
+          className="details-8"
         >
           <Stack gap="md">
             <Group justify="space-between" align="center" wrap="wrap">
@@ -354,7 +346,7 @@ export function DetailsTab({ me, onReload }: { me: MutinyMe; onReload: () => voi
                         )}
                       </Group>
 
-                      <Code style={{ fontSize: 11, background: 'rgba(0,0,0,0.35)' }}>
+                      <Code className="details-9">
                         Role ID: {tier.role_id}
                       </Code>
 

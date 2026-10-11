@@ -9,8 +9,8 @@ const emptyForm = { party_name: '', party_password: '', base_location: '', reaso
 
 function Value({ label, children }: { label: string; children: React.ReactNode }) {
   return <Box>
-    <Text size="xs" c="dimmed" tt="uppercase" style={{ letterSpacing: 1 }}>{label}</Text>
-    <Text fw={700} style={{ wordBreak: 'break-word' }}>{children}</Text>
+    <Text size="xs" c="dimmed" tt="uppercase" className="u-letter-spacing-1px">{label}</Text>
+    <Text fw={700} className="u-word-break-break-word">{children}</Text>
   </Box>;
 }
 

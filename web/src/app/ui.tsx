@@ -29,7 +29,7 @@ export function confirmAction({ title, message, confirmLabel, danger }: ConfirmO
     const settle = (ok: boolean) => { if (!settled) { settled = true; resolve(ok); } };
     modals.openConfirmModal({
       title,
-      children: message ? <Text size="sm" style={{ whiteSpace: 'pre-line' }}>{message}</Text> : null,
+      children: message ? <Text size="sm" className="u-white-space-pre-line">{message}</Text> : null,
       labels: { confirm: confirmLabel || 'Confirm', cancel: 'Cancel' },
       confirmProps: { color: danger ? 'red' : undefined, 'data-autofocus': true },
       onConfirm: () => settle(true),

@@ -17,6 +17,7 @@ import {
   TrainingChecklistItem,
   TrainingSection,
 } from './data/training-data';
+import '../../styles/mutiny.css';
 
 type ActiveViewId =
   | 'interview-prep'
@@ -86,7 +87,7 @@ function ChecklistRow({
       }}
     >
       <Group justify="space-between" align="flex-start" wrap="nowrap" gap="md">
-        <Group align="flex-start" wrap="nowrap" gap="sm" style={{ flex: 1 }}>
+        <Group align="flex-start" wrap="nowrap" gap="sm" className="u-flex-1">
           <Checkbox
             checked={checked}
             onChange={() => {}}
@@ -96,7 +97,7 @@ function ChecklistRow({
             mt={2}
             styles={{ input: { cursor: 'pointer' } }}
           />
-          <Box style={{ flex: 1 }}>
+          <Box className="u-flex-1">
             <Group gap="xs" wrap="wrap">
               <Text
                 fw={700}
@@ -116,7 +117,7 @@ function ChecklistRow({
               )}
             </Group>
             {item.detail && (
-              <Text size="xs" c="dimmed" mt={4} style={{ lineHeight: 1.5 }}>
+              <Text size="xs" c="dimmed" mt={4} className="u-line-height-1-5">
                 {item.detail}
               </Text>
             )}
@@ -175,11 +176,7 @@ function SectionDetailView({
       <Paper
         p="xl"
         radius="lg"
-        style={{
-          background: 'linear-gradient(145deg, rgba(24, 22, 29, 0.92), rgba(15, 16, 22, 0.96))',
-          border: '1px solid rgba(255, 104, 38, 0.28)',
-          borderRadius: 18,
-        }}
+        className="staff-training-1"
       >
         <Stack gap="sm">
           <Group justify="space-between" align="center" wrap="wrap">
@@ -266,13 +263,13 @@ function SectionDetailView({
                     ? '#2dd4bf'
                     : '#fb923c'
               }
-              style={{ flexShrink: 0, marginTop: 2 }}
+              className="punishment-calculator-10"
             />
             <Box>
               <Text fw={700} size="sm" c="white">
                 {section.alertBanner.title}
               </Text>
-              <Text size="xs" c="gray.3" mt={2} style={{ lineHeight: 1.5 }}>
+              <Text size="xs" c="gray.3" mt={2} className="u-line-height-1-5">
                 {section.alertBanner.message}
               </Text>
             </Box>
@@ -288,11 +285,7 @@ function SectionDetailView({
               key={link.url}
               p="md"
               radius="lg"
-              style={{
-                borderRadius: 16,
-                background: 'rgba(59, 130, 246, 0.08)',
-                border: '1px solid rgba(59, 130, 246, 0.3)',
-              }}
+              className="staff-training-2"
             >
               <Group justify="space-between" align="flex-start" wrap="nowrap">
                 <Box>
@@ -313,7 +306,7 @@ function SectionDetailView({
                   color="blue"
                   variant="light"
                   rightSection={<LuExternalLink size={13} />}
-                  style={{ flexShrink: 0 }}
+                  className="u-flex-shrink-0"
                 >
                   Open Link
                 </Button>
@@ -328,11 +321,7 @@ function SectionDetailView({
         <Paper
           p="lg"
           radius="lg"
-          style={{
-            borderRadius: 16,
-            background: 'rgba(20, 22, 28, 0.85)',
-            border: '1px solid rgba(255, 255, 255, 0.08)',
-          }}
+          className="staff-training-3"
         >
           <Text fw={700} size="sm" c="orange.3" mb="sm">
             Quick Copy Binds &amp; Responses
@@ -342,11 +331,7 @@ function SectionDetailView({
               <Box
                 key={snip.label}
                 p="sm"
-                style={{
-                  borderRadius: 12,
-                  background: 'rgba(0, 0, 0, 0.35)',
-                  border: '1px solid rgba(255, 255, 255, 0.07)',
-                }}
+                className="staff-training-4"
               >
                 <Group justify="space-between" align="center" mb={6}>
                   <Text size="xs" fw={700} c="white">
@@ -369,13 +354,7 @@ function SectionDetailView({
                 </Group>
                 <Code
                   block
-                  style={{
-                    fontSize: 12,
-                    fontWeight: 600,
-                    background: 'rgba(255, 255, 255, 0.03)',
-                    color: '#f8fafc',
-                    borderRadius: 8,
-                  }}
+                  className="staff-training-5"
                 >
                   {snip.value}
                 </Code>
@@ -394,11 +373,7 @@ function SectionDetailView({
       <Paper
         p="xl"
         radius="lg"
-        style={{
-          borderRadius: 18,
-          background: 'rgba(18, 20, 26, 0.85)',
-          border: '1px solid rgba(255, 255, 255, 0.08)',
-        }}
+        className="staff-training-6"
       >
         <Group justify="space-between" align="center" mb="md">
           <Group gap="xs">
@@ -431,11 +406,7 @@ function SectionDetailView({
             key={sg.title}
             p="xl"
             radius="lg"
-            style={{
-              borderRadius: 18,
-              background: 'rgba(18, 20, 26, 0.85)',
-              border: '1px solid rgba(255, 255, 255, 0.08)',
-            }}
+            className="staff-training-6"
           >
             <Group justify="space-between" align="center" mb="md">
               <Text fw={700} size="md" c="white">
@@ -465,11 +436,7 @@ function SectionDetailView({
         <Paper
           p="lg"
           radius="lg"
-          style={{
-            borderRadius: 16,
-            background: 'linear-gradient(145deg, rgba(20, 184, 166, 0.08), rgba(15, 18, 24, 0.9))',
-            border: '1px solid rgba(45, 212, 191, 0.28)',
-          }}
+          className="staff-training-7"
         >
           <Group gap="xs" mb="xs">
             <LuLightbulb size={18} color="#2dd4bf" />
@@ -479,7 +446,7 @@ function SectionDetailView({
           </Group>
           <Stack gap={6}>
             {section.smodTips.map((tip, i) => (
-              <Text key={i} size="xs" c="gray.3" style={{ lineHeight: 1.55 }}>
+              <Text key={i} size="xs" c="gray.3" className="u-line-height-1-55">
                 • {tip}
               </Text>
             ))}
@@ -517,11 +484,7 @@ function InterviewCheatSheetView({ sheet }: { sheet: InterviewSheet }) {
       <Paper
         p="xl"
         radius="lg"
-        style={{
-          background: 'linear-gradient(145deg, rgba(24, 22, 29, 0.92), rgba(15, 16, 22, 0.96))',
-          border: '1px solid rgba(255, 104, 38, 0.3)',
-          borderRadius: 18,
-        }}
+        className="staff-training-8"
       >
         <Group justify="space-between" align="flex-end" wrap="wrap" gap="md">
           <Box>
@@ -578,11 +541,7 @@ function InterviewCheatSheetView({ sheet }: { sheet: InterviewSheet }) {
           key={category}
           p="xl"
           radius="lg"
-          style={{
-            borderRadius: 18,
-            background: 'rgba(18, 20, 26, 0.88)',
-            border: '1px solid rgba(255, 255, 255, 0.08)',
-          }}
+          className="staff-training-9"
         >
           <Group justify="space-between" align="center" mb="md">
             <Text fw={800} size="md" c="white">
@@ -598,16 +557,12 @@ function InterviewCheatSheetView({ sheet }: { sheet: InterviewSheet }) {
               <Box
                 key={q.id}
                 p="md"
-                style={{
-                  borderRadius: 14,
-                  background: 'rgba(255, 255, 255, 0.025)',
-                  border: '1px solid rgba(255, 255, 255, 0.07)',
-                }}
+                className="staff-training-10"
               >
                 <Text fw={800} size="sm" c="orange.3" mb={4}>
                   {q.question}
                 </Text>
-                <Text size="xs" c="gray.2" style={{ lineHeight: 1.55 }}>
+                <Text size="xs" c="gray.2" className="u-line-height-1-55">
                   {q.fullPoint}
                 </Text>
               </Box>
@@ -711,21 +666,17 @@ export function StaffTrainingTab() {
         <Paper
           p="md"
           radius="lg"
-          style={{
-            borderRadius: 16,
-            background: 'rgba(20, 22, 29, 0.9)',
-            border: '1px solid rgba(255, 104, 38, 0.25)',
-          }}
+          className="staff-training-11"
         >
           <Group justify="space-between" align="center" wrap="wrap" gap="sm">
-            <Group gap="xs" style={{ flex: 1, minWidth: 260 }}>
+            <Group gap="xs" className="staff-training-12">
               <TextInput
                 placeholder="Trainee Name or @Discord..."
                 size="xs"
                 radius="xl"
                 value={traineeName}
                 onChange={e => setTraineeName(e.currentTarget.value)}
-                style={{ flex: 1, maxWidth: 220 }}
+                className="staff-training-13"
               />
               <TextInput
                 placeholder="Trainee SteamID64 (optional)..."
@@ -733,7 +684,7 @@ export function StaffTrainingTab() {
                 radius="xl"
                 value={traineeSteamId}
                 onChange={e => setTraineeSteamId(e.currentTarget.value)}
-                style={{ flex: 1, maxWidth: 220 }}
+                className="staff-training-13"
               />
               {traineeSteamId.trim() && (
                 <CopyButton value={traineeSteamId.trim()} timeout={1500}>
@@ -831,28 +782,18 @@ export function StaffTrainingTab() {
           `}</style>
         </Box>
 
-        <Box className="mutiny-training-grid" style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+        <Box className="mutiny-training-grid u-flex-column-gap-20">
           {/* Dedicated Sub-Sidebar with All 4 Category Groups & 14 Sections */}
           <Paper
             p="md"
             radius="lg"
-            style={{
-              background: 'rgba(15, 17, 23, 0.96)',
-              border: '1px solid rgba(255, 255, 255, 0.08)',
-              borderRadius: 18,
-              position: 'sticky',
-              top: 80,
-            }}
+            className="staff-training-14"
           >
             <Stack gap="md">
               {/* Overall Session Progress */}
               <Box
                 p="sm"
-                style={{
-                  borderRadius: 12,
-                  background: 'rgba(255, 104, 38, 0.08)',
-                  border: '1px solid rgba(255, 104, 38, 0.25)',
-                }}
+                className="staff-training-15"
               >
                 <Group justify="space-between" mb={6}>
                   <Text size="xs" fw={700} c="white">
@@ -874,7 +815,7 @@ export function StaffTrainingTab() {
                 return (
                   <Box key={group.key}>
                     <Group justify="space-between" align="center" px={6} mb={6}>
-                      <Text size="11px" fw={800} tt="uppercase" c="dimmed" style={{ letterSpacing: '0.6px' }}>
+                      <Text size="11px" fw={800} tt="uppercase" c="dimmed" className="u-letter-spacing-0-6px">
                         {group.label}
                       </Text>
                       <Text size="10px" c="dimmed" fw={600}>
@@ -946,7 +887,7 @@ export function StaffTrainingTab() {
           </Paper>
 
           {/* Right Content Pane */}
-          <Box style={{ minWidth: 0 }}>
+          <Box className="u-min-width-0">
             {activeSection && (
               <SectionDetailView
                 section={activeSection}
@@ -963,11 +904,7 @@ export function StaffTrainingTab() {
               p="md"
               mt="lg"
               radius="lg"
-              style={{
-                borderRadius: 16,
-                background: 'rgba(18, 20, 26, 0.85)',
-                border: '1px solid rgba(255, 255, 255, 0.08)',
-              }}
+              className="staff-training-16"
             >
               <Group justify="space-between" align="center">
                 {prevEntry ? (

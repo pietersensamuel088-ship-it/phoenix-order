@@ -11,6 +11,7 @@ import {
   PUNISHMENT_RULES,
   TRIAL_MODERATOR_COMMANDS,
 } from './data/punishment-data';
+import '../../styles/mutiny.css';
 
 type HandbookSubTab = 'punishment-table' | 'commands-sits' | 'failbase-guide';
 
@@ -191,11 +192,7 @@ export function StaffHandbookTab() {
           <Group
             gap={6}
             p={5}
-            style={{
-              borderRadius: 999,
-              background: 'rgba(18, 20, 26, 0.95)',
-              border: '1px solid rgba(255, 255, 255, 0.08)',
-            }}
+            className="staff-handbook-1"
           >
             <Button
               size="xs"
@@ -242,11 +239,7 @@ export function StaffHandbookTab() {
             <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing="sm">
               <Paper
                 p="md"
-                style={{
-                  borderRadius: 16,
-                  background: 'rgba(20, 184, 166, 0.08)',
-                  border: '1px solid rgba(45, 212, 191, 0.28)',
-                }}
+                className="staff-handbook-2"
               >
                 <Text fw={800} size="xs" c="teal.3" tt="uppercase">
                   1. Warning Expiration Rule
@@ -258,11 +251,7 @@ export function StaffHandbookTab() {
 
               <Paper
                 p="md"
-                style={{
-                  borderRadius: 16,
-                  background: 'rgba(59, 130, 246, 0.08)',
-                  border: '1px solid rgba(59, 130, 246, 0.28)',
-                }}
+                className="staff-handbook-3"
               >
                 <Text fw={800} size="xs" c="blue.3" tt="uppercase">
                   2. Offence Stacking
@@ -274,11 +263,7 @@ export function StaffHandbookTab() {
 
               <Paper
                 p="md"
-                style={{
-                  borderRadius: 16,
-                  background: 'rgba(249, 115, 22, 0.08)',
-                  border: '1px solid rgba(251, 146, 60, 0.28)',
-                }}
+                className="staff-handbook-4"
               >
                 <Text fw={800} size="xs" c="orange.3" tt="uppercase">
                   3. LTAP Conversion
@@ -290,11 +275,7 @@ export function StaffHandbookTab() {
 
               <Paper
                 p="md"
-                style={{
-                  borderRadius: 16,
-                  background: 'rgba(239, 68, 68, 0.08)',
-                  border: '1px solid rgba(248, 113, 113, 0.28)',
-                }}
+                className="staff-handbook-5"
               >
                 <Text fw={800} size="xs" c="red.3" tt="uppercase">
                   4. Ban Clearance (S-Mod+)
@@ -309,11 +290,7 @@ export function StaffHandbookTab() {
             <Paper
               p="xl"
               radius="lg"
-              style={{
-                borderRadius: 18,
-                background: 'rgba(16, 18, 24, 0.92)',
-                border: '1px solid rgba(255, 255, 255, 0.08)',
-              }}
+              className="staff-handbook-6"
             >
               <Group justify="space-between" align="center" mb="md" wrap="wrap">
                 <Box>
@@ -341,15 +318,15 @@ export function StaffHandbookTab() {
                   highlightOnHover
                   withTableBorder
                   withColumnBorders
-                  style={{ minWidth: 1280 }}
+                  className="u-min-width-1280px"
                 >
-                  <Table.Thead style={{ background: 'rgba(255, 104, 38, 0.12)' }}>
+                  <Table.Thead className="u-background-rgba-255-104-38-0-12">
                     <Table.Tr>
-                      <Table.Th style={{ minWidth: 185, color: '#fff' }}>Offence</Table.Th>
-                      <Table.Th style={{ width: 70, textAlign: 'center', color: '#fff' }}>Pts</Table.Th>
-                      <Table.Th style={{ width: 95, textAlign: 'center', color: '#fff' }}>Expires</Table.Th>
+                      <Table.Th className="staff-handbook-7">Offence</Table.Th>
+                      <Table.Th className="staff-handbook-8">Pts</Table.Th>
+                      <Table.Th className="staff-handbook-9">Expires</Table.Th>
                       {['1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th', '9th', '10th'].map(lbl => (
-                        <Table.Th key={lbl} style={{ textAlign: 'center', color: '#ff912d', fontSize: 12 }}>
+                        <Table.Th key={lbl} className="staff-handbook-10">
                           [{lbl}]
                         </Table.Th>
                       ))}
@@ -373,12 +350,12 @@ export function StaffHandbookTab() {
                             {rule.name}
                           </Text>
                         </Table.Td>
-                        <Table.Td style={{ textAlign: 'center' }}>
+                        <Table.Td className="u-text-align-center">
                           <Badge color="orange" variant="light" size="sm" radius="xl">
                             {rule.points}
                           </Badge>
                         </Table.Td>
-                        <Table.Td style={{ textAlign: 'center' }}>
+                        <Table.Td className="u-text-align-center">
                           <Text size="xs" c="gray.3" fw={600}>
                             {rule.expires}
                           </Text>
@@ -426,11 +403,7 @@ export function StaffHandbookTab() {
             <Paper
               p="xl"
               radius="lg"
-              style={{
-                borderRadius: 18,
-                background: 'linear-gradient(145deg, rgba(20, 184, 166, 0.12), rgba(15, 18, 24, 0.95))',
-                border: '1px solid rgba(45, 212, 191, 0.35)',
-              }}
+              className="staff-handbook-11"
             >
               <Group gap="xs" mb="xs">
                 <LuShieldCheck size={20} color="#2dd4bf" />
@@ -439,19 +412,19 @@ export function StaffHandbookTab() {
                 </Text>
               </Group>
               <SimpleGrid cols={{ base: 1, md: 3 }} spacing="md" mt="sm">
-                <Box p="sm" style={{ borderRadius: 12, background: 'rgba(0,0,0,0.3)' }}>
+                <Box p="sm" className="staff-handbook-12">
                   <Text fw={700} size="xs" c="teal.3">1. Leniency First (Rule 1.7)</Text>
                   <Text size="xs" c="gray.3" mt={4}>
                     Mutiny is built around leniency. Educate players and resolve sits amicably with verbal warnings whenever reasonable rather than hunting for warns.
                   </Text>
                 </Box>
-                <Box p="sm" style={{ borderRadius: 12, background: 'rgba(0,0,0,0.3)' }}>
+                <Box p="sm" className="staff-handbook-12">
                   <Text fw={700} size="xs" c="orange.3">2. F11 Sits &amp; !spectate</Text>
                   <Text size="xs" c="gray.3" mt={4}>
                     Always take sits from the <strong>bottom of F11</strong> (oldest waiting first). Avoid using Staff on Duty to fly around — use <Code>!spectate</Code> instead.
                   </Text>
                 </Box>
-                <Box p="sm" style={{ borderRadius: 12, background: 'rgba(0,0,0,0.3)' }}>
+                <Box p="sm" className="staff-handbook-12">
                   <Text fw={700} size="xs" c="blue.3">3. T-Mod Ticket &amp; Conflict Rules</Text>
                   <Text size="xs" c="gray.3" mt={4}>
                     Never handle your own RDM/sit if you were involved. Trial Moderators must not take Discord tickets unless requested (trained upon promotion).
@@ -466,11 +439,7 @@ export function StaffHandbookTab() {
               <Paper
                 p="xl"
                 radius="lg"
-                style={{
-                  borderRadius: 18,
-                  background: 'rgba(18, 20, 26, 0.9)',
-                  border: '1px solid rgba(255, 255, 255, 0.08)',
-                }}
+                className="staff-handbook-13"
               >
                 <Group gap="xs" mb="md">
                   <LuKeyboard size={18} color="#ff6826" />
@@ -483,11 +452,7 @@ export function StaffHandbookTab() {
                     <Box
                       key={b.name}
                       p="sm"
-                      style={{
-                        borderRadius: 12,
-                        background: 'rgba(255, 255, 255, 0.025)',
-                        border: '1px solid rgba(255, 255, 255, 0.07)',
-                      }}
+                      className="staff-handbook-14"
                     >
                       <Group justify="space-between" align="center" mb={4}>
                         <Text size="xs" fw={700} c="white">
@@ -508,7 +473,7 @@ export function StaffHandbookTab() {
                           )}
                         </CopyButton>
                       </Group>
-                      <Code block style={{ fontSize: 12, background: 'rgba(0,0,0,0.4)', color: '#fff' }}>
+                      <Code block className="staff-handbook-15">
                         {b.command}
                       </Code>
                       <Text size="11px" c="dimmed" mt={4}>
@@ -523,11 +488,7 @@ export function StaffHandbookTab() {
               <Paper
                 p="xl"
                 radius="lg"
-                style={{
-                  borderRadius: 18,
-                  background: 'rgba(18, 20, 26, 0.9)',
-                  border: '1px solid rgba(255, 255, 255, 0.08)',
-                }}
+                className="staff-handbook-13"
               >
                 <Group gap="xs" mb="md">
                   <LuTerminal size={18} color="#ff6826" />
@@ -540,11 +501,7 @@ export function StaffHandbookTab() {
                     <Box
                       key={rule.symbol}
                       p="sm"
-                      style={{
-                        borderRadius: 12,
-                        background: 'rgba(255, 255, 255, 0.025)',
-                        border: '1px solid rgba(255, 255, 255, 0.07)',
-                      }}
+                      className="staff-handbook-14"
                     >
                       <Group justify="space-between" align="center" mb={4}>
                         <Group gap="xs">
@@ -555,7 +512,7 @@ export function StaffHandbookTab() {
                             {rule.meaning}
                           </Text>
                         </Group>
-                        <Code style={{ fontSize: 11, background: 'rgba(0,0,0,0.4)' }}>
+                        <Code className="staff-handbook-16">
                           {rule.example}
                         </Code>
                       </Group>
@@ -568,11 +525,7 @@ export function StaffHandbookTab() {
                   {/* Time Expressions & Ban Format */}
                   <Box
                     p="sm"
-                    style={{
-                      borderRadius: 12,
-                      background: 'rgba(255, 104, 38, 0.08)',
-                      border: '1px solid rgba(255, 104, 38, 0.28)',
-                    }}
+                    className="staff-handbook-17"
                   >
                     <Text size="xs" fw={700} c="orange.3" mb={6}>
                       Quick Time Expressions &amp; Official Ban Format
@@ -584,7 +537,7 @@ export function StaffHandbookTab() {
                         </Badge>
                       ))}
                     </Group>
-                    <Code block style={{ fontSize: 11, background: 'rgba(0,0,0,0.4)', color: '#fff' }}>
+                    <Code block className="staff-handbook-18">
                       Reason | Number of Offence | Appeal @ discord.gg/mutiny
                     </Code>
                   </Box>
@@ -596,11 +549,7 @@ export function StaffHandbookTab() {
             <Paper
               p="xl"
               radius="lg"
-              style={{
-                borderRadius: 18,
-                background: 'rgba(18, 20, 26, 0.9)',
-                border: '1px solid rgba(255, 255, 255, 0.08)',
-              }}
+              className="staff-handbook-13"
             >
               <Group justify="space-between" align="center" mb="md" wrap="wrap">
                 <Box>
@@ -627,14 +576,10 @@ export function StaffHandbookTab() {
                   <Box
                     key={cmd.command}
                     p="sm"
-                    style={{
-                      borderRadius: 12,
-                      background: 'rgba(255, 255, 255, 0.025)',
-                      border: '1px solid rgba(255, 255, 255, 0.07)',
-                    }}
+                    className="staff-handbook-14"
                   >
                     <Group justify="space-between" align="center" mb={4}>
-                      <Code style={{ fontWeight: 700, color: '#ff912d', background: 'rgba(255,104,38,0.12)' }}>
+                      <Code className="staff-handbook-19">
                         {cmd.syntax}
                       </Code>
                       <CopyButton value={cmd.command} timeout={1500}>
@@ -669,14 +614,10 @@ export function StaffHandbookTab() {
             <Paper
               p="lg"
               radius="lg"
-              style={{
-                borderRadius: 16,
-                background: 'rgba(249, 115, 22, 0.1)',
-                border: '1px solid rgba(251, 146, 60, 0.35)',
-              }}
+              className="staff-handbook-20"
             >
               <Group gap="sm" align="flex-start" wrap="nowrap">
-                <LuShieldAlert size={20} color="#fb923c" style={{ flexShrink: 0, marginTop: 2 }} />
+                <LuShieldAlert size={20} color="#fb923c" className="punishment-calculator-10" />
                 <Box>
                   <Text fw={700} size="sm" c="white">
                     Always Equip the Admin Keypad Tool First When Inspecting a Base
@@ -694,11 +635,7 @@ export function StaffHandbookTab() {
                   key={cat.title}
                   p="xl"
                   radius="lg"
-                  style={{
-                    borderRadius: 18,
-                    background: 'rgba(18, 20, 26, 0.9)',
-                    border: '1px solid rgba(255, 255, 255, 0.08)',
-                  }}
+                  className="staff-handbook-13"
                 >
                   <Group justify="space-between" align="center" mb="md">
                     <Text fw={800} size="md" c="white">
@@ -714,16 +651,12 @@ export function StaffHandbookTab() {
                       <Box
                         key={r.label}
                         p="sm"
-                        style={{
-                          borderRadius: 12,
-                          background: 'rgba(255, 255, 255, 0.025)',
-                          border: '1px solid rgba(255, 255, 255, 0.06)',
-                        }}
+                        className="staff-handbook-21"
                       >
                         <Text fw={700} size="xs" c="white">
                           {r.label}
                         </Text>
-                        <Text size="xs" c="dimmed" mt={2} style={{ lineHeight: 1.5 }}>
+                        <Text size="xs" c="dimmed" mt={2} className="u-line-height-1-5">
                           {r.detail}
                         </Text>
                       </Box>
@@ -737,11 +670,7 @@ export function StaffHandbookTab() {
             <Paper
               p="xl"
               radius="lg"
-              style={{
-                borderRadius: 18,
-                background: 'rgba(18, 20, 26, 0.9)',
-                border: '1px solid rgba(255, 255, 255, 0.08)',
-              }}
+              className="staff-handbook-13"
             >
               <Group justify="space-between" align="center" mb="md">
                 <Box>
@@ -762,11 +691,7 @@ export function StaffHandbookTab() {
                   <Box
                     key={area.title}
                     p="md"
-                    style={{
-                      borderRadius: 14,
-                      background: 'rgba(20, 184, 166, 0.07)',
-                      border: '1px solid rgba(45, 212, 191, 0.25)',
-                    }}
+                    className="staff-handbook-22"
                   >
                     <Text fw={700} size="xs" c="teal.2">
                       {area.title}

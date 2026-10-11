@@ -36,7 +36,7 @@ const STATUS_COLORS: Record<string, string> = { open: 'blue', in_progress: 'yell
 function Entity({ label, avatar, placeholder, name, sub }: { label: string; avatar?: string | null; placeholder: string; name: React.ReactNode; sub: React.ReactNode }) {
   return (
     <Box>
-      <Text size="xs" c="dimmed" tt="uppercase" fw={700} mb={6} style={{ letterSpacing: 1 }}>{label}</Text>
+      <Text size="xs" c="dimmed" tt="uppercase" fw={700} mb={6} className="u-letter-spacing-1px">{label}</Text>
       <Group gap="sm" wrap="nowrap">
         <Avatar src={avatar || null} alt="" radius="xl" size={36}>{placeholder}</Avatar>
         <Box miw={0}>
@@ -194,13 +194,13 @@ export function TicketsPage({ rows, canAdmin, reload }: { rows: Row[]; canAdmin:
 
                   <Paper p="sm" radius="sm" bg="dark.7">
                     <Text size="xs" c="dimmed" tt="uppercase" fw={700} mb={4}>Report / Ticket Description:</Text>
-                    <Text size="sm" style={{ whiteSpace: 'pre-wrap' }}>{t.description}</Text>
+                    <Text size="sm" className="u-white-space-pre-wrap">{t.description}</Text>
                   </Paper>
 
                   {t.staff_notes && (
-                    <Paper p="sm" radius="sm" style={{ borderColor: 'var(--mantine-color-teal-8)' }}>
+                    <Paper p="sm" radius="sm" className="u-border-color-var-mantine-color-teal-8">
                       <Text size="sm" fw={700} mb={4}>Staff Resolution Notes:</Text>
-                      <Text size="sm" style={{ whiteSpace: 'pre-wrap' }}>{t.staff_notes}</Text>
+                      <Text size="sm" className="u-white-space-pre-wrap">{t.staff_notes}</Text>
                     </Paper>
                   )}
 
@@ -223,7 +223,7 @@ export function TicketsPage({ rows, canAdmin, reload }: { rows: Row[]; canAdmin:
                             </Group>
                             <Text component="time" size="xs" c="dimmed">{date(m.at)}</Text>
                           </Group>
-                          <Text size="sm" style={{ whiteSpace: 'pre-wrap' }}>{m.text}</Text>
+                          <Text size="sm" className="u-white-space-pre-wrap">{m.text}</Text>
                         </Paper>
                       ))}
                     </Stack>

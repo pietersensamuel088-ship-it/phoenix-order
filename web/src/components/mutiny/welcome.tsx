@@ -8,6 +8,7 @@ import {
 } from 'react-icons/lu';
 import { MutinyMe } from './shared';
 import { BRAND_GRADIENT } from '../../app/theme';
+import '../../styles/mutiny.css';
 
 export function WelcomeTab({ me, onNavigate }: { me: MutinyMe; onNavigate: (slug: string) => void }) {
   const steamConnected = Boolean(me.steam?.steam_id64);
@@ -18,11 +19,7 @@ export function WelcomeTab({ me, onNavigate }: { me: MutinyMe; onNavigate: (slug
         {/* Clean Rounded Greeting Card */}
         <Paper
           p={{ base: 'lg', sm: 'xl' }}
-          style={{
-            borderRadius: 20,
-            background: 'linear-gradient(135deg, rgba(28, 22, 22, 0.92), rgba(16, 17, 22, 0.96))',
-            border: '1px solid rgba(255, 104, 38, 0.25)',
-          }}
+          className="welcome-1"
         >
           <Group justify="space-between" align="center" wrap="wrap" gap="md">
             <Group gap="md">
@@ -31,7 +28,7 @@ export function WelcomeTab({ me, onNavigate }: { me: MutinyMe; onNavigate: (slug
                 alt={me.discord.display_name}
                 size={68}
                 radius="xl"
-                style={{ border: '2px solid #ff6826' }}
+                className="u-border-2px-solid-ff6826"
               />
               <Box>
                 <Badge color="green" variant="light" size="sm" radius="xl" mb={6}>
@@ -63,14 +60,7 @@ export function WelcomeTab({ me, onNavigate }: { me: MutinyMe; onNavigate: (slug
         <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="lg">
           <Paper
             p="xl"
-            style={{
-              borderRadius: 18,
-              background: 'rgba(20, 22, 28, 0.75)',
-              border: '1px solid rgba(255, 255, 255, 0.08)',
-              display: 'flex',
-              flexDirection: 'column',
-              justifyContent: 'space-between',
-            }}
+            className="welcome-2"
           >
             <Box>
               <ThemeIcon color="ember" variant="light" size={46} radius="lg" mb="md">
@@ -98,14 +88,7 @@ export function WelcomeTab({ me, onNavigate }: { me: MutinyMe; onNavigate: (slug
 
           <Paper
             p="xl"
-            style={{
-              borderRadius: 18,
-              background: 'rgba(20, 22, 28, 0.75)',
-              border: '1px solid rgba(255, 255, 255, 0.08)',
-              display: 'flex',
-              flexDirection: 'column',
-              justifyContent: 'space-between',
-            }}
+            className="welcome-2"
           >
             <Box>
               <ThemeIcon color="orange" variant="light" size={46} radius="lg" mb="md">
@@ -132,14 +115,7 @@ export function WelcomeTab({ me, onNavigate }: { me: MutinyMe; onNavigate: (slug
 
           <Paper
             p="xl"
-            style={{
-              borderRadius: 18,
-              background: 'rgba(20, 22, 28, 0.75)',
-              border: '1px solid rgba(255, 255, 255, 0.08)',
-              display: 'flex',
-              flexDirection: 'column',
-              justifyContent: 'space-between',
-            }}
+            className="welcome-2"
           >
             <Box>
               <ThemeIcon color={steamConnected ? 'teal' : 'yellow'} variant="light" size={46} radius="lg" mb="md">

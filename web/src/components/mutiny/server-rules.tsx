@@ -12,6 +12,7 @@ import {
   SERVER_RULES_META,
   ServerRuleItem,
 } from './data/rules-data';
+import '../../styles/mutiny.css';
 
 function RuleCard({ rule, query }: { rule: ServerRuleItem; query: string }) {
   const fullCitation = `Rule ${rule.number} (${rule.title}): ${rule.paragraphs.join(' ')}`;
@@ -19,11 +20,7 @@ function RuleCard({ rule, query }: { rule: ServerRuleItem; query: string }) {
   return (
     <Paper
       p="lg"
-      style={{
-        borderRadius: 16,
-        background: 'rgba(255, 255, 255, 0.025)',
-        border: '1px solid rgba(255, 255, 255, 0.07)',
-      }}
+      className="server-rules-1"
     >
       <Stack gap="sm">
         <Group justify="space-between" align="center" wrap="nowrap">
@@ -33,7 +30,7 @@ function RuleCard({ rule, query }: { rule: ServerRuleItem; query: string }) {
               variant="filled"
               size="md"
               radius="xl"
-              style={{ fontFamily: 'monospace', fontWeight: 800 }}
+              className="server-rules-2"
             >
               {rule.number}
             </Badge>
@@ -64,7 +61,7 @@ function RuleCard({ rule, query }: { rule: ServerRuleItem; query: string }) {
               key={idx}
               size="sm"
               c="gray.3"
-              style={{ lineHeight: 1.7, whiteSpace: 'pre-line' }}
+              className="server-rules-3"
             >
               {query ? <Highlight highlight={query}>{p}</Highlight> : p}
             </Text>
@@ -77,14 +74,10 @@ function RuleCard({ rule, query }: { rule: ServerRuleItem; query: string }) {
               <Paper
                 key={sub.number}
                 p="md"
-                style={{
-                  borderRadius: 12,
-                  background: 'rgba(255, 104, 38, 0.05)',
-                  border: '1px solid rgba(255, 104, 38, 0.18)',
-                }}
+                className="server-rules-4"
               >
                 <Group gap="xs" mb={4}>
-                  <Badge color="orange" variant="light" size="sm" radius="xl" style={{ fontFamily: 'monospace' }}>
+                  <Badge color="orange" variant="light" size="sm" radius="xl" className="u-font-family-monospace">
                     {sub.number}
                   </Badge>
                   <Text fw={700} size="sm" c="white">
@@ -94,7 +87,7 @@ function RuleCard({ rule, query }: { rule: ServerRuleItem; query: string }) {
 
                 <Stack gap={6}>
                   {sub.paragraphs.map((sp, sIdx) => (
-                    <Text key={sIdx} size="sm" c="gray.3" style={{ lineHeight: 1.65 }}>
+                    <Text key={sIdx} size="sm" c="gray.3" className="u-line-height-1-65">
                       {query ? <Highlight highlight={query}>{sp}</Highlight> : sp}
                     </Text>
                   ))}
@@ -162,11 +155,7 @@ export function ServerRulesTab() {
         {/* Clean Minimal Rules Header + Search */}
         <Paper
           p="xl"
-          style={{
-            borderRadius: 18,
-            background: 'rgba(20, 22, 28, 0.75)',
-            border: '1px solid rgba(255, 255, 255, 0.08)',
-          }}
+          className="server-rules-5"
         >
           <Stack gap="md">
             <Group justify="space-between" align="center" wrap="wrap">
@@ -236,7 +225,7 @@ export function ServerRulesTab() {
 
         {/* Sections Content */}
         {filteredSections.length === 0 ? (
-          <Paper p="xl" ta="center" style={{ borderRadius: 18 }}>
+          <Paper p="xl" ta="center" className="u-border-radius-18px">
             <Stack align="center" gap="xs">
               <Title order={4}>No matching rules found</Title>
               <Button
@@ -258,11 +247,7 @@ export function ServerRulesTab() {
               <Paper
                 key={section.sectionNumber}
                 p="xl"
-                style={{
-                  borderRadius: 18,
-                  background: 'rgba(20, 22, 28, 0.75)',
-                  border: '1px solid rgba(255, 255, 255, 0.08)',
-                }}
+                className="server-rules-5"
               >
                 <Stack gap="md">
                   <Group gap="sm" align="center">
@@ -299,11 +284,7 @@ export function ServerRulesTab() {
                         <Paper
                           key={loc}
                           p="md"
-                          style={{
-                            borderRadius: 14,
-                            background: 'rgba(255, 104, 38, 0.07)',
-                            border: '1px solid rgba(255, 104, 38, 0.25)',
-                          }}
+                          className="server-rules-6"
                         >
                           <Stack gap={6} align="center" ta="center">
                             <ThemeIcon color="orange" variant="light" size="md" radius="xl">

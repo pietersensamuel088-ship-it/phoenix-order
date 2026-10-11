@@ -48,8 +48,8 @@ const fromSubmitted = (submitted?: Row | null): FormState => submitted
 
 function Answer({ label, children }: { label: string; children: React.ReactNode }) {
   return <>
-    <Text size="xs" c="dimmed" tt="uppercase" style={{ letterSpacing: 1 }}>{label}</Text>
-    <Text size="sm" style={{ whiteSpace: 'pre-wrap' }}>{children}</Text>
+    <Text size="xs" c="dimmed" tt="uppercase" className="u-letter-spacing-1px">{label}</Text>
+    <Text size="sm" className="u-white-space-pre-wrap">{children}</Text>
   </>;
 }
 
@@ -109,7 +109,7 @@ export function MeetingFormPage() {
     <Paper p="md" radius="md" mb="md">
       <Group justify="space-between" wrap="wrap" gap="sm">
         <Stack gap={2}>
-          <Text size="xs" c="dimmed" tt="uppercase" style={{ letterSpacing: 1 }}>Next meeting</Text>
+          <Text size="xs" c="dimmed" tt="uppercase" className="u-letter-spacing-1px">Next meeting</Text>
           <Title order={3}>
             {start.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}
             {' · '}

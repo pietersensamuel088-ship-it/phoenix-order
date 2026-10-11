@@ -123,7 +123,7 @@ export function RanksPage({ ranks, roles, canEdit, reload }: { ranks: Row[]; rol
           <Table.Thead>
             <Table.Tr>
               {columns.map(c => (
-                <Table.Th key={c}>{c === 'Actions' ? <Text component="span" size="sm" fw={700} style={{ visibility: 'hidden' }}>{c}</Text> : c}</Table.Th>
+                <Table.Th key={c}>{c === 'Actions' ? <Text component="span" size="sm" fw={700} className="u-visibility-hidden">{c}</Text> : c}</Table.Th>
               ))}
             </Table.Tr>
           </Table.Thead>

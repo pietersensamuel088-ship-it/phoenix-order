@@ -17,7 +17,7 @@ export function PageHeader({ title, subtitle, actions }: { title: string; subtit
 }
 
 export function Eyebrow({ children }: { children: React.ReactNode }) {
-  return <Text component="span" size="xs" fw={700} c="ember" style={{ letterSpacing: 3 }} tt="uppercase">{children}</Text>;
+  return <Text component="span" size="xs" fw={700} c="ember" className="u-letter-spacing-3px" tt="uppercase">{children}</Text>;
 }
 
 export function EmptyState({ title, children, action }: { title: string; children?: React.ReactNode; action?: React.ReactNode }) {

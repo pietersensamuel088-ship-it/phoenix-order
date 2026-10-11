@@ -144,7 +144,7 @@ function PrizeBanner({ prize, imageUrl, large = false }: { prize?: string | null
     <Stack gap="xs" align="center">
       {prize && (
         <Text fw={700} fz={large ? 'xl' : 'lg'} ta="center">
-          <Text span c="dimmed" fz="sm" tt="uppercase" fw={700} style={{ letterSpacing: 2 }}>Prize · </Text>
+          <Text span c="dimmed" fz="sm" tt="uppercase" fw={700} className="u-letter-spacing-2px">Prize · </Text>
           {prize}
         </Text>
       )}

@@ -83,7 +83,7 @@ function TurfScoreboard({ fights, ourNames }: { fights: Row[]; ourNames: string[
           const isOpen = openWar.includes(key);
           const minutes = Math.max(1, Math.round((new Date(f.end).getTime() - new Date(f.start).getTime()) / 60000));
           return <React.Fragment key={key}>
-            <Table.Tr style={{ cursor: 'pointer' }} onClick={() => setOpenWar(isOpen ? openWar.filter(k => k !== key) : [...openWar, key])}>
+            <Table.Tr className="u-cursor-pointer" onClick={() => setOpenWar(isOpen ? openWar.filter(k => k !== key) : [...openWar, key])}>
               <Table.Td><ActionIcon size="xs" variant="subtle" color="gray" aria-label={isOpen ? 'Hide kills' : 'Show kills'}>{isOpen ? <LuChevronDown /> : <LuChevronRight />}</ActionIcon></Table.Td>
               <Table.Td>{day(f.start)} · {time(f.start)}</Table.Td>
               <Table.Td>{f.territory}</Table.Td>

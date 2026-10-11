@@ -5,6 +5,7 @@ import '@mantine/core/styles.css';
 import '@mantine/notifications/styles.css';
 import './styles/style.css';
 import './styles/phoenix.css';
+import './styles/utility.css';
 import { AppProviders } from './app/ui';
 import { usePath } from './app/router';
 import { CC } from './components/command-center/nav';

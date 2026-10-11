@@ -15,7 +15,7 @@ export function Section({ title, children }: { title: string; children: React.Re
 }
 
 export function Code({ children }: { children: React.ReactNode }) {
-  return <Box component="pre" p="sm" m={0} style={{ overflowX: 'auto', borderRadius: 6, background: 'rgba(0,0,0,0.35)' }}><code>{children}</code></Box>;
+  return <Box component="pre" p="sm" m={0} className="about-1"><code>{children}</code></Box>;
 }
 
 /** Shared shell for About and the guides. */

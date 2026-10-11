@@ -1,0 +1,75 @@
+/* Mutiny staff hub styles moved out of inline style props. !important keeps the precedence an inline style had. */
+.details-1 { background: linear-gradient(145deg, rgba(24, 21, 26, 0.95), rgba(15, 16, 20, 0.95)) !important; border: 1px solid rgba(88, 101, 242, 0.3) !important; border-radius: 18px !important; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4) !important; }
+.details-2 { border: 3px solid #5865F2 !important; box-shadow: 0 0 16px rgba(88, 101, 242, 0.3) !important; }
+.details-3 { font-size: 14px !important; padding: 6px 10px !important; flex: 1 !important; }
+.details-4 { border-radius: 10px !important; background: rgba(255,255,255,0.03) !important; }
+.details-5 { border: 3px solid #66c0f4 !important; box-shadow: 0 0 16px rgba(102, 192, 244, 0.3) !important; }
+.details-6 { display: inline-flex !important; align-items: center !important; gap: 4px !important; margin-top: 4px !important; }
+.details-7 { background: rgba(255, 142, 82, 0.08) !important; border-radius: 8px !important; border: 1px solid rgba(255, 142, 82, 0.2) !important; }
+.details-8 { background: linear-gradient(145deg, rgba(22, 20, 26, 0.9), rgba(14, 15, 20, 0.95)) !important; border: 1px solid rgba(255, 255, 255, 0.08) !important; border-radius: 18px !important; }
+.details-9 { font-size: 11px !important; background: rgba(0,0,0,0.35) !important; }
+.punishment-calculator-1 { background: rgba(20, 22, 28, 0.75) !important; border: 1px solid rgba(255, 255, 255, 0.08) !important; border-radius: 18px !important; }
+.punishment-calculator-2 { border-radius: 14px !important; background: rgba(20, 184, 166, 0.08) !important; border: 1px solid rgba(20, 184, 166, 0.3) !important; }
+.punishment-calculator-3 { background: rgba(20, 22, 28, 0.75) !important; border: 1px solid rgba(255, 255, 255, 0.08) !important; border-radius: 18px !important; display: flex !important; flex-direction: column !important; justify-content: space-between !important; }
+.punishment-calculator-4 { border-radius: 12px !important; font-weight: 700 !important; font-size: 15px !important; }
+.punishment-calculator-5 { border-radius: 14px !important; background: rgba(20, 184, 166, 0.07) !important; border: 1px solid rgba(20, 184, 166, 0.25) !important; }
+.punishment-calculator-6 { border-radius: 14px !important; background: rgba(255, 255, 255, 0.02) !important; border: 1px solid rgba(255, 255, 255, 0.06) !important; }
+.punishment-calculator-7 { font-size: clamp(1.45rem, 2.5vw, 2rem) !important; line-height: 1.2 !important; }
+.punishment-calculator-8 { border-radius: 12px !important; background: rgba(220, 38, 38, 0.22) !important; border: 1px solid rgba(248, 113, 113, 0.5) !important; }
+.punishment-calculator-9 { border-radius: 12px !important; background: rgba(245, 158, 11, 0.16) !important; border: 1px solid rgba(251, 191, 36, 0.45) !important; }
+.punishment-calculator-10 { flex-shrink: 0 !important; margin-top: 2px !important; }
+.punishment-calculator-11 { border-radius: 14px !important; background: rgba(0, 0, 0, 0.4) !important; border: 1px solid rgba(255, 255, 255, 0.1) !important; }
+.punishment-calculator-12 { border-radius: 14px !important; background: rgba(255, 104, 38, 0.07) !important; border: 1px solid rgba(255, 104, 38, 0.3) !important; }
+.punishment-calculator-13 { border-radius: 10px !important; background: rgba(0, 0, 0, 0.35) !important; border: 1px solid rgba(255, 255, 255, 0.08) !important; }
+.punishment-calculator-14 { border-radius: 12px !important; background: rgba(255, 255, 255, 0.02) !important; border: 1px solid rgba(255, 255, 255, 0.06) !important; }
+.server-rules-1 { border-radius: 16px !important; background: rgba(255, 255, 255, 0.025) !important; border: 1px solid rgba(255, 255, 255, 0.07) !important; }
+.server-rules-2 { font-family: monospace !important; font-weight: 800 !important; }
+.server-rules-3 { line-height: 1.7 !important; white-space: pre-line !important; }
+.server-rules-4 { border-radius: 12px !important; background: rgba(255, 104, 38, 0.05) !important; border: 1px solid rgba(255, 104, 38, 0.18) !important; }
+.server-rules-5 { border-radius: 18px !important; background: rgba(20, 22, 28, 0.75) !important; border: 1px solid rgba(255, 255, 255, 0.08) !important; }
+.server-rules-6 { border-radius: 14px !important; background: rgba(255, 104, 38, 0.07) !important; border: 1px solid rgba(255, 104, 38, 0.25) !important; }
+.staff-handbook-1 { border-radius: 999px !important; background: rgba(18, 20, 26, 0.95) !important; border: 1px solid rgba(255, 255, 255, 0.08) !important; }
+.staff-handbook-2 { border-radius: 16px !important; background: rgba(20, 184, 166, 0.08) !important; border: 1px solid rgba(45, 212, 191, 0.28) !important; }
+.staff-handbook-3 { border-radius: 16px !important; background: rgba(59, 130, 246, 0.08) !important; border: 1px solid rgba(59, 130, 246, 0.28) !important; }
+.staff-handbook-4 { border-radius: 16px !important; background: rgba(249, 115, 22, 0.08) !important; border: 1px solid rgba(251, 146, 60, 0.28) !important; }
+.staff-handbook-5 { border-radius: 16px !important; background: rgba(239, 68, 68, 0.08) !important; border: 1px solid rgba(248, 113, 113, 0.28) !important; }
+.staff-handbook-6 { border-radius: 18px !important; background: rgba(16, 18, 24, 0.92) !important; border: 1px solid rgba(255, 255, 255, 0.08) !important; }
+.staff-handbook-7 { min-width: 185px !important; color: #fff !important; }
+.staff-handbook-8 { width: 70px !important; text-align: center !important; color: #fff !important; }
+.staff-handbook-9 { width: 95px !important; text-align: center !important; color: #fff !important; }
+.staff-handbook-10 { text-align: center !important; color: #ff912d !important; font-size: 12px !important; }
+.staff-handbook-11 { border-radius: 18px !important; background: linear-gradient(145deg, rgba(20, 184, 166, 0.12), rgba(15, 18, 24, 0.95)) !important; border: 1px solid rgba(45, 212, 191, 0.35) !important; }
+.staff-handbook-12 { border-radius: 12px !important; background: rgba(0,0,0,0.3) !important; }
+.staff-handbook-13 { border-radius: 18px !important; background: rgba(18, 20, 26, 0.9) !important; border: 1px solid rgba(255, 255, 255, 0.08) !important; }
+.staff-handbook-14 { border-radius: 12px !important; background: rgba(255, 255, 255, 0.025) !important; border: 1px solid rgba(255, 255, 255, 0.07) !important; }
+.staff-handbook-15 { font-size: 12px !important; background: rgba(0,0,0,0.4) !important; color: #fff !important; }
+.staff-handbook-16 { font-size: 11px !important; background: rgba(0,0,0,0.4) !important; }
+.staff-handbook-17 { border-radius: 12px !important; background: rgba(255, 104, 38, 0.08) !important; border: 1px solid rgba(255, 104, 38, 0.28) !important; }
+.staff-handbook-18 { font-size: 11px !important; background: rgba(0,0,0,0.4) !important; color: #fff !important; }
+.staff-handbook-19 { font-weight: 700 !important; color: #ff912d !important; background: rgba(255,104,38,0.12) !important; }
+.staff-handbook-20 { border-radius: 16px !important; background: rgba(249, 115, 22, 0.1) !important; border: 1px solid rgba(251, 146, 60, 0.35) !important; }
+.staff-handbook-21 { border-radius: 12px !important; background: rgba(255, 255, 255, 0.025) !important; border: 1px solid rgba(255, 255, 255, 0.06) !important; }
+.staff-handbook-22 { border-radius: 14px !important; background: rgba(20, 184, 166, 0.07) !important; border: 1px solid rgba(45, 212, 191, 0.25) !important; }
+.staff-training-1 { background: linear-gradient(145deg, rgba(24, 22, 29, 0.92), rgba(15, 16, 22, 0.96)) !important; border: 1px solid rgba(255, 104, 38, 0.28) !important; border-radius: 18px !important; }
+.staff-training-2 { border-radius: 16px !important; background: rgba(59, 130, 246, 0.08) !important; border: 1px solid rgba(59, 130, 246, 0.3) !important; }
+.staff-training-3 { border-radius: 16px !important; background: rgba(20, 22, 28, 0.85) !important; border: 1px solid rgba(255, 255, 255, 0.08) !important; }
+.staff-training-4 { border-radius: 12px !important; background: rgba(0, 0, 0, 0.35) !important; border: 1px solid rgba(255, 255, 255, 0.07) !important; }
+.staff-training-5 { font-size: 12px !important; font-weight: 600 !important; background: rgba(255, 255, 255, 0.03) !important; color: #f8fafc !important; border-radius: 8px !important; }
+.staff-training-6 { border-radius: 18px !important; background: rgba(18, 20, 26, 0.85) !important; border: 1px solid rgba(255, 255, 255, 0.08) !important; }
+.staff-training-7 { border-radius: 16px !important; background: linear-gradient(145deg, rgba(20, 184, 166, 0.08), rgba(15, 18, 24, 0.9)) !important; border: 1px solid rgba(45, 212, 191, 0.28) !important; }
+.staff-training-8 { background: linear-gradient(145deg, rgba(24, 22, 29, 0.92), rgba(15, 16, 22, 0.96)) !important; border: 1px solid rgba(255, 104, 38, 0.3) !important; border-radius: 18px !important; }
+.staff-training-9 { border-radius: 18px !important; background: rgba(18, 20, 26, 0.88) !important; border: 1px solid rgba(255, 255, 255, 0.08) !important; }
+.staff-training-10 { border-radius: 14px !important; background: rgba(255, 255, 255, 0.025) !important; border: 1px solid rgba(255, 255, 255, 0.07) !important; }
+.staff-training-11 { border-radius: 16px !important; background: rgba(20, 22, 29, 0.9) !important; border: 1px solid rgba(255, 104, 38, 0.25) !important; }
+.staff-training-12 { flex: 1 !important; min-width: 260px !important; }
+.staff-training-13 { flex: 1 !important; max-width: 220px !important; }
+.staff-training-14 { background: rgba(15, 17, 23, 0.96) !important; border: 1px solid rgba(255, 255, 255, 0.08) !important; border-radius: 18px !important; position: sticky !important; top: 80px !important; }
+.staff-training-15 { border-radius: 12px !important; background: rgba(255, 104, 38, 0.08) !important; border: 1px solid rgba(255, 104, 38, 0.25) !important; }
+.staff-training-16 { border-radius: 16px !important; background: rgba(18, 20, 26, 0.85) !important; border: 1px solid rgba(255, 255, 255, 0.08) !important; }
+.welcome-1 { border-radius: 20px !important; background: linear-gradient(135deg, rgba(28, 22, 22, 0.92), rgba(16, 17, 22, 0.96)) !important; border: 1px solid rgba(255, 104, 38, 0.25) !important; }
+.welcome-2 { border-radius: 18px !important; background: rgba(20, 22, 28, 0.75) !important; border: 1px solid rgba(255, 255, 255, 0.08) !important; display: flex !important; flex-direction: column !important; justify-content: space-between !important; }
+.index-1 { background: radial-gradient(circle, rgba(255, 60, 40, 0.15) 0%, transparent 70%) !important; border-radius: 50% !important; }
+.index-2 { border-radius: 20px !important; background: rgba(20, 22, 28, 0.85) !important; border: 1px solid rgba(248, 113, 113, 0.35) !important; }
+.index-3 { background: rgba(11, 12, 15, 0.95) !important; border-bottom: 1px solid rgba(255, 104, 38, 0.2) !important; backdrop-filter: blur(12px) !important; }
+.index-4 { letter-spacing: 1px !important; color: #fff !important; }
+.index-5 { background: rgba(14, 15, 19, 0.98) !important; border-right: 1px solid rgba(255, 255, 255, 0.07) !important; }

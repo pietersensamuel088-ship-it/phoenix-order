@@ -22,8 +22,8 @@ export const meetingLabel = (d: string) => new Date(`${d}T12:00:00`).toLocaleDat
 
 export function Answer({ label, children, dimmed }: { label: string; children: React.ReactNode; dimmed?: boolean }) {
   return <Box>
-    <Text size="xs" c="dimmed" tt="uppercase" fw={700} style={{ letterSpacing: 1 }}>{label}</Text>
-    <Text size="sm" c={dimmed ? 'dimmed' : undefined} style={{ whiteSpace: 'pre-wrap' }}>{children}</Text>
+    <Text size="xs" c="dimmed" tt="uppercase" fw={700} className="u-letter-spacing-1px">{label}</Text>
+    <Text size="sm" c={dimmed ? 'dimmed' : undefined} className="u-white-space-pre-wrap">{children}</Text>
   </Box>;
 }
 

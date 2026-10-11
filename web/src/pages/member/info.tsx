@@ -164,7 +164,7 @@ function PostList({ rows }: { rows: Row[] }) {
       <Paper key={r.id} p="md" radius="md" component="article">
         <Title order={4}>{r.title}</Title>
         <Text size="xs" c="dimmed" mb="xs">{date(r.published_at)}</Text>
-        <Text size="sm" style={{ whiteSpace: 'pre-wrap' }}>{r.body}</Text>
+        <Text size="sm" className="u-white-space-pre-wrap">{r.body}</Text>
       </Paper>
     ))}
   </Stack>;

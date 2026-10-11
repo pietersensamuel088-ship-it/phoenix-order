@@ -216,12 +216,12 @@ function TimezoneChart({ instant }: { instant: Date }) {
       const start = localHour(instant, tz), end = start + 2;
       const slot = (left: number, width: number) => <Box pos="absolute" top={0} bottom={0} style={{ left: `${left / 24 * 100}%`, width: `${width / 24 * 100}%`, background: 'var(--mantine-color-ember-filled)', borderRadius: 3 }} />;
       return <Group key={tz} gap="xs" wrap="nowrap">
-        <Text size="xs" w={150} style={{ flexShrink: 0 }}>{tz === LOCAL_TZ ? `${tz} (you)` : tz}</Text>
-        <Box pos="relative" h={18} style={{ flex: 1, borderRadius: 3, background: 'linear-gradient(to right, transparent 33.33%, rgba(255,255,255,0.08) 33.33%, rgba(255,255,255,0.08) 95.83%, transparent 95.83%)', border: '1px solid rgba(255,255,255,0.12)' }}>
+        <Text size="xs" w={150} className="u-flex-shrink-0">{tz === LOCAL_TZ ? `${tz} (you)` : tz}</Text>
+        <Box pos="relative" h={18} className="meeting-settings-1">
           {slot(start, Math.min(2, 24 - start))}
           {end > 24 && slot(0, end - 24)}
         </Box>
-        <Text size="xs" w={150} style={{ flexShrink: 0 }}>{formatMeetingTime(instant, tz)}</Text>
+        <Text size="xs" w={150} className="u-flex-shrink-0">{formatMeetingTime(instant, tz)}</Text>
       </Group>;
     })}
   </Stack>;

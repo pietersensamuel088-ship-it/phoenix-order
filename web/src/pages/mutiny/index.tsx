@@ -18,6 +18,7 @@ import { PunishmentCalculatorTab } from '../../components/mutiny/punishment-calc
 import { StaffHandbookTab } from '../../components/mutiny/staff-handbook';
 import { ServerRulesTab } from '../../components/mutiny/server-rules';
 import { StaffTrainingTab } from '../../components/mutiny/staff-training';
+import '../../styles/mutiny.css';
 
 function AccessDenied({ error }: { error?: string }) {
   const [busy, setBusy] = useState(false);
@@ -28,24 +29,21 @@ function AccessDenied({ error }: { error?: string }) {
   };
 
   return (
-    <Center mih="100vh" p="md" style={{ background: '#090a0d' }}>
+    <Center mih="100vh" p="md" className="u-background-090a0d">
       <Stack align="center" gap="md" maw={520} ta="center">
         <Box
           p="lg"
-          style={{
-            background: 'radial-gradient(circle, rgba(255, 60, 40, 0.15) 0%, transparent 70%)',
-            borderRadius: '50%',
-          }}
+          className="index-1"
         >
           <LuShieldAlert size={64} color="#ff442b" />
         </Box>
 
-        <Title order={1} tt="uppercase" style={{ letterSpacing: '1px' }}>
+        <Title order={1} tt="uppercase" className="u-letter-spacing-1px">
           Mutiny Staff Hub
         </Title>
         <Badge color="red" variant="filled" size="lg">Restricted Access</Badge>
 
-        <Text c="dimmed" style={{ lineHeight: 1.6 }}>
+        <Text c="dimmed" className="u-line-height-1-6">
           {error || 'This section is strictly for authorized Mutiny staff members. Access is restricted and requires a Mutiny Staff Discord role (Trial Moderator or above).'}
         </Text>
 
@@ -86,11 +84,7 @@ function RankRestrictedView({
         p="xl"
         maw={520}
         ta="center"
-        style={{
-          borderRadius: 20,
-          background: 'rgba(20, 22, 28, 0.85)',
-          border: '1px solid rgba(248, 113, 113, 0.35)',
-        }}
+        className="index-2"
       >
         <Stack align="center" gap="md">
           <ThemeIcon color="red" variant="light" size={60} radius="xl">
@@ -157,7 +151,7 @@ export function MutinyStaffHub({ path }: { path: string }) {
 
   if (loading) {
     return (
-      <Center mih="100vh" style={{ background: '#090a0d' }}>
+      <Center mih="100vh" className="u-background-090a0d">
         <Stack align="center" gap="sm">
           <Loader color="orange" size="lg" />
           <Text size="sm" c="dimmed">Authenticating Mutiny Staff Clearance…</Text>
@@ -189,18 +183,14 @@ export function MutinyStaffHub({ path }: { path: string }) {
       {/* Top Header */}
       <AppShell.Header
         p="md"
-        style={{
-          background: 'rgba(11, 12, 15, 0.95)',
-          borderBottom: '1px solid rgba(255, 104, 38, 0.2)',
-          backdropFilter: 'blur(12px)',
-        }}
+        className="index-3"
       >
         <Group justify="space-between" h="100%">
           <Group gap="sm">
             <Burger opened={opened} onClick={toggle} hiddenFrom="md" size="sm" />
             <Anchor href="/" underline="never">
               <Group gap={6}>
-                <Text fw={800} size="lg" tt="uppercase" style={{ letterSpacing: '1px', color: '#fff' }}>
+                <Text fw={800} size="lg" tt="uppercase" className="index-4">
                   MUTINY <Text span inherit c="ember">STAFF</Text>
                 </Text>
                 <Badge color="orange" variant="light" size="xs" radius="xl">
@@ -217,7 +207,7 @@ export function MutinyStaffHub({ path }: { path: string }) {
                 alt={me.discord.display_name}
                 size={34}
                 radius="xl"
-                style={{ border: '2px solid #ff6826' }}
+                className="u-border-2px-solid-ff6826"
               />
               <Box>
                 <Text size="xs" fw={700} truncate maw={140}>{me.discord.display_name}</Text>
@@ -241,10 +231,7 @@ export function MutinyStaffHub({ path }: { path: string }) {
       {/* Navigation Sidebar */}
       <AppShell.Navbar
         p="md"
-        style={{
-          background: 'rgba(14, 15, 19, 0.98)',
-          borderRight: '1px solid rgba(255, 255, 255, 0.07)',
-        }}
+        className="index-5"
       >
         <AppShell.Section grow component={ScrollArea}>
           <Stack gap={6} mt="xs">

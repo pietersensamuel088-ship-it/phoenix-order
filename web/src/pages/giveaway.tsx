@@ -261,7 +261,7 @@ export function GiveawayPage({ wheelId }: { wheelId?: string }) {
                   <Box miw={0} flex="1 1 260px">
                     <Group gap="xs" wrap="nowrap">
                       <Text fw={700} c="ember.2" truncate>{w.title}</Text>
-                      {w.prize && <Badge variant="light" style={{ flexShrink: 0 }}>{w.prize}</Badge>}
+                      {w.prize && <Badge variant="light" className="u-flex-shrink-0">{w.prize}</Badge>}
                     </Group>
                     <Text size="sm" c="dimmed">
                       {w.count} names · {w.source === 'discord' ? 'From /spin' : 'Saved on website'}

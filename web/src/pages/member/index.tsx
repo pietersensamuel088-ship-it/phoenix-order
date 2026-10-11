@@ -161,14 +161,14 @@ export function MemberPanel({ path }: { path: string }) {
 
       <AppShell.Navbar>
         <AppShell.Section p="sm" pb={0}>
-          <Anchor href="/" underline="never" c="inherit" aria-label="Phoenix Order home" display="block" px={8} pt={4} pb="sm" style={{ borderBottom: '1px solid #ff863526' }}>
+          <Anchor href="/" underline="never" c="inherit" aria-label="Phoenix Order home" display="block" px={8} pt={4} pb="sm" className="u-border-bottom-1px-solid-ff863526">
             <Group gap={11} wrap="nowrap">
               <span className="po-crest" aria-hidden>✦</span>
               <Box>
-                <Text ff="heading" fw={700} fz={24} lh={1} style={{ letterSpacing: 2.5 }}>
+                <Text ff="heading" fw={700} fz={24} lh={1} className="u-letter-spacing-2-5px">
                   PHOENIX <Text span inherit c="ember.5">ORDER</Text>
                 </Text>
-                <Text fz={9} fw={600} c="#8f827e" mt={6} style={{ letterSpacing: 2.2 }}>MEMBER PANEL</Text>
+                <Text fz={9} fw={600} c="#8f827e" mt={6} className="u-letter-spacing-2-2px">MEMBER PANEL</Text>
               </Box>
             </Group>
           </Anchor>
@@ -190,7 +190,7 @@ export function MemberPanel({ path }: { path: string }) {
           <Box component="nav" aria-label="Member panel">
             {navGroups.map(group => (
               <Box key={group.label} mb="sm">
-                <Text fz={9} fw={700} c="#9e7160" tt="uppercase" px="sm" mb={4} style={{ letterSpacing: 2 }}>
+                <Text fz={9} fw={700} c="#9e7160" tt="uppercase" px="sm" mb={4} className="u-letter-spacing-2px">
                   {group.label}
                 </Text>
                 {group.slugs.map(itemSlug => {
@@ -216,7 +216,7 @@ export function MemberPanel({ path }: { path: string }) {
           </Box>
         </AppShell.Section>
 
-        <AppShell.Section p="md" style={{ borderTop: '1px solid #ff883126' }}>
+        <AppShell.Section p="md" className="u-border-top-1px-solid-ff883126">
           <Group gap="sm" wrap="nowrap" mb="sm">
             <PresenceIndicator status={status} size={10} offset={0}>
               <Box w={8} h={8} />

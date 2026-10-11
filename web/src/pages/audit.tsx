@@ -98,7 +98,7 @@ const metaOf = (action: string) => AUDIT_ACTION_MAP[action] || { label: pretty(a
 function Party({ label, person, id, fallback }: { label: string; person?: Row; id?: string; fallback: string }) {
   return (
     <Box>
-      <Text size="xs" c="dimmed" tt="uppercase" fw={700} mb={6} style={{ letterSpacing: 1 }}>{label}</Text>
+      <Text size="xs" c="dimmed" tt="uppercase" fw={700} mb={6} className="u-letter-spacing-1px">{label}</Text>
       <Group gap="sm" wrap="nowrap">
         <Avatar src={person?.avatar_url || null} alt="" radius="xl" size={32} />
         <Box miw={0}>
@@ -185,7 +185,7 @@ export function AuditLogsPage({ rows }: { rows: Row[] }) {
 
                   {row.reason && (
                     <Box>
-                      <Text size="xs" c="dimmed" tt="uppercase" fw={700} style={{ letterSpacing: 1 }}>Reason</Text>
+                      <Text size="xs" c="dimmed" tt="uppercase" fw={700} className="u-letter-spacing-1px">Reason</Text>
                       <Text size="sm" fs="italic">“{row.reason}”</Text>
                     </Box>
                   )}

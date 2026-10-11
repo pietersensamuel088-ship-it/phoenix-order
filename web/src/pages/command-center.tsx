@@ -145,8 +145,8 @@ export function CommandCenter({ path }: { path: string }) {
         <Group gap="sm" wrap="nowrap" miw={0}>
           <Burger opened={navOpened} onClick={nav.toggle} hiddenFrom="sm" size="sm" aria-label={navOpened ? 'Close navigation' : 'Open navigation'} />
           <Box miw={0}>
-            <Text size="xs" fw={700} c="ember" style={{ letterSpacing: 3 }}>STAFF SYSTEM</Text>
-            <Title order={1} fz={{ base: 32, sm: 42 }} tt="uppercase" lh={1} className="po-header-title" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{page || 'Not found'}</Title>
+            <Text size="xs" fw={700} c="ember" className="u-letter-spacing-3px">STAFF SYSTEM</Text>
+            <Title order={1} fz={{ base: 32, sm: 42 }} tt="uppercase" lh={1} className="po-header-title u-ellipsis-line">{page || 'Not found'}</Title>
           </Box>
         </Group>
         <Group gap="sm" wrap="nowrap">
@@ -161,12 +161,12 @@ export function CommandCenter({ path }: { path: string }) {
 
     <AppShell.Navbar p="sm">
       <AppShell.Section>
-        <UnstyledButton component="a" href="/" px={8} pt={4} pb="sm" display="block" style={{ borderBottom: '1px solid #ff863526' }}>
+        <UnstyledButton component="a" href="/" px={8} pt={4} pb="sm" display="block" className="u-border-bottom-1px-solid-ff863526">
           <Group gap={11} wrap="nowrap">
             <span className="po-crest" aria-hidden>✦</span>
             <Box>
-              <Text ff="heading" fw={700} fz={24} lh={1} style={{ letterSpacing: 2.5 }}>PHOENIX <Text span inherit c="ember.5">ORDER</Text></Text>
-              <Text fz={9} fw={600} c="#8f827e" mt={6} style={{ letterSpacing: 2.2 }}>STAFF COMMAND</Text>
+              <Text ff="heading" fw={700} fz={24} lh={1} className="u-letter-spacing-2-5px">PHOENIX <Text span inherit c="ember.5">ORDER</Text></Text>
+              <Text fz={9} fw={600} c="#8f827e" mt={6} className="u-letter-spacing-2-2px">STAFF COMMAND</Text>
             </Box>
           </Group>
         </UnstyledButton>
@@ -181,7 +181,7 @@ export function CommandCenter({ path }: { path: string }) {
       <AppShell.Section grow component={ScrollArea} my="sm">
         {sections.map(section => {
           const holdsPage = section.items.includes(page as string), shut = collapsed.includes(section.label) && !holdsPage;
-          return <NavLink key={section.label} label={<Text fz={9} fw={700} c="#9e7160" tt="uppercase" style={{ letterSpacing: 2 }}>{section.label}</Text>}
+          return <NavLink key={section.label} label={<Text fz={9} fw={700} c="#9e7160" tt="uppercase" className="u-letter-spacing-2px">{section.label}</Text>}
             opened={!shut} onChange={() => { if (!holdsPage) toggleGroup(section.label); }} childrenOffset={0}
             rightSection={<Group gap={6} wrap="nowrap"><Badge size="xs" variant="light" color="gray">{section.items.length}</Badge><LuChevronDown style={{ transform: shut ? 'rotate(-90deg)' : undefined, transition: 'transform 150ms' }} /></Group>}
             disableRightSectionRotation>
@@ -194,7 +194,7 @@ export function CommandCenter({ path }: { path: string }) {
         })}
       </AppShell.Section>
       <AppShell.Section>
-        <Stack gap="xs" p="xs" pt="sm" style={{ borderTop: '1px solid #ff883126' }}>
+        <Stack gap="xs" p="xs" pt="sm" className="u-border-top-1px-solid-ff883126">
           <Group gap="xs" wrap="nowrap">
             <span className="po-live-dot" data-offline={error ? true : undefined} aria-hidden />
             <Box miw={0}>

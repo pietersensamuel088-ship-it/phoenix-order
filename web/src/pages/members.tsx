@@ -97,7 +97,7 @@ export function MembersPage({ rows, ranks, onProfile }: { rows: Row[]; ranks: Ro
       </Group>
 
       {filtered.length ? (
-        <Stack gap="xs" component="ul" p={0} m={0} style={{ listStyle: 'none' }}>
+        <Stack gap="xs" component="ul" p={0} m={0} className="u-list-style-none">
           {filtered.map(m => (
             <li key={m.discord_id}>
               <UnstyledButton
@@ -361,7 +361,7 @@ export function MemberActions({ data, ranks, can, onDone, actorPosition, isAdmin
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <Box>
-      <Text size="xs" c="dimmed" tt="uppercase" fw={700} style={{ letterSpacing: 1 }}>{label}</Text>
+      <Text size="xs" c="dimmed" tt="uppercase" fw={700} className="u-letter-spacing-1px">{label}</Text>
       <Box mt={4} fz="sm">{children}</Box>
     </Box>
   );
@@ -392,12 +392,12 @@ function HistoryEntry({ entry, lookup }: { entry: Row; lookup: Row }) {
     <Box>
       <Group justify="space-between" wrap="nowrap" gap="sm" align="flex-start">
         <Group gap={6} wrap="wrap">
-          <Text size="sm" fw={700} c={meta.color} style={{ whiteSpace: 'nowrap' }}>{meta.icon} {meta.label}</Text>
+          <Text size="sm" fw={700} c={meta.color} className="u-white-space-nowrap">{meta.icon} {meta.label}</Text>
           {entry.role_id && badge(entry.role_id)}
           {added.map(id => badge(id, '+ '))}
           {removed.map(id => badge(id, '− '))}
         </Group>
-        <Text size="xs" c="dimmed" style={{ whiteSpace: 'nowrap' }}>{date(entry.at)}</Text>
+        <Text size="xs" c="dimmed" className="u-white-space-nowrap">{date(entry.at)}</Text>
       </Group>
       {detail && <Text size="xs" c="dimmed" mt={2}>{detail}</Text>}
     </Box>
@@ -505,7 +505,7 @@ export function ProfileModal({ data, close, can, ranks, onDone, actorPosition, i
           {can('members.rank') && m.discord_id && (
             <form key={m.discord_id + (m.game_name || '')} onSubmit={saveGameName}>
               <Group gap="xs" mt="xs">
-                <TextInput name="game_name" defaultValue={m.game_name || ''} maxLength={64} placeholder="e.g. Bob" style={{ flex: 1 }} />
+                <TextInput name="game_name" defaultValue={m.game_name || ''} maxLength={64} placeholder="e.g. Bob" className="u-flex-1" />
                 <Button type="submit" loading={gameBusy}>Save</Button>
               </Group>
             </form>

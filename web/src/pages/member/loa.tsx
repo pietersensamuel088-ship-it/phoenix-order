@@ -29,7 +29,7 @@ export function MyLoaPage() {
               <Badge variant="light" color={r.active ? 'teal' : 'gray'}>{r.active ? 'Active' : 'Ended'}</Badge>
             </Group>
             <Text size="xs" c="dimmed" mt={2}>{dateShort(r.starts_at)} → {dateShort(r.ends_at)}</Text>
-            {r.reason && <Text size="sm" mt="xs" style={{ whiteSpace: 'pre-wrap' }}>{r.reason}</Text>}
+            {r.reason && <Text size="sm" mt="xs" className="u-white-space-pre-wrap">{r.reason}</Text>}
           </Paper>
         ))}
       </Stack>

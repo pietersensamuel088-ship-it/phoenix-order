@@ -11,7 +11,7 @@ function renderOption(byValue: Map<string, Option>) {
   return ({ option, checked }: { option: { value: string; label: string }; checked?: boolean }) => {
     const full = byValue.get(option.value);
     return <Group gap="xs" wrap="nowrap" w="100%">
-      {checked !== undefined && <Box component="span" w={14} c="ember" style={{ display: 'inline-flex' }}>{checked && <LuCheck />}</Box>}
+      {checked !== undefined && <Box component="span" w={14} c="ember" className="u-display-inline-flex">{checked && <LuCheck />}</Box>}
       <Dot color={full?.color} />
       <Text size="sm" flex={1} truncate>{option.label}</Text>
       {full?.hint && <Text size="xs" c="dimmed" truncate>{full.hint}</Text>}

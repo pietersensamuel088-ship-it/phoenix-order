@@ -100,7 +100,7 @@ export function AnnouncementsPage({ members, ranks }: { members: Row[]; ranks: R
                   </Text>
                 </Group>
               </div>
-              <Code block style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+              <Code block className="meeting-1">
                 {r.kind === 'meeting' && r.details ? meetingText(r.title, { ...emptyMeeting(), ...r.details }) : r.body}
               </Code>
               <Group gap="xs">

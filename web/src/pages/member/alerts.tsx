@@ -61,7 +61,7 @@ function GameNameField({ me, onChanged }: { me: Row; onChanged: () => void }) {
   };
   return <Group align="flex-end" gap="sm" wrap="nowrap">
     <TextInput
-      style={{ flex: 1 }}
+      className="u-flex-1"
       maw={360}
       label="Your in-game name"
       description="Exactly as it shows in the kill feed, so raid kills involving you are logged"
@@ -88,18 +88,18 @@ function MutinyStaffCard() {
   const adjust = async (delta: 1 | -1) => {
     try { await adjustSits(delta); } catch (e) { notify.error((e as Error).message); }
   };
-  return <Paper p="sm" radius="md" h="100%" display="flex" style={{ flexDirection: 'column' }}>
+  return <Paper p="sm" radius="md" h="100%" display="flex" className="u-flex-direction-column">
     <Group justify="space-between" align="center" mb="xs">
       <Title order={5}>Mutiny Staff</Title>
       <ActionIcon variant="subtle" size="sm" aria-label="Help" onClick={() => setHelpOpen(true)}><LuCircleHelp /></ActionIcon>
     </Group>
-    <Stack align="center" justify="center" gap="xs" style={{ flex: 1 }}>
+    <Stack align="center" justify="center" gap="xs" className="u-flex-1">
       <Group gap="sm" justify="center" wrap="nowrap">
         <ActionIcon variant="default" size={40} radius="md" aria-label="One sit less" onClick={() => adjust(-1)} disabled={!sits}><LuMinus size={20} /></ActionIcon>
         <Title order={2} ff="heading" fz={64} lh={1}>{sits}</Title>
         <ActionIcon variant="default" size={40} radius="md" aria-label="One sit more" onClick={() => adjust(1)}><LuPlus size={20} /></ActionIcon>
       </Group>
-      <Text size="xs" c="dimmed" tt="uppercase" ta="center" style={{ letterSpacing: 1 }}>sits this week</Text>
+      <Text size="xs" c="dimmed" tt="uppercase" ta="center" className="u-letter-spacing-1px">sits this week</Text>
       <Button size="xs" variant="subtle" color="gray" leftSection={<LuRotateCcw />} onClick={reset} disabled={!sits}>Reset</Button>
     </Stack>
     {helpOpen && <FormModal title="Sit counter help" close={() => setHelpOpen(false)}>
@@ -189,7 +189,7 @@ function ModuleSwitch({ module }: { module: AlertModule }) {
 
 function LastAlert({ item, empty }: { item?: FeedItem; empty: string }) {
   return <Paper p="md" radius="md" withBorder>
-    <Text size="xs" c="dimmed" tt="uppercase" style={{ letterSpacing: 1 }}>Last alert</Text>
+    <Text size="xs" c="dimmed" tt="uppercase" className="u-letter-spacing-1px">Last alert</Text>
     {item
       ? <Group justify="space-between" mt={4}><Text fw={700}>{item.text}</Text><Text size="sm" c="dimmed">{time(item.ts)}</Text></Group>
       : <Text size="sm" c="dimmed" mt={4}>{empty}</Text>}
@@ -227,7 +227,7 @@ function TurfFights() {
   const fights = useAlerts().turf;
   if (!fights.length) return null;
   return <Paper p="md" radius="md" withBorder>
-    <Text size="xs" c="dimmed" tt="uppercase" mb="sm" style={{ letterSpacing: 1 }}>Turf fights — kills involving the gang</Text>
+    <Text size="xs" c="dimmed" tt="uppercase" mb="sm" className="u-letter-spacing-1px">Turf fights — kills involving the gang</Text>
     <Stack gap="xs">
       {fights.map(f => {
         const live = Date.now() - f.last <= 5 * 60 * 1000;
@@ -258,7 +258,7 @@ function TerritoryTab() {
     <LastAlert item={s.last.territory} empty="No captures yet — the next attack will show up here." />
     <TurfFights />
     <Paper p="md" radius="md" withBorder>
-      <Text size="xs" c="dimmed" tt="uppercase" mb="sm" style={{ letterSpacing: 1 }}>Sound preview</Text>
+      <Text size="xs" c="dimmed" tt="uppercase" mb="sm" className="u-letter-spacing-1px">Sound preview</Text>
       <Group gap="xs">
         {TERRITORIES.map(name => <Button key={name} size="xs" variant="default" leftSection={<LuVolume2 />}
           onClick={() => { primeAudio(); playAlert('territory', `${name} is being captured`); }}>{name}</Button>)}
@@ -313,7 +313,7 @@ function RecordRow({ k, w, owner, data, tax }: { k: string; w: { ts: number; amo
     <Text size="sm">{`$${w.amount.toLocaleString()} → ${owner || 'Unassigned'}`}</Text>
     <Text size="xs" c="dimmed">{tax}% tax</Text>
     <Autocomplete size="xs" aria-label={`Assign $${w.amount.toLocaleString()} withdrawal at ${time(w.ts)}`} placeholder="Unassigned" data={data} value={who}
-      onChange={setWho} onOptionSubmit={commit} onBlur={() => commit(who)} style={{ flex: 1 }} />
+      onChange={setWho} onOptionSubmit={commit} onBlur={() => commit(who)} className="u-flex-1" />
     <ActionIcon size="sm" variant="subtle" color="red" aria-label={`Delete $${w.amount.toLocaleString()} withdrawal at ${time(w.ts)}`} onClick={() => assignWithdrawal(k, DELETED)}><LuTrash2 /></ActionIcon>
   </Group>;
 }
@@ -363,7 +363,7 @@ function PayoutsTab() {
 
   return <Stack gap="xs">
     <Box>
-      <Text size="xs" c="dimmed" tt="uppercase" mb={4} style={{ letterSpacing: 1 }}>Tax cut — what the base keeps</Text>
+      <Text size="xs" c="dimmed" tt="uppercase" mb={4} className="u-letter-spacing-1px">Tax cut — what the base keeps</Text>
       <Group gap="xs">
         <SegmentedControl
           size="xs"
@@ -378,7 +378,7 @@ function PayoutsTab() {
     <Divider />
 
     <Box>
-      <Text size="xs" c="dimmed" tt="uppercase" style={{ letterSpacing: 1 }}>Collected this player</Text>
+      <Text size="xs" c="dimmed" tt="uppercase" className="u-letter-spacing-1px">Collected this player</Text>
       <Title order={2} ff="heading" fz={30} lh={1.1}>${total.toLocaleString()}</Title>
       <Text size="xs" c="dimmed">
         {round.withdrawals.length > 0 && `${round.withdrawals.length} withdrawal${round.withdrawals.length === 1 ? '' : 's'}`}
@@ -402,7 +402,7 @@ function PayoutsTab() {
     <Divider />
 
     <Box>
-      <Text size="xs" c="dimmed" tt="uppercase" mb={4} style={{ letterSpacing: 1 }}>Withdrawals</Text>
+      <Text size="xs" c="dimmed" tt="uppercase" mb={4} className="u-letter-spacing-1px">Withdrawals</Text>
       {groups.size
         ? <Stack gap="xs">{[...groups.values()].map(g => {
           const line = s.ledger[g.name.toLowerCase()];
@@ -429,7 +429,7 @@ function PayoutsTab() {
           // the selected payee's money still being collected counts as unpaid too
           const left = (p: Payee) => p.name.trim().toLowerCase() === s.payee.trim().toLowerCase() ? owedTo(p.name) : p.status === 'paid' ? 0 : rest(p);
           const rows = label === 'Paid' ? ledger.filter(p => p.status === 'paid') : ledger.filter(p => p.status !== 'paid' || left(p) > 0);
-          return <Box key={label} style={{ flex: 1 }}>
+          return <Box key={label} className="u-flex-1">
             <Text size="xs" c="dimmed" tt="uppercase">{label}</Text>
             <Group gap={4}>{rows.map(p => <Badge key={p.name} size="sm" color={label === 'Paid' ? 'green' : 'orange'} variant="light">
               {p.name}: ${(label === 'Paid' ? p.paid : left(p)).toLocaleString()}</Badge>)}</Group>
@@ -441,7 +441,7 @@ function PayoutsTab() {
 
     <Box>
       <Group justify="space-between" mb={4}>
-        <Text size="xs" c="dimmed" tt="uppercase" style={{ letterSpacing: 1 }}>Paid this round</Text>
+        <Text size="xs" c="dimmed" tt="uppercase" className="u-letter-spacing-1px">Paid this round</Text>
         <Button size="xs" variant="light" leftSection={<LuCopy />} disabled={!round.payouts.length}
           onClick={() => copy(discordReport(round.payouts), 'Report copied — paste it in the payout channel')}>Copy for Discord</Button>
       </Group>
@@ -623,7 +623,7 @@ function SettingsMenu({ me, onChanged }: { me: Row; onChanged: () => void }) {
   return <Popover width={360} position="bottom-end" trapFocus withArrow shadow="md">
     <Popover.Target><ActionIcon variant="default" size="lg" aria-label="Alert settings"><LuSettings /></ActionIcon></Popover.Target>
     <Popover.Dropdown>
-      <Box mah="75vh" style={{ overflowY: "auto" }}>
+      <Box mah="75vh" className="u-overflow-y-auto">
       <Stack gap="sm">
         <Badge size="lg" variant="dot" color={live ? 'teal' : s.status === 'error' ? 'red' : 'gray'}>{s.statusText}</Badge>
         {s.fileName && <Text size="xs" c="dimmed" truncate>{s.fileName} · {s.lines.toLocaleString()} new lines read</Text>}

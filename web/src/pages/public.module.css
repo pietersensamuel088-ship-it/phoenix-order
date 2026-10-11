@@ -80,101 +80,170 @@
   position: relative;
   isolation: isolate;
   overflow: hidden;
-  min-height: min(680px, 82vh);
+  min-height: min(720px, 86vh);
   display: flex;
   align-items: center;
-  padding: 110px 0;
+  padding: 100px 0;
   border-bottom: 1px solid #ff84301b;
-  background: radial-gradient(circle at 75% 42%, #3b170b 0, transparent 32%);
-
-  &::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    pointer-events: none;
-    background:
-      radial-gradient(ellipse at 72% 55%, #ff4d2016, transparent 42%),
-      linear-gradient(180deg, transparent 70%, #090a0d 100%);
-  }
 
   @media (max-width: $mantine-breakpoint-sm) {
-    min-height: 430px;
-    padding: 75px 0;
+    min-height: auto;
+    padding: 60px 0 80px;
   }
+}
+
+.slideshowWrapper {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  overflow: hidden;
+}
+
+.slide {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center 35%;
+  opacity: 0;
+  transform: scale(1);
+  transition: opacity 1.6s cubic-bezier(0.4, 0, 0.2, 1), transform 8s ease-out;
+}
+
+.slideActive {
+  opacity: 0.42;
+  transform: scale(1.05);
+}
+
+.slideVignette {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse at 75% 35%, rgba(255, 77, 32, 0.12), transparent 55%),
+    linear-gradient(180deg, rgba(11, 12, 15, 0.82) 0%, rgba(11, 12, 15, 0.5) 45%, #090a0d 100%),
+    linear-gradient(90deg, #090a0df0 0%, #090a0dc0 45%, #090a0d80 100%);
+}
+
+.slideControls {
+  position: absolute;
+  bottom: 24px;
+  right: 28px;
+  z-index: 4;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.slideDot {
+  width: 22px;
+  height: 4px;
+  border-radius: 2px;
+  border: none;
+  background: rgba(255, 255, 255, 0.25);
+  cursor: pointer;
+  transition: all 0.3s ease;
+  padding: 0;
+
+  &:hover {
+    background: rgba(255, 255, 255, 0.55);
+  }
+}
+
+.slideDotActive {
+  width: 42px;
+  background: #ff6826;
+  box-shadow: 0 0 10px #ff682688;
 }
 
 .heroContent {
   width: 100%;
   position: relative;
+  z-index: 2;
 }
 
-.aura {
-  position: absolute;
-  z-index: -1;
-  width: min(45vw, 520px);
-  aspect-ratio: 1;
-  right: 3%;
-  top: 4%;
-  border-radius: 50%;
-  background: radial-gradient(circle, #ff5b1d26, transparent 67%);
-  filter: blur(12px);
-  animation: aura-drift 9s ease-in-out infinite alternate;
-  pointer-events: none;
+.heroLeft {
+  max-width: 580px;
+}
 
-  @media (max-width: 760px) {
-    right: -18%;
-    top: 12%;
-    width: 70vw;
+.heroRight {
+  width: 100%;
+  max-width: 480px;
+  margin: 0 auto;
+
+  @media (min-width: $mantine-breakpoint-md) {
+    margin: 0 0 0 auto;
   }
 }
 
-/* Settings → "glow effects" off. */
-:global(body.no-glow) .aura {
-  display: none;
-}
+.authCard {
+  background: linear-gradient(155deg, rgba(28, 24, 25, 0.88), rgba(14, 15, 18, 0.94));
+  backdrop-filter: blur(20px);
+  border: 1px solid rgba(255, 133, 70, 0.22);
+  box-shadow: 0 16px 45px rgba(0, 0, 0, 0.6), 0 0 30px rgba(255, 82, 43, 0.08);
+  border-radius: 14px;
+  transition: border-color 0.3s ease, box-shadow 0.3s ease;
 
-.logo {
-  position: absolute;
-  z-index: -1;
-  width: clamp(160px, 28vw, 340px);
-  right: 6%;
-  top: 10%;
-  filter: drop-shadow(0 0 30px #ff682688);
-  animation: phoenix-hover 6s ease-in-out infinite;
-  pointer-events: none;
-
-  @media (max-width: 900px) {
-    opacity: 0.3;
-  }
-
-  @media (max-width: 760px) {
-    right: -6%;
-    width: 48vw;
-    opacity: 0.2;
+  &:hover {
+    border-color: rgba(255, 133, 70, 0.38);
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.7), 0 0 35px rgba(255, 82, 43, 0.14);
   }
 }
 
-.mark {
-  position: absolute;
-  z-index: -1;
-  width: clamp(130px, 23vw, 280px);
-  right: 8%;
-  top: 18%;
-  color: #ff702f;
-  opacity: 0.22;
-  filter: drop-shadow(0 0 18px #fa51194a);
-  animation: phoenix-hover 6s ease-in-out infinite;
-  pointer-events: none;
+.authCardTitle {
+  font-size: 24px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: #fff;
+}
 
-  @media (max-width: 900px) {
-    opacity: 0.17;
-  }
+.authAvatar {
+  border: 2px solid #ff6826;
+  box-shadow: 0 0 14px #ff682644;
+}
 
-  @media (max-width: 760px) {
-    right: -9%;
-    width: 44vw;
+.authButton {
+  height: 48px;
+  font-size: 15px;
+  letter-spacing: 0.5px;
+}
+
+.authNote {
+  line-height: 1.4;
+}
+
+.featureCard {
+  border-radius: 12px;
+  background: linear-gradient(150deg, rgba(22, 20, 22, 0.85), rgba(12, 13, 16, 0.85));
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  transition: transform 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease;
+
+  &:hover {
+    transform: translateY(-4px);
+    border-color: rgba(255, 133, 70, 0.35);
+    box-shadow: 0 14px 34px rgba(0, 0, 0, 0.5), 0 0 20px rgba(255, 82, 43, 0.1);
   }
+}
+
+.ruleCard {
+  position: relative;
+  border-radius: 12px;
+  background: linear-gradient(145deg, rgba(22, 20, 22, 0.75), rgba(12, 13, 16, 0.75));
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  overflow: hidden;
+  transition: transform 0.22s ease, border-color 0.22s ease;
+
+  &:hover {
+    transform: translateY(-3px);
+    border-color: rgba(255, 133, 70, 0.3);
+  }
+}
+
+.ruleNum {
+  font: 800 36px 'Barlow Condensed', sans-serif;
+  color: #ff6826;
+  line-height: 1;
+  opacity: 0.9;
 }
 
 .heroTitle {

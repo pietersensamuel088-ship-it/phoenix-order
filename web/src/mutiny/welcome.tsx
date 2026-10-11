@@ -3,7 +3,7 @@ import {
   Avatar, Badge, Box, Button, Card, Container, Group, Paper, SimpleGrid, Stack, Text, ThemeIcon, Title,
 } from '@mantine/core';
 import {
-  LuBookOpen, LuCheckCircle2, LuChevronRight, LuGamepad2, LuGavel,
+  LuBookOpen, LuChevronRight, LuGamepad2, LuGavel,
   LuShieldAlert, LuShieldCheck, LuSparkles, LuTerminal, LuUserRound,
 } from 'react-icons/lu';
 import { MutinyMe } from './shared';
@@ -124,7 +124,7 @@ export function WelcomeTab({ me, onNavigate }: { me: MutinyMe; onNavigate: (slug
           <Group justify="space-between" align="center" wrap="wrap" gap="md">
             <Group gap="md">
               <ThemeIcon color={steamConnected ? 'green' : 'yellow'} variant="light" size="lg" radius="xl">
-                {steamConnected ? <LuCheckCircle2 size={20} /> : <LuGamepad2 size={20} />}
+                {steamConnected ? <LuShieldCheck size={20} /> : <LuGamepad2 size={20} />}
               </ThemeIcon>
               <Box>
                 <Text fw={600}>

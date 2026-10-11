@@ -390,7 +390,7 @@ export function PublicPage() {
         <HeroBackground activeIndex={slideIndex} onSelect={setSlideIndex} />
 
         <Container size="xl" className={classes.heroContent}>
-          <SimpleGrid cols={{ base: 1, md: 2 }} spacing={{ base: 'xl', md: 50 }} align="center">
+          <SimpleGrid cols={{ base: 1, md: 2 }} spacing={{ base: 'xl', md: 50 }}>
             <Box className={classes.heroLeft}>
               <Box className={classes.riseIn}>
                 <Eyebrow>The Phoenix Order</Eyebrow>

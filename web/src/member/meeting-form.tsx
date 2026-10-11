@@ -2,8 +2,8 @@ import React, { useEffect, useState } from 'react';
 import {
   Badge, Button, Group, Paper, Radio, SimpleGrid, Stack, Table, Text, Textarea, Title,
 } from '@mantine/core';
-import { api, Row } from '../api';
-import { notify } from '../ui';
+import { api, Row } from '../lib/api';
+import { notify } from '../app/ui';
 import { EmptyState, PageHeader } from '../components';
 import { LoadError, Loading, meetingStatusColor, useApi } from './shared';
 

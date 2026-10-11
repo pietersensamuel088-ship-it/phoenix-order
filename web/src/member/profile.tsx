@@ -3,12 +3,12 @@ import {
   Alert, Anchor, Avatar, Badge, Box, Button, Code, Group, Paper, SimpleGrid, Stack, Text, TextInput, Title,
 } from '@mantine/core';
 import { LuCalendarClock, LuExternalLink, LuGamepad2, LuShieldCheck, LuZap } from 'react-icons/lu';
-import { api, Row } from '../api';
-import { notify, confirmAction } from '../ui';
-import { BRAND_GRADIENT } from '../theme';
-import { date, dateShort, presenceColors, presenceLabels, presenceOf } from '../format';
+import { api, Row } from '../lib/api';
+import { notify, confirmAction } from '../app/ui';
+import { BRAND_GRADIENT } from '../app/theme';
+import { date, dateShort, presenceColors, presenceLabels, presenceOf } from '../lib/format';
 import { PageHeader } from '../components';
-import { linkHandler } from '../router';
+import { linkHandler } from '../app/router';
 import { MP, PresenceIndicator } from './shared';
 
 /** Only allow https links coming from third parties (e.g. the Steam profile URL). */

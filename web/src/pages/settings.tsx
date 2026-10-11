@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { ActionIcon, Avatar, Badge, Box, Button, Code, Group, NumberInput, Paper, SimpleGrid, Stack, Switch, Text, Title, Tooltip } from '@mantine/core';
 import { LuSettings, LuShieldCheck } from 'react-icons/lu';
-import { api, Row } from '../api';
-import { confirmAction, notify } from '../ui';
-import { date } from '../format';
+import { api, Row } from '../lib/api';
+import { confirmAction, notify } from '../app/ui';
+import { date } from '../lib/format';
 import { Eyebrow, FormModal, PageHeader as Header } from '../components';
 import { ChannelsCard } from '../channels';
 import { MeetingCard } from '../meeting-settings';

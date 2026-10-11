@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Anchor, Badge, Box, Button, Group, Image, Modal, Paper, Stack, Text, TextInput, Textarea, Title } from '@mantine/core';
-import { notify } from './ui';
-import { BRAND_GRADIENT } from './theme';
+import { notify } from './app/ui';
+import { BRAND_GRADIENT } from './app/theme';
 import { Eyebrow } from './components';
 import classes from './wheel.module.css';
 

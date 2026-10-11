@@ -9,7 +9,7 @@ import {
   LuExternalLink, LuGamepad2, LuLayers, LuRotateCcw, LuSearch,
   LuShieldAlert, LuTerminal, LuUserX, LuX,
 } from 'react-icons/lu';
-import { api } from '../api';
+import { api } from '../lib/api';
 import { MutinyMe } from './shared';
 import {
   computeLtapJailConversion,

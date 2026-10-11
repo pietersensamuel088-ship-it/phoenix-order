@@ -3,10 +3,10 @@ import {
   Anchor, Avatar, Badge, Box, Burger, Button, Card, Container, Drawer, Group, SimpleGrid, Stack, Text, Title,
 } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
-import { api, Row } from '../api';
-import { BRAND_GRADIENT } from '../theme';
+import { api, Row } from '../lib/api';
+import { BRAND_GRADIENT } from '../app/theme';
 import { Eyebrow } from '../components';
-import { startDiscordLogin } from './session';
+import { startDiscordLogin } from '../lib/session';
 import { LuShieldCheck } from 'react-icons/lu';
 import classes from './public.module.css';
 

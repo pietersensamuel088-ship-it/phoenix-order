@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Badge, Box, Button, Group, Loader, LoadingOverlay, Paper, Stack, Text, TextInput } from '@mantine/core';
-import { api, Row } from '../api';
-import { notify } from '../ui';
+import { api, Row } from '../lib/api';
+import { notify } from '../app/ui';
 import { MultiSelect, Select } from '../select';
-import { date } from '../format';
+import { date } from '../lib/format';
 import { EmptyState, PageHeader as Header, Person, StatGrid } from '../components';
 
 export const ATTENDANCE_LABEL: Record<string, string> = { yes: 'Attending', maybe: 'Maybe', no: 'Not attending' };

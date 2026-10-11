@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Alert, Badge, Box, Button, Group, Loader, Paper, Stack, Text, Title } from '@mantine/core';
-import { api, Row } from './api';
+import { api, Row } from './lib/api';
 import { Select } from './select';
-import { notify } from './ui';
+import { notify } from './app/ui';
 import { Eyebrow } from './components';
 import { invalidateDiscordTargets } from './discord';
 

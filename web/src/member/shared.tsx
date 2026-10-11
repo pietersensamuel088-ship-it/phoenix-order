@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Center, Indicator, Loader, Stack, Text, VisuallyHidden } from '@mantine/core';
 import { LuTriangleAlert } from 'react-icons/lu';
-import { api, Row } from '../api';
-import { presenceColors, presenceLabels } from '../format';
+import { api, Row } from '../lib/api';
+import { presenceColors, presenceLabels } from '../lib/format';
 import { EmptyState } from '../components';
 
 export const MP = '/member';

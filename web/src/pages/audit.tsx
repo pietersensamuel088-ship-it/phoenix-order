@@ -1,8 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { Accordion, Avatar, Badge, Box, Code, Group, Paper, SimpleGrid, Stack, Text, TextInput, ThemeIcon } from '@mantine/core';
-import { Row } from '../api';
+import { Row } from '../lib/api';
 import { Select } from '../select';
-import { date, pretty } from '../format';
+import { date, pretty } from '../lib/format';
 import { EmptyState, PageHeader as Header, StatGrid } from '../components';
 
 export const AUDIT_ACTION_MAP: Record<string, { label: string; icon: string; category: string; color?: string }> = {

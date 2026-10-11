@@ -1,7 +1,7 @@
 import React from 'react';
 import { Anchor, Box, Container, Paper, Stack, Text, Title } from '@mantine/core';
 import { PageHeader } from '../components';
-import { linkHandler } from '../router';
+import { linkHandler } from '../app/router';
 
 export function GuideLink({ to, children }: { to: string; children: React.ReactNode }) {
   return <Anchor href={to} onClick={linkHandler(to)}>{children}</Anchor>;

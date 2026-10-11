@@ -4,10 +4,10 @@ import {
   Textarea, Title,
 } from '@mantine/core';
 import { LuPlus, LuSend } from 'react-icons/lu';
-import { api, Row } from '../api';
-import { notify } from '../ui';
+import { api, Row } from '../lib/api';
+import { notify } from '../app/ui';
 import { Select } from '../select';
-import { date, pretty } from '../format';
+import { date, pretty } from '../lib/format';
 import { EmptyState, PageHeader } from '../components';
 import { LoadError, Loading, asList, useApi, useList } from './shared';
 

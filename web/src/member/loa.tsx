@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import { Badge, Button, Group, Paper, SimpleGrid, Stack, Text, TextInput, Textarea } from '@mantine/core';
-import { api, Row } from '../api';
-import { notify } from '../ui';
-import { dateShort } from '../format';
+import { api, Row } from '../lib/api';
+import { notify } from '../app/ui';
+import { dateShort } from '../lib/format';
 import { PageHeader } from '../components';
 import { ActiveLoaAlert } from './profile';
 import { ListState, useList } from './shared';

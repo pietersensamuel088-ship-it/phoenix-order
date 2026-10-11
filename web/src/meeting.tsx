@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ActionIcon, Badge, Button, Code, Grid, Group, Paper, Stack, Text, TextInput, Textarea, Title, Tooltip } from '@mantine/core';
 import { LuX } from 'react-icons/lu';
-import { api, Row } from './api';
+import { api, Row } from './lib/api';
 import { Select } from './select';
-import { confirmAction, notify } from './ui';
+import { confirmAction, notify } from './app/ui';
 import { DiscordTarget, reportDiscord, useDiscordTarget } from './discord';
 
 // Meeting notes: a structured announcement pre-filled with what happened this week.

@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ActionIcon, Badge, Box, Button, Checkbox, Divider, Group, Modal, NumberInput, Paper, Radio, Stack, Switch, Table, Text, TextInput } from '@mantine/core';
 import { LuTrash2 } from 'react-icons/lu';
-import { api, Row } from './api';
+import { api, Row } from './lib/api';
 import { MultiSelect, Select } from './select';
-import { confirmAction, notify } from './ui';
+import { confirmAction, notify } from './app/ui';
 import { Eyebrow } from './components';
 import { mentionOptions, mentionsFrom } from './discord';
 

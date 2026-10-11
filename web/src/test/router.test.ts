@@ -1,7 +1,7 @@
 import type React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
-import { currentPath, linkHandler, navigate, usePath } from '../router';
+import { currentPath, linkHandler, navigate, usePath } from '../app/router';
 
 afterEach(() => history.replaceState(null, '', '/'));
 

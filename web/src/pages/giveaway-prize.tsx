@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react';
 import { Box, Button, CloseButton, FileButton, Group, Image, Paper, Stack, Text, TextInput } from '@mantine/core';
 import { LuImagePlus } from 'react-icons/lu';
-import { notify } from '../ui';
+import { notify } from '../app/ui';
 
 // What a giveaway is for: a short prize text and an optional screenshot of it.
 

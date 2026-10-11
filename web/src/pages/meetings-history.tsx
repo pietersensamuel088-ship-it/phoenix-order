@@ -1,7 +1,7 @@
 import React, { Fragment, useEffect, useRef, useState } from 'react';
 import { Badge, Box, Button, Group, Loader, Modal, Paper, Stack, Table, Text, TextInput } from '@mantine/core';
-import { api, Row } from '../api';
-import { notify } from '../ui';
+import { api, Row } from '../lib/api';
+import { notify } from '../app/ui';
 import { Select } from '../select';
 import { EmptyState, PageHeader as Header, Person } from '../components';
 import { ATTENDANCE_LABEL, Answer, STATUS_COLOR, meetingLabel } from './meeting-forms';

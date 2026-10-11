@@ -5,7 +5,7 @@ import { renderWithProviders } from './render';
 import { EventsTab } from '../member/alerts';
 
 const api = vi.hoisted(() => vi.fn());
-vi.mock('../api', async importOriginal => ({ ...(await importOriginal<object>()), api }));
+vi.mock('../lib/api', async importOriginal => ({ ...(await importOriginal<object>()), api }));
 
 const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const hms = (iso: string) => { const d = new Date(iso); return [d.getHours(), d.getMinutes(), d.getSeconds()].map(n => String(n).padStart(2, '0')).join(':'); };

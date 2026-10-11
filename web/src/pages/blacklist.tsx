@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Accordion, Alert, Anchor, Badge, Button, Group, Paper, Stack, Table, Text, TextInput, Textarea, Title, Tooltip, VisuallyHidden } from '@mantine/core';
-import { api, Row } from '../api';
-import { confirmAction, notify } from '../ui';
-import { date } from '../format';
+import { api, Row } from '../lib/api';
+import { confirmAction, notify } from '../app/ui';
+import { date } from '../lib/format';
 import { EmptyState, FormModal, PageHeader as Header, Person } from '../components';
 
 /** Steam profile link: the API's profile_url only when it is https, otherwise the canonical profile URL. */

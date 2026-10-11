@@ -7,12 +7,12 @@ import {
   LuArrowLeft, LuBellRing, LuCalendarClock, LuCalendarPlus, LuClipboardPen, LuCrown, LuGamepad2, LuHistory, LuInbox, LuLogIn,
   LuMegaphone, LuNotebookText, LuUserRound, LuUsers,
 } from 'react-icons/lu';
-import { api, Row } from '../api';
-import { presenceLabels, presenceOf } from '../format';
+import { api, Row } from '../lib/api';
+import { presenceLabels, presenceOf } from '../lib/format';
 import { Ambient, EmptyState, Eyebrow } from '../components';
-import { linkHandler, navigate } from '../router';
-import { notify } from '../ui';
-import { startDiscordLogin } from '../pages/session';
+import { linkHandler, navigate } from '../app/router';
+import { notify } from '../app/ui';
+import { startDiscordLogin } from '../lib/session';
 import { MP, Loading, PresenceIndicator } from './shared';
 import { ProfilePage, SteamPage } from './profile';
 import { MeetingFormPage } from './meeting-form';

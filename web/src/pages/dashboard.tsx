@@ -1,7 +1,7 @@
 import React from 'react';
 import { Paper, Stack, Table as MantineTable, Text, Title } from '@mantine/core';
-import { Row } from '../api';
-import { date, pretty } from '../format';
+import { Row } from '../lib/api';
+import { date, pretty } from '../lib/format';
 import { EmptyState, PageHeader as Header, StatGrid } from '../components';
 
 const cell = (value: unknown) =>

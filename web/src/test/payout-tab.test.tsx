@@ -8,7 +8,7 @@ import { AlertsPage } from '../member/alerts';
 import { discordReport } from '../member/alerts/engine';
 
 const api = vi.hoisted(() => vi.fn());
-vi.mock('../api', async importOriginal => ({ ...(await importOriginal<object>()), api }));
+vi.mock('../lib/api', async importOriginal => ({ ...(await importOriginal<object>()), api }));
 
 const open = async (round: object | null) => {
   api.mockImplementation(async (path: string) => path === '/member/payout-round' ? round : []);

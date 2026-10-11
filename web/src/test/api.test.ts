@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { api, ApiError, errorMessage, isUnauthorized } from '../api';
+import { api, ApiError, errorMessage, isUnauthorized } from '../lib/api';
 
 const respond = (status: number, body: unknown) => vi.fn().mockResolvedValue(new Response(typeof body === 'string' ? body : JSON.stringify(body), { status }));
 

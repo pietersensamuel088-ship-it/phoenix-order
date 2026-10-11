@@ -2,11 +2,11 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, screen } from '@testing-library/react';
 import { renderWithProviders } from './render';
-import { ApiError } from '../api';
+import { ApiError } from '../lib/api';
 import { TrayStatus } from '../member/alerts/tray-status';
 
 const api = vi.hoisted(() => vi.fn());
-vi.mock('../api', async importOriginal => ({ ...(await importOriginal<object>()), api }));
+vi.mock('../lib/api', async importOriginal => ({ ...(await importOriginal<object>()), api }));
 
 const NOW = new Date('2026-01-01T12:00:00Z');
 const base = { has_token: true, connected: true, last_seen_at: NOW.toISOString(), state: 'connected', gmod_running: false, app_version: '1', last_test_at: null };

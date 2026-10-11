@@ -2,10 +2,10 @@ import React, { useMemo, useState } from 'react';
 import {
   Anchor, Avatar, Badge, Box, Button, Divider, Group, Modal, NumberInput, Paper, SimpleGrid, Stack, Text, TextInput, Textarea, Title, UnstyledButton,
 } from '@mantine/core';
-import { api, Row } from '../api';
-import { confirmAction, notify } from '../ui';
+import { api, Row } from '../lib/api';
+import { confirmAction, notify } from '../app/ui';
 import { MultiSelect, Select } from '../select';
-import { date, pretty, presenceColors, presenceLabels, presenceOf, roleColor } from '../format';
+import { date, pretty, presenceColors, presenceLabels, presenceOf, roleColor } from '../lib/format';
 import { EmptyState, PageHeader as Header } from '../components';
 import { AUDIT_ACTION_MAP, formatAuditSummary } from './audit';
 

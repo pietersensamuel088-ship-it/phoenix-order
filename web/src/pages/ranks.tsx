@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
 import { Badge, Button, Checkbox, Code, Group, NumberInput, Paper, Stack, Switch, Table, Text, Title } from '@mantine/core';
-import { api, Row } from '../api';
-import { notify } from '../ui';
+import { api, Row } from '../lib/api';
+import { notify } from '../app/ui';
 import { Select } from '../select';
-import { roleColor } from '../format';
+import { roleColor } from '../lib/format';
 import { PageHeader as Header } from '../components';
 
 const PERMISSIONS = ['admin', 'mutiny.staff', 'members.read', 'members.rank', 'blacklist.manage', 'loa.read', 'loa.manage', 'audit.read', 'meetings.manage'];

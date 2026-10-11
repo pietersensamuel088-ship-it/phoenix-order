@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
 import { Accordion, Badge, Button, Group, Paper, SimpleGrid, Stack, Table, Textarea, TextInput, Title, VisuallyHidden } from '@mantine/core';
-import { api, Row } from '../api';
-import { confirmAction, notify } from '../ui';
+import { api, Row } from '../lib/api';
+import { confirmAction, notify } from '../app/ui';
 import { Select } from '../select';
-import { date, localDateTime } from '../format';
+import { date, localDateTime } from '../lib/format';
 import { EmptyState, FormModal, PageHeader as Header, Person } from '../components';
 
 export function LOAPage({ rows, members, reload }: { rows: Row[]; members: Row[]; reload: () => void }) {

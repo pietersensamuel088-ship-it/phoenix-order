@@ -1,5 +1,5 @@
-import { api } from '../api';
-import { notify } from '../ui';
+import { api } from './api';
+import { notify } from '../app/ui';
 
 /** Sends the browser to Discord OAuth; staff and members share the same login. */
 export async function startDiscordLogin(target?: string | React.MouseEvent) {

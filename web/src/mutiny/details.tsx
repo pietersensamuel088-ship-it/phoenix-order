@@ -8,9 +8,9 @@ import {
 } from 'react-icons/lu';
 import { FaDiscord } from 'react-icons/fa6';
 import { MUTINY_STAFF_HIERARCHY, MutinyMe } from './shared';
-import { api } from '../api';
-import { notify } from '../ui';
-import { BRAND_GRADIENT } from '../theme';
+import { api } from '../lib/api';
+import { notify } from '../app/ui';
+import { BRAND_GRADIENT } from '../app/theme';
 import { Eyebrow } from '../components';
 
 export function DetailsTab({ me, onReload }: { me: MutinyMe; onReload: () => void }) {

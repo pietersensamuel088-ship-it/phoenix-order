@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Badge, Group, Text } from '@mantine/core';
-import { api } from '../../api';
+import { api } from '../../lib/api';
 
 type TrayStatusData = {
   has_token: boolean; connected: boolean; last_seen_at: string | null; state: string | null;

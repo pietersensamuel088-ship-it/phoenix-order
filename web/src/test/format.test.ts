@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { date, localDateTime, presenceOf, pretty, roleColor } from '../format';
+import { date, localDateTime, presenceOf, pretty, roleColor } from '../lib/format';
 
 describe('format helpers', () => {
   it('pretty-prints snake_case', () => {

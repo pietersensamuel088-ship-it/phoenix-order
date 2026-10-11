@@ -6,7 +6,7 @@ import { renderWithProviders } from './render';
 import { MeetingCard } from '../meeting-settings';
 
 const api = vi.hoisted(() => vi.fn());
-vi.mock('../api', async importOriginal => ({ ...(await importOriginal<object>()), api }));
+vi.mock('../lib/api', async importOriginal => ({ ...(await importOriginal<object>()), api }));
 
 const settings = { weekday: 4, time: '23:00', reminder_minutes: 60, timezone: 'Africa/Johannesburg', every: 1, unit: 'weeks', anchor: null, dm_reminders: true, skip: ['2026-10-16'], upcoming: [{ date: '2026-10-09', skipped: false }, { date: '2026-10-16', skipped: true }] };
 

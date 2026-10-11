@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Accordion, ActionIcon, Avatar, Badge, Button, Grid, Group, Loader, Paper, SegmentedControl, Select, Stack, Table, Text, Tooltip } from '@mantine/core';
 import { LuChevronDown, LuChevronRight, LuRotateCcw } from 'react-icons/lu';
-import { api, Row } from '../api';
-import { confirmAction, notify } from '../ui';
+import { api, Row } from '../lib/api';
+import { confirmAction, notify } from '../app/ui';
 import { EmptyState, PageHeader as Header, Person, StatGrid } from '../components';
 
 // Command Center → Game Alerts: what members' game consoles reported, and how each raid on the base went.

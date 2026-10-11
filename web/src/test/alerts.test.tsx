@@ -7,13 +7,13 @@ import { PAYCHECK_SEC, discordReport, emptyRound, estimateTimes, giveCommand, ro
 import {
   adjustSits, closeReport, copyGive, flushLines, getAlertsState, loadGangNames, loadRules, primeAudio, queueLines, replayHistory, resetForTests, syncPayoutRound, updateSettings,
 } from '../member/alerts/store';
-import { ApiError } from '../api';
+import { ApiError } from '../lib/api';
 import { AlertsHeaderActions, AlertsPage } from '../member/alerts';
 import { GameAlertsPage } from '../pages/game-alerts';
 import golden from './fixtures/payout-report.json';
 
 const api = vi.hoisted(() => vi.fn());
-vi.mock('../api', async importOriginal => ({ ...(await importOriginal<object>()), api }));
+vi.mock('../lib/api', async importOriginal => ({ ...(await importOriginal<object>()), api }));
 
 describe('payout round', () => {
   const round = { ...emptyRound(), withdrawals: [{ ts: 1, amount: 10000, src: 'printer' as const }, { ts: 2, amount: 2555, src: 'bot' as const }] };

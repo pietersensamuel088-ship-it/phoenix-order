@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { ApiError, api } from '../../api';
+import { ApiError, api } from '../../lib/api';
 import { AlertModule, FIGHT_WINDOW_MS, IgnoredPayment, Round, SIT_MARKER, clampTax, emptyRound, estimateTimes, roundNet, settleKind, taxCut } from './engine';
 import type { Cursor, TailMessage } from './tail.worker';
 

@@ -2,7 +2,7 @@ import React from 'react';
 import { describe, expect, it } from 'vitest';
 import { act, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { confirmAction } from '../ui';
+import { confirmAction } from '../app/ui';
 import { renderWithProviders } from './render';
 
 const ask = (options: Parameters<typeof confirmAction>[0]) => { let answer!: Promise<boolean>; act(() => { answer = confirmAction(options); }); return answer; };

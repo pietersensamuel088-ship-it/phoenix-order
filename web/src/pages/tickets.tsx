@@ -1,9 +1,9 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { Avatar, Badge, Box, Button, Group, Paper, SimpleGrid, Stack, Text, TextInput, Textarea } from '@mantine/core';
-import { api, Row } from '../api';
-import { confirmAction, notify } from '../ui';
+import { api, Row } from '../lib/api';
+import { confirmAction, notify } from '../app/ui';
 import { Select } from '../select';
-import { date, pretty } from '../format';
+import { date, pretty } from '../lib/format';
 import { EmptyState, PageHeader as Header, StatGrid } from '../components';
 
 const TICKET_CATEGORIES: Record<string, { label: string; icon: string }> = {

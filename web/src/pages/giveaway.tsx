@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Anchor, Avatar, Badge, Box, Button, Code, Container, Group, Loader, Paper, Stack, Text, Title } from '@mantine/core';
-import { api, Row } from '../api';
-import { notify } from '../ui';
+import { api, Row } from '../lib/api';
+import { notify } from '../app/ui';
 import { Select } from '../select';
-import { date } from '../format';
+import { date } from '../lib/format';
 import { PageHeader as Header } from '../components';
-import { navigate } from '../router';
+import { navigate } from '../app/router';
 import { WheelOfNames } from '../wheel';
 import { CC } from './nav';
 import { Brand } from './public';

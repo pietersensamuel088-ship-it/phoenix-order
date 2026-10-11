@@ -7,10 +7,10 @@ import { useDisclosure } from '@mantine/hooks';
 import {
   LuArrowLeft, LuLock, LuLogOut, LuShieldAlert, LuShieldCheck,
 } from 'react-icons/lu';
-import { api } from '../api';
-import { navigate } from '../router';
-import { startDiscordLogin } from '../pages/session';
-import { BRAND_GRADIENT } from '../theme';
+import { api } from '../lib/api';
+import { navigate } from '../app/router';
+import { startDiscordLogin } from '../lib/session';
+import { BRAND_GRADIENT } from '../app/theme';
 import { MUTINY_NAV_ITEMS, MUTINY_PATH, MutinyMe, MutinyNavItem } from './shared';
 import { WelcomeTab } from './welcome';
 import { DetailsTab } from './details';

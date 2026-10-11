@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Badge, Button, Code, Group, Paper, Stack, Text, TextInput, Textarea, Title } from '@mantine/core';
-import { api, Row } from '../api';
-import { confirmAction, notify } from '../ui';
-import { date } from '../format';
+import { api, Row } from '../lib/api';
+import { confirmAction, notify } from '../app/ui';
+import { date } from '../lib/format';
 import { EmptyState, FormModal, PageHeader as Header } from '../components';
 import { MeetingEditor, emptyMeeting, meetingText } from '../meeting';
 import { DiscordTarget, reportDiscord, useDiscordTarget } from '../discord';

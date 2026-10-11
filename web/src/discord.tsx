@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Alert, Checkbox, Stack, Text } from '@mantine/core';
-import { api, Row } from './api';
+import { api, Row } from './lib/api';
 import { MultiSelect, Option, Select } from './select';
-import { notify } from './ui';
-import { roleColor } from './format';
+import { notify } from './app/ui';
+import { roleColor } from './lib/format';
 
 // Announcement channels (Settings → Discord channels) the bot can post announcements to.
 // Successful loads are cached for the session; a failed load is not, so the next editor retries.

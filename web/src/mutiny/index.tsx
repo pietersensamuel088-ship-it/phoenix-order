@@ -16,7 +16,7 @@ import { WelcomeTab } from './welcome';
 import { DetailsTab } from './details';
 import { PunishmentCalculatorTab } from './punishment-calculator';
 import { ServerRulesTab } from './server-rules';
-import { PlaceholderTab } from './placeholder';
+import { StaffTrainingTab } from './staff-training';
 
 function AccessDenied({ error }: { error?: string }) {
   const [busy, setBusy] = useState(false);
@@ -336,7 +336,7 @@ export function MutinyStaffHub({ path }: { path: string }) {
               <ServerRulesTab />
             )}
             {activeItem.slug === 'training' && (
-              <PlaceholderTab item={activeItem} onReturnHome={() => handleNav('welcome')} />
+              <StaffTrainingTab />
             )}
           </>
         )}

@@ -17,3 +17,5 @@ tray-dotnet/**/bin
 tray-dotnet/**/obj
 tray-dotnet/dist/
 web/package-lock.json
+
+*.stackdump

@@ -7,7 +7,7 @@ import { api, Row } from '../lib/api';
 import { notify, confirmAction } from '../app/ui';
 import { BRAND_GRADIENT } from '../app/theme';
 import { date, dateShort, presenceColors, presenceLabels, presenceOf } from '../lib/format';
-import { PageHeader } from '../components';
+import { PageHeader } from '../components/common/blocks';
 import { linkHandler } from '../app/router';
 import { MP, PresenceIndicator } from './shared';
 

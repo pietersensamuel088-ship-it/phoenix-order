@@ -5,7 +5,7 @@ import {
 import { useDisclosure } from '@mantine/hooks';
 import { api, Row } from '../lib/api';
 import { BRAND_GRADIENT } from '../app/theme';
-import { Eyebrow } from '../components';
+import { Eyebrow } from '../components/common/blocks';
 import { startDiscordLogin } from '../lib/session';
 import { LuShieldCheck } from 'react-icons/lu';
 import classes from './public.module.css';

@@ -2,9 +2,9 @@ import React, { useMemo, useRef, useState } from 'react';
 import { Avatar, Badge, Box, Button, Group, Paper, SimpleGrid, Stack, Text, TextInput, Textarea } from '@mantine/core';
 import { api, Row } from '../lib/api';
 import { confirmAction, notify } from '../app/ui';
-import { Select } from '../select';
+import { Select } from '../components/common/select';
 import { date, pretty } from '../lib/format';
-import { EmptyState, PageHeader as Header, StatGrid } from '../components';
+import { EmptyState, PageHeader as Header, StatGrid } from '../components/common/blocks';
 
 const TICKET_CATEGORIES: Record<string, { label: string; icon: string }> = {
   report_player: { label: 'Report Player', icon: '🚨' },

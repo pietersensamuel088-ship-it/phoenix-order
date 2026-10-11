@@ -4,7 +4,7 @@ import {
 } from '@mantine/core';
 import { api, Row } from '../lib/api';
 import { notify } from '../app/ui';
-import { EmptyState, PageHeader } from '../components';
+import { EmptyState, PageHeader } from '../components/common/blocks';
 import { LoadError, Loading, meetingStatusColor, useApi } from './shared';
 
 const ATTENDANCE = [

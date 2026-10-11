@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { describe, expect, it } from 'vitest';
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { matches, Option, Select } from '../select';
+import { matches, Option, Select } from '../components/common/select';
 import { renderWithProviders } from './render';
 
 const members: Option[] = [

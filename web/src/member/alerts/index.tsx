@@ -7,7 +7,7 @@ import {
   LuCircleDollarSign, LuCircleHelp, LuCopy, LuDownload, LuFileText, LuHistory, LuKeyRound, LuTrash2, LuMapPin, LuMinus, LuPlay, LuPlus, LuRadar, LuRefreshCw, LuRotateCcw, LuSquare,
   LuSave, LuSettings, LuTriangleAlert, LuUserRound, LuUsers, LuVolume2,
 } from 'react-icons/lu';
-import { FormModal } from '../../components';
+import { FormModal } from '../../components/common/blocks';
 import { api, ApiError, errorMessage, isUnauthorized, Row } from '../../lib/api';
 import { notify, confirmAction } from '../../app/ui';
 import { AlertModule, SIT_BIND, TERRITORIES, clampTax, discordReport, paidTotal, roundNet, roundTotal, taxCut } from './engine';

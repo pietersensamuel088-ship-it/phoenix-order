@@ -4,8 +4,8 @@ import { LuSettings, LuShieldCheck } from 'react-icons/lu';
 import { api, Row } from '../lib/api';
 import { confirmAction, notify } from '../app/ui';
 import { date } from '../lib/format';
-import { Eyebrow, FormModal, PageHeader as Header } from '../components';
-import { ChannelsCard } from '../channels';
+import { Eyebrow, FormModal, PageHeader as Header } from '../components/common/blocks';
+import { ChannelsCard } from '../components/discord/channels';
 import { MeetingCard } from '../meeting-settings';
 
 const PERMISSION_DESCRIPTIONS: Record<string, string> = {

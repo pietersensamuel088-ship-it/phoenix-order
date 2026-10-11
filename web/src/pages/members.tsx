@@ -4,9 +4,9 @@ import {
 } from '@mantine/core';
 import { api, Row } from '../lib/api';
 import { confirmAction, notify } from '../app/ui';
-import { MultiSelect, Select } from '../select';
+import { MultiSelect, Select } from '../components/common/select';
 import { date, pretty, presenceColors, presenceLabels, presenceOf, roleColor } from '../lib/format';
-import { EmptyState, PageHeader as Header } from '../components';
+import { EmptyState, PageHeader as Header } from '../components/common/blocks';
 import { AUDIT_ACTION_MAP, formatAuditSummary } from './audit';
 
 const statusLabel = (m: Row) => presenceLabels[presenceOf(m)];

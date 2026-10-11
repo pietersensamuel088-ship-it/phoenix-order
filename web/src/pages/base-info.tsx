@@ -3,7 +3,7 @@ import { Accordion, Alert, Badge, Box, Button, Code, Group, Paper, SimpleGrid, S
 import { api, Row } from '../lib/api';
 import { notify } from '../app/ui';
 import { date } from '../lib/format';
-import { EmptyState, Eyebrow, PageHeader as Header } from '../components';
+import { EmptyState, Eyebrow, PageHeader as Header } from '../components/common/blocks';
 
 const emptyForm = { party_name: '', party_password: '', base_location: '', reason: '' };
 

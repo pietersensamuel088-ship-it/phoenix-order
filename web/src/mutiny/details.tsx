@@ -11,7 +11,7 @@ import { MUTINY_STAFF_HIERARCHY, MutinyMe } from './shared';
 import { api } from '../lib/api';
 import { notify } from '../app/ui';
 import { BRAND_GRADIENT } from '../app/theme';
-import { Eyebrow } from '../components';
+import { Eyebrow } from '../components/common/blocks';
 
 export function DetailsTab({ me, onReload }: { me: MutinyMe; onReload: () => void }) {
   const [steamInput, setSteamInput] = useState('');

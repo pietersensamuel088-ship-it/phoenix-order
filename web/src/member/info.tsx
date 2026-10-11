@@ -5,7 +5,7 @@ import {
 import { LuActivity, LuSearch } from 'react-icons/lu';
 import { Row } from '../lib/api';
 import { date, presenceLabels, presenceOf, pretty } from '../lib/format';
-import { EmptyState, PageHeader } from '../components';
+import { EmptyState, PageHeader } from '../components/common/blocks';
 import { ListState, PresenceIndicator, useList } from './shared';
 
 // ─────────── Roster ───────────

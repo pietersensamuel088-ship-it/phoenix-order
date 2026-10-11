@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Anchor, Badge, Box, Button, Group, Image, Modal, Paper, Stack, Text, TextInput, Textarea, Title } from '@mantine/core';
 import { notify } from './app/ui';
 import { BRAND_GRADIENT } from './app/theme';
-import { Eyebrow } from './components';
+import { Eyebrow } from './components/common/blocks';
 import classes from './wheel.module.css';
 
 // A Wheel of Names style picker. The pointer sits on the right (angle 0); a

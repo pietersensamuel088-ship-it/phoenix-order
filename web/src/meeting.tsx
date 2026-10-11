@@ -2,9 +2,9 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { ActionIcon, Badge, Button, Code, Grid, Group, Paper, Stack, Text, TextInput, Textarea, Title, Tooltip } from '@mantine/core';
 import { LuX } from 'react-icons/lu';
 import { api, Row } from './lib/api';
-import { Select } from './select';
+import { Select } from './components/common/select';
 import { confirmAction, notify } from './app/ui';
-import { DiscordTarget, reportDiscord, useDiscordTarget } from './discord';
+import { DiscordTarget, reportDiscord, useDiscordTarget } from './components/discord/discord';
 
 // Meeting notes: a structured announcement pre-filled with what happened this week.
 // *_id fields hold Discord IDs (members, rank roles); the names stay for display and for typed-in values.

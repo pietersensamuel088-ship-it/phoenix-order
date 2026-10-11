@@ -3,7 +3,7 @@ import { Accordion, Alert, Anchor, Badge, Button, Group, Paper, Stack, Table, Te
 import { api, Row } from '../lib/api';
 import { confirmAction, notify } from '../app/ui';
 import { date } from '../lib/format';
-import { EmptyState, FormModal, PageHeader as Header, Person } from '../components';
+import { EmptyState, FormModal, PageHeader as Header, Person } from '../components/common/blocks';
 
 /** Steam profile link: the API's profile_url only when it is https, otherwise the canonical profile URL. */
 const steamProfileUrl = (row: Row) => {

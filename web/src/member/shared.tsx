@@ -3,7 +3,7 @@ import { Alert, Button, Center, Indicator, Loader, Stack, Text, VisuallyHidden }
 import { LuTriangleAlert } from 'react-icons/lu';
 import { api, Row } from '../lib/api';
 import { presenceColors, presenceLabels } from '../lib/format';
-import { EmptyState } from '../components';
+import { EmptyState } from '../components/common/blocks';
 
 export const MP = '/member';
 

@@ -4,7 +4,7 @@ import { useDisclosure } from '@mantine/hooks';
 import { LuArrowLeft, LuChevronDown, LuRefreshCw } from 'react-icons/lu';
 import { api, isUnauthorized, Row } from '../lib/api';
 import { notify } from '../app/ui';
-import { Ambient, EmptyState } from '../components';
+import { Ambient, EmptyState } from '../components/common/blocks';
 import { linkHandler, navigate } from '../app/router';
 import { startDiscordLogin } from '../lib/session';
 import { CC, allPages, navIcons, navPermission, navSections, pageSlug, readCollapsed, saveCollapsed } from './nav';

@@ -6,9 +6,9 @@ import {
 import { LuPlus, LuSend } from 'react-icons/lu';
 import { api, Row } from '../lib/api';
 import { notify } from '../app/ui';
-import { Select } from '../select';
+import { Select } from '../components/common/select';
 import { date, pretty } from '../lib/format';
-import { EmptyState, PageHeader } from '../components';
+import { EmptyState, PageHeader } from '../components/common/blocks';
 import { LoadError, Loading, asList, useApi, useList } from './shared';
 
 const FORM_CATEGORIES = [

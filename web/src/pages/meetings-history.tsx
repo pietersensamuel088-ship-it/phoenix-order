@@ -2,8 +2,8 @@ import React, { Fragment, useEffect, useRef, useState } from 'react';
 import { Badge, Box, Button, Group, Loader, Modal, Paper, Stack, Table, Text, TextInput } from '@mantine/core';
 import { api, Row } from '../lib/api';
 import { notify } from '../app/ui';
-import { Select } from '../select';
-import { EmptyState, PageHeader as Header, Person } from '../components';
+import { Select } from '../components/common/select';
+import { EmptyState, PageHeader as Header, Person } from '../components/common/blocks';
 import { ATTENDANCE_LABEL, Answer, STATUS_COLOR, meetingLabel } from './meeting-forms';
 
 const opts = (o: Record<string, string>) => [{ value: '', label: 'All' }, ...Object.entries(o).map(([value, label]) => ({ value, label }))];

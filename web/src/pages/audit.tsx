@@ -1,9 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import { Accordion, Avatar, Badge, Box, Code, Group, Paper, SimpleGrid, Stack, Text, TextInput, ThemeIcon } from '@mantine/core';
 import { Row } from '../lib/api';
-import { Select } from '../select';
+import { Select } from '../components/common/select';
 import { date, pretty } from '../lib/format';
-import { EmptyState, PageHeader as Header, StatGrid } from '../components';
+import { EmptyState, PageHeader as Header, StatGrid } from '../components/common/blocks';
 
 export const AUDIT_ACTION_MAP: Record<string, { label: string; icon: string; category: string; color?: string }> = {
   staff_login: { label: 'Staff Login', icon: '🔑', category: 'auth', color: '#ffb34b' },

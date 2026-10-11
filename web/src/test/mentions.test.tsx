@@ -1,7 +1,7 @@
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderHook, act, screen } from '@testing-library/react';
-import { DiscordTarget, mentionOptions, mentionsFrom, mentionValues, useDiscordTarget } from '../discord';
+import { DiscordTarget, mentionOptions, mentionsFrom, mentionValues, useDiscordTarget } from '../components/discord/discord';
 import { renderWithProviders } from './render';
 
 const roles = [

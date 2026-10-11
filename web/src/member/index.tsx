@@ -9,7 +9,7 @@ import {
 } from 'react-icons/lu';
 import { api, Row } from '../lib/api';
 import { presenceLabels, presenceOf } from '../lib/format';
-import { Ambient, EmptyState, Eyebrow } from '../components';
+import { Ambient, EmptyState, Eyebrow } from '../components/common/blocks';
 import { linkHandler, navigate } from '../app/router';
 import { notify } from '../app/ui';
 import { startDiscordLogin } from '../lib/session';

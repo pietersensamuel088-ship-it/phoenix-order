@@ -1,6 +1,6 @@
 import React from 'react';
 import { Anchor, Box, Container, Paper, Stack, Text, Title } from '@mantine/core';
-import { PageHeader } from '../components';
+import { PageHeader } from '../components/common/blocks';
 import { linkHandler } from '../app/router';
 
 export function GuideLink({ to, children }: { to: string; children: React.ReactNode }) {

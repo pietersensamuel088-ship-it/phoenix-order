@@ -192,15 +192,12 @@ export function MutinyStaffHub({ path }: { path: string }) {
         p="md"
         style={{
           background: 'rgba(14, 15, 19, 0.98)',
-          borderRight: '1px solid rgba(255, 104, 38, 0.16)',
+          borderRight: '1px solid rgba(255, 255, 255, 0.07)',
         }}
       >
         <AppShell.Section grow component={ScrollArea}>
-          <Stack gap="xs">
-            <Text size="xs" fw={700} c="dimmed" tt="uppercase" px="xs" mt="xs">
-              Dashboard
-            </Text>
-            {MUTINY_NAV_ITEMS.filter(item => item.category === 'core').map(item => (
+          <Stack gap={6} mt="xs">
+            {MUTINY_NAV_ITEMS.map(item => (
               <NavLink
                 key={item.slug}
                 label={item.label}
@@ -209,47 +206,8 @@ export function MutinyStaffHub({ path }: { path: string }) {
                 onClick={() => handleNav(item.slug)}
                 styles={{
                   root: {
-                    borderRadius: 6,
-                    fontWeight: 600,
-                  },
-                }}
-              />
-            ))}
-
-            <Text size="xs" fw={700} c="dimmed" tt="uppercase" px="xs" mt="md">
-              Operations & Tools
-            </Text>
-            {MUTINY_NAV_ITEMS.filter(item => item.category === 'operations').map(item => (
-              <NavLink
-                key={item.slug}
-                label={item.label}
-                leftSection={item.icon}
-                rightSection={item.isFuture ? <Badge size="xs" variant="outline" color="orange">Soon</Badge> : undefined}
-                active={activeItem.slug === item.slug}
-                onClick={() => handleNav(item.slug)}
-                styles={{
-                  root: {
-                    borderRadius: 6,
-                    fontWeight: 600,
-                  },
-                }}
-              />
-            ))}
-
-            <Text size="xs" fw={700} c="dimmed" tt="uppercase" px="xs" mt="md">
-              Staff Resources
-            </Text>
-            {MUTINY_NAV_ITEMS.filter(item => item.category === 'resources').map(item => (
-              <NavLink
-                key={item.slug}
-                label={item.label}
-                leftSection={item.icon}
-                rightSection={item.isFuture ? <Badge size="xs" variant="outline" color="orange">Soon</Badge> : undefined}
-                active={activeItem.slug === item.slug}
-                onClick={() => handleNav(item.slug)}
-                styles={{
-                  root: {
-                    borderRadius: 6,
+                    borderRadius: 12,
+                    padding: '10px 14px',
                     fontWeight: 600,
                   },
                 }}

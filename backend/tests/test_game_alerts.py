@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlalchemy import select
 
-from backend.app import bot_sync
+from backend.app import bot_sync, game_alerts
 from backend.app.models import GameAlert
 
 from .conftest import login
@@ -373,7 +373,9 @@ CURSOR = {"offset": 1234, "tail": "ab" * 32}
 async def test_history_is_saved_but_never_posted(client, db, staff_setup):
     login(client, staff_setup["recruit"])
     await client.put("/api/member/game-name", json={"game_name": "Our Guy"})
-    t = datetime.now(UTC) - timedelta(hours=2)
+    now = datetime.now(UTC)
+    # Sits count from the Monday reset, so keep the events inside the current counter week.
+    t = max(now - timedelta(hours=2), game_alerts.week_start(now))
     at = lambda minutes: (t + timedelta(minutes=minutes)).isoformat()
     events = [
         {"kind": "sit", "at": at(0)}, {"kind": "sit", "at": at(3)},  # two real sits minutes apart

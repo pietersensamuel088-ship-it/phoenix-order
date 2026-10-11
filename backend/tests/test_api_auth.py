@@ -130,7 +130,10 @@ async def test_member_who_left_cannot_use_member_panel(client, db):
 async def test_auth_session(client, staff_setup):
     assert (await client.get("/api/auth/session")).json() == {"logged_in": False}
     login(client, staff_setup["officer"])
-    assert (await client.get("/api/auth/session")).json() == {"logged_in": True, "is_staff": True, "discord_id": "2"}
+    assert (await client.get("/api/auth/session")).json() == {
+        "logged_in": True, "is_staff": True, "is_mutiny_staff": False, "discord_id": "2",
+        "display_name": "Officer", "username": "user2", "avatar_url": None,
+    }
     login(client, staff_setup["recruit"])
     assert (await client.get("/api/auth/session")).json()["is_staff"] is False
 

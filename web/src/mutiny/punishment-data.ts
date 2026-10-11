@@ -13,6 +13,7 @@ export interface PunishmentRule {
   shortName: string;
   subtitle?: string;
   category: 'combat' | 'rp' | 'conduct' | 'props_exploits';
+  points: number;
   expires: string;
   stackable: boolean;
   massEquivalentId?: string;
@@ -35,6 +36,7 @@ export const PUNISHMENT_RULES: PunishmentRule[] = [
     shortName: 'RDM',
     subtitle: 'Random Death Match',
     category: 'combat',
+    points: 1,
     expires: '48 Hours',
     stackable: true,
     massEquivalentId: 'mrdm',
@@ -58,6 +60,7 @@ export const PUNISHMENT_RULES: PunishmentRule[] = [
     shortName: 'ARDM',
     subtitle: 'Attempted Random Death Match',
     category: 'combat',
+    points: 1,
     expires: '48 Hours',
     stackable: true,
     massEquivalentId: 'amrdm',
@@ -81,6 +84,7 @@ export const PUNISHMENT_RULES: PunishmentRule[] = [
     shortName: 'NLR',
     subtitle: 'New Life Rule',
     category: 'rp',
+    points: 1,
     expires: '48 Hours',
     stackable: false,
     steps: [
@@ -102,6 +106,7 @@ export const PUNISHMENT_RULES: PunishmentRule[] = [
     shortName: 'NLR (Raid)',
     subtitle: 'New Life Rule During Raid',
     category: 'rp',
+    points: 2,
     expires: '1 Week',
     stackable: false,
     steps: [
@@ -123,6 +128,7 @@ export const PUNISHMENT_RULES: PunishmentRule[] = [
     shortName: 'RDA',
     subtitle: 'Random Arrest',
     category: 'rp',
+    points: 1,
     expires: '48 Hours',
     stackable: true,
     massEquivalentId: 'mrda',
@@ -146,6 +152,7 @@ export const PUNISHMENT_RULES: PunishmentRule[] = [
     shortName: 'MRDM',
     subtitle: "5+ Consecutive RDM's",
     category: 'combat',
+    points: 5,
     expires: '3 Weeks',
     stackable: false,
     steps: [
@@ -167,6 +174,7 @@ export const PUNISHMENT_RULES: PunishmentRule[] = [
     shortName: 'AMRDM',
     subtitle: 'Damage to 5+ people',
     category: 'combat',
+    points: 3,
     expires: '2 Weeks',
     stackable: false,
     steps: [
@@ -188,6 +196,7 @@ export const PUNISHMENT_RULES: PunishmentRule[] = [
     shortName: 'MRDA',
     subtitle: "5+ Consecutive RDA's",
     category: 'rp',
+    points: 5,
     expires: '3 Weeks',
     stackable: false,
     steps: [
@@ -209,6 +218,7 @@ export const PUNISHMENT_RULES: PunishmentRule[] = [
     shortName: 'Prop Block',
     subtitle: 'Improper Prop Blocking',
     category: 'props_exploits',
+    points: 1,
     expires: '48 Hours',
     stackable: false,
     steps: [
@@ -230,6 +240,7 @@ export const PUNISHMENT_RULES: PunishmentRule[] = [
     shortName: 'Mic Spam',
     subtitle: 'Voice Chat Spamming',
     category: 'conduct',
+    points: 1,
     expires: '48 Hours',
     stackable: false,
     steps: [
@@ -251,6 +262,7 @@ export const PUNISHMENT_RULES: PunishmentRule[] = [
     shortName: 'FailRP',
     subtitle: 'Failure to Roleplay',
     category: 'rp',
+    points: 1,
     expires: '48 Hours',
     stackable: false,
     steps: [
@@ -272,6 +284,7 @@ export const PUNISHMENT_RULES: PunishmentRule[] = [
     shortName: 'Chat Spam',
     subtitle: 'Text Chat Spamming',
     category: 'conduct',
+    points: 1,
     expires: '48 Hours',
     stackable: false,
     steps: [
@@ -293,6 +306,7 @@ export const PUNISHMENT_RULES: PunishmentRule[] = [
     shortName: '1.1R / 1.1H',
     subtitle: 'Racism / Homophobia / Slurs',
     category: 'conduct',
+    points: 3,
     expires: '3 Weeks',
     stackable: false,
     steps: [
@@ -311,9 +325,10 @@ export const PUNISHMENT_RULES: PunishmentRule[] = [
   {
     id: 'rule_1_1_toxicity',
     name: '1.1 (Excessive Toxicity)',
-    shortName: '1.1 Toxicity',
+    shortName: '1.1 (Excessive Toxicity)',
     subtitle: 'Excessive Toxicity / Harassment',
     category: 'conduct',
+    points: 2,
     expires: '2 Week',
     stackable: false,
     steps: [
@@ -332,9 +347,10 @@ export const PUNISHMENT_RULES: PunishmentRule[] = [
   {
     id: 'prop_block_spawn',
     name: 'Prop Block of Spawn',
-    shortName: 'Spawn Prop Block',
+    shortName: 'Prop Block of Spawn',
     subtitle: 'Blocking Spawn Area with Props',
     category: 'props_exploits',
+    points: 5,
     expires: 'No Expiry',
     stackable: false,
     steps: [
@@ -356,6 +372,7 @@ export const PUNISHMENT_RULES: PunishmentRule[] = [
     shortName: 'Prop Exploiting',
     subtitle: 'Exploiting with Props',
     category: 'props_exploits',
+    points: 5,
     expires: '1 Month',
     stackable: false,
     steps: [
@@ -377,6 +394,7 @@ export const PUNISHMENT_RULES: PunishmentRule[] = [
     shortName: 'Spawn Exploiting',
     subtitle: 'Exploiting Spawn Mechanics/Boundaries',
     category: 'props_exploits',
+    points: 5,
     expires: '1 Month',
     stackable: false,
     steps: [
@@ -395,9 +413,10 @@ export const PUNISHMENT_RULES: PunishmentRule[] = [
   {
     id: 'exploiting_eco',
     name: 'Exploiting (Eco)',
-    shortName: 'Eco Exploiting',
+    shortName: 'Exploiting (Eco)',
     subtitle: 'Economy Exploiting',
     category: 'props_exploits',
+    points: 5,
     expires: '2 Months',
     stackable: false,
     steps: [
@@ -425,15 +444,13 @@ export function computeLtapJailConversion(punishmentText: string): string {
     return `${trimmed} (LTAP Escalated)`;
   }
 
-  // Extract all duration tokens like 30m, 1h, 12h, 1d (24h), 2d (48h), 1w, 2w (336h), 1mo, 2mo, 1y, etc.
   const durationRegex = /\b(\d+\s*(?:mo|m|h|d|w|y)(?:\s*\(\d+h\))?)/gi;
   const matches = trimmed.match(durationRegex);
 
-  if (!matches || matches.length === 0) {
+  if (!matches || !matches[0]) {
     return `${trimmed} → Convert to Jail`;
   }
 
-  // Pick the primary/longest duration mentioned in the escalated step
   const primaryDuration = matches[0];
   const hasMoneyWipe = /money wipe/i.test(trimmed);
   const hasSlt = /consult slt[^)]*/i.test(trimmed);
@@ -446,5 +463,5 @@ export function computeLtapJailConversion(punishmentText: string): string {
   if (hasSlt && sltMatch) {
     result = `${result} (${sltMatch[1]})`;
   }
-  return `${result} [LTAP Converted from: ${trimmed}]`;
+  return result;
 }

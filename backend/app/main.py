@@ -1547,20 +1547,37 @@ async def admin_delete_ticket(ticket_id: int, user: dict=Depends(require("admin"
 # Steam account linking (member panel)
 # ---------------------------------------------------------------------------
 STEAM_PROFILE = re.compile(r"steamcommunity\.com/(profiles|id)/([^/?#]+)", re.I)
+STEAM_ID32 = re.compile(r"^STEAM_[0-5]:([01]):(\d+)$", re.I)
+STEAM_ID64_BASE = 76561197960265728
+
+def steam64_to_steam32(steam_id64: str) -> str:
+    val = int(steam_id64) - STEAM_ID64_BASE
+    if val < 0:
+        return ""
+    y = val % 2
+    z = (val - y) // 2
+    return f"STEAM_0:{y}:{z}"
 
 class SteamLink(BaseModel):
-    steam: str = Field(min_length=2, max_length=200)  # SteamID64 or a steamcommunity.com profile link
+    steam: str = Field(min_length=2, max_length=200)  # SteamID32, SteamID64, or a steamcommunity.com profile link
 
 async def resolve_steam(value:str) -> dict:
-    """Turn a SteamID64 or profile link into {steam_id64, persona_name, avatar_url, profile_url}."""
-    value=value.strip(); match=STEAM_PROFILE.search(value); vanity=None
-    if re.fullmatch(r"\d{17}",value): steam_id=value
+    """Turn a SteamID32, SteamID64, or profile link into {steam_id64, steam_id32, persona_name, avatar_url, profile_url}."""
+    value=value.strip(); match=STEAM_PROFILE.search(value); match32=STEAM_ID32.match(value); vanity=None
+    if re.fullmatch(r"\d{17}",value):
+        if int(value) < STEAM_ID64_BASE:
+            raise HTTPException(400,"Invalid SteamID64 value.")
+        steam_id=value
+    elif match32:
+        y = int(match32.group(1))
+        z = int(match32.group(2))
+        steam_id = str(STEAM_ID64_BASE + (z * 2) + y)
     elif match and match.group(1).lower()=="profiles" and re.fullmatch(r"\d{17}",match.group(2)): steam_id=match.group(2)
     elif match: steam_id,vanity=None,match.group(2)
-    else: raise HTTPException(400,"Enter your 17-digit SteamID64 or paste your Steam profile link.")
+    else: raise HTTPException(400,"Enter a valid SteamID32 (STEAM_0:1:…), 17-digit SteamID64 (7656…), or Steam profile link.")
     if not cfg.steam_api_key:
-        if vanity: raise HTTPException(400,"Custom profile links can't be resolved right now. Use your 17-digit SteamID64 instead (steamcommunity.com/profiles/7656…).")
-        return {"steam_id64":steam_id,"persona_name":None,"avatar_url":None,"profile_url":f"https://steamcommunity.com/profiles/{steam_id}"}
+        if vanity: raise HTTPException(400,"Custom profile links can't be resolved right now. Use a SteamID32 or 17-digit SteamID64 instead.")
+        return {"steam_id64":steam_id,"steam_id32":steam64_to_steam32(steam_id),"persona_name":None,"avatar_url":None,"profile_url":f"https://steamcommunity.com/profiles/{steam_id}"}
     async with httpx.AsyncClient(timeout=10) as client:
         try:
             if vanity:
@@ -1569,9 +1586,9 @@ async def resolve_steam(value:str) -> dict:
                 steam_id=data["steamid"]
             players=(await client.get("https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v0002/",params={"key":cfg.steam_api_key,"steamids":steam_id})).json().get("response",{}).get("players",[])
         except httpx.HTTPError: raise HTTPException(502,"Steam could not be reached. Try again in a moment.")
-    if not players: raise HTTPException(404,"No Steam profile has that SteamID64.")
+    if not players: raise HTTPException(404,"No Steam profile has that SteamID.")
     p=players[0]
-    return {"steam_id64":steam_id,"persona_name":p.get("personaname"),"avatar_url":p.get("avatarfull"),"profile_url":p.get("profileurl") or f"https://steamcommunity.com/profiles/{steam_id}"}
+    return {"steam_id64":steam_id,"steam_id32":steam64_to_steam32(steam_id),"persona_name":p.get("personaname"),"avatar_url":p.get("avatarfull"),"profile_url":p.get("profileurl") or f"https://steamcommunity.com/profiles/{steam_id}"}
 
 @app.post("/api/member/steam/lookup")
 @limiter.limit("20/minute")
@@ -1980,6 +1997,11 @@ async def mutiny_me(data: dict = Depends(mutiny_staff_user), db: AsyncSession = 
         "permissions": list(data.get("permissions") or []),
     }
 
+@app.post("/api/mutiny/steam/lookup")
+@limiter.limit("30/minute")
+async def mutiny_steam_lookup(request: Request, data: SteamLink, user: dict = Depends(mutiny_staff_user)):
+    return await resolve_steam(data.steam)
+
 @app.get("/api/mutiny/settings")
 async def get_mutiny_settings(user: dict = Depends(require("admin")), db: AsyncSession = Depends(get_session)):
     setting = await setting_value(db, "mutiny_staff")
@@ -1996,4 +2018,5 @@ async def update_mutiny_settings(data: dict, user: dict = Depends(require("admin
     await add_audit(db, "mutiny_settings_updated", user["id"], new=data, reason="Mutiny staff configuration updated")
     await db.commit()
     return {"ok": True}
+
 

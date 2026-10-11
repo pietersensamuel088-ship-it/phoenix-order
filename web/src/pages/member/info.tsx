@@ -3,12 +3,12 @@ import {
   Avatar, Badge, Box, Group, Paper, Stack, Table, Text, TextInput, Timeline, Title,
 } from '@mantine/core';
 import { LuActivity, LuSearch } from 'react-icons/lu';
-import { Row } from '../lib/api';
-import { date, presenceLabels, presenceOf, pretty } from '../lib/format';
-import { EmptyState, PageHeader } from '../components/common/blocks';
-import { ListState } from '../components/common/feedback';
-import { PresenceIndicator } from '../components/common/presence';
-import { useList } from '../hooks/useApi';
+import { Row } from '../../lib/api';
+import { date, presenceLabels, presenceOf, pretty } from '../../lib/format';
+import { EmptyState, PageHeader } from '../../components/common/blocks';
+import { ListState } from '../../components/common/feedback';
+import { PresenceIndicator } from '../../components/common/presence';
+import { useList } from '../../hooks/useApi';
 
 // ─────────── Roster ───────────
 export function RosterPage() {

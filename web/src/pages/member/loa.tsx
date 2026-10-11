@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
 import { Badge, Button, Group, Paper, SimpleGrid, Stack, Text, TextInput, Textarea } from '@mantine/core';
-import { api, Row } from '../lib/api';
-import { notify } from '../app/ui';
-import { dateShort } from '../lib/format';
-import { PageHeader } from '../components/common/blocks';
+import { api, Row } from '../../lib/api';
+import { notify } from '../../app/ui';
+import { dateShort } from '../../lib/format';
+import { PageHeader } from '../../components/common/blocks';
 import { ActiveLoaAlert } from './profile';
-import { ListState } from '../components/common/feedback';
-import { useList } from '../hooks/useApi';
+import { ListState } from '../../components/common/feedback';
+import { useList } from '../../hooks/useApi';
 
 // ─────────── My LOA ───────────
 export function MyLoaPage() {

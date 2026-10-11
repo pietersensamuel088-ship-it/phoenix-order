@@ -3,9 +3,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from './render';
-import { assignWithdrawal, copyGive, deleteLedger, editLedger, getAlertsState, loadGangNames, markPayee, matchMember, ownerOfRecord, owedTo, queueLines, resetForTests, resetRound, selectPayee, setMyGameName, syncPayoutRound, updateSettings, withdrawalKeys } from '../member/alerts/store';
-import { AlertsPage } from '../member/alerts';
-import { discordReport } from '../member/alerts/engine';
+import { assignWithdrawal, copyGive, deleteLedger, editLedger, getAlertsState, loadGangNames, markPayee, matchMember, ownerOfRecord, owedTo, queueLines, resetForTests, resetRound, selectPayee, setMyGameName, syncPayoutRound, updateSettings, withdrawalKeys } from '../components/alerts/store';
+import { AlertsPage } from '../pages/member/alerts';
+import { discordReport } from '../components/alerts/engine';
 
 const api = vi.hoisted(() => vi.fn());
 vi.mock('../lib/api', async importOriginal => ({ ...(await importOriginal<object>()), api }));
@@ -183,7 +183,7 @@ describe('payout tab', () => {
     localStorage.setItem('po.alerts.ledger', 'null');
     localStorage.setItem('po.alerts', JSON.stringify({ settings: { taxRate: 12 } }));
     vi.resetModules();
-    const fresh = await import('../member/alerts/store');
+    const fresh = await import('../components/alerts/store');
     expect(fresh.getAlertsState().ledger).toEqual({});
     expect(fresh.getAlertsState().settings.taxRate).toBe(12);
   });
@@ -240,7 +240,7 @@ describe('payout tab', () => {
     expect(owedTo('Ben')).toBe(0);
     // reload: mark survives, nothing is counted twice
     vi.resetModules();
-    const fresh = await import('../member/alerts/store');
+    const fresh = await import('../components/alerts/store');
     expect(fresh.getAlertsState().mark).toEqual({ round: 9, ts: 3000 });
     expect(fresh.getAlertsState().ledger.ann.owed).toBe(140);
   });
@@ -296,7 +296,7 @@ describe('payout tab', () => {
   it('reload keeps the selected payee', async () => {
     act(() => selectPayee('Ann'));
     vi.resetModules();
-    const fresh = await import('../member/alerts/store');
+    const fresh = await import('../components/alerts/store');
     expect(fresh.getAlertsState().payee).toBe('Ann');
   });
 
@@ -420,7 +420,7 @@ describe('payout tab', () => {
     expect(await screen.findByText('Matched: Bob')).toBeInTheDocument();
     expect(screen.queryByText('UNMATCHED')).not.toBeInTheDocument();
     vi.resetModules();
-    const fresh = await import('../member/alerts/store');
+    const fresh = await import('../components/alerts/store');
     expect(fresh.memberOf('ttvrecod')).toBe('12');
   });
 
@@ -430,7 +430,7 @@ describe('payout tab', () => {
     await act(() => resetRound());  // line gone, link stays
     expect(getAlertsState().ledger.ttvrecod).toBeUndefined();
     vi.resetModules();
-    const fresh = await import('../member/alerts/store');
+    const fresh = await import('../components/alerts/store');
     fresh.setMyGameName('SFidelis');
     act(() => fresh.queueLines([PARTY]));
     expect(fresh.getAlertsState().ledger.ttvrecod).toMatchObject({ name: 'ttvrecod' });
@@ -518,7 +518,7 @@ describe('payout tab', () => {
     await act(() => syncPayoutRound());
     act(() => selectPayee('Ben'));  // freezes Ann with 100 at t=1000
     vi.resetModules();
-    const fresh = await import('../member/alerts/store');
+    const fresh = await import('../components/alerts/store');
     serve([[1, 100], [500, 70]]);  // 70 happened before the switch but syncs after the reload
     await fresh.syncPayoutRound();
     expect(fresh.owedTo('Ann')).toBe(170);
@@ -618,7 +618,7 @@ describe('payout tab', () => {
     await open(full);
     act(() => assignWithdrawal(withdrawalKeys(getAlertsState().round)[0], 'Ann'));
     vi.resetModules();
-    const fresh = await import('../member/alerts/store');
+    const fresh = await import('../components/alerts/store');
     await fresh.syncPayoutRound();
     expect(fresh.ownerOfRecord(fresh.withdrawalKeys(fresh.getAlertsState().round)[0], 1)).toBe('Ann');
     expect(fresh.owedTo('Ann')).toBe(10000);
@@ -710,7 +710,7 @@ describe('payout tab', () => {
     act(() => selectPayee('Ben'));  // freezes Ann: 100 unpaid on her line
     expect(localStorage.getItem('po.alerts.seen')).toContain('"round":9');
     vi.resetModules();  // a fresh page: module state loads from localStorage
-    const fresh = await import('../member/alerts/store');
+    const fresh = await import('../components/alerts/store');
     expect(fresh.getAlertsState().round.id ?? null).toBeNull();
     expect(fresh.getAlertsState().ledger.ann).toMatchObject({ owed: 100, status: 'unpaid' });
     serveRound(10, []);
@@ -726,7 +726,7 @@ describe('payout tab', () => {
     serveRound(9, [[1, 100], [2, 50]]);  // Ann's live money, not frozen
     await act(() => syncPayoutRound());
     vi.resetModules();
-    const fresh = await import('../member/alerts/store');
+    const fresh = await import('../components/alerts/store');
     serveRound(10, []);
     await act(() => fresh.syncPayoutRound());
     expect(fresh.getAlertsState().feed.some(f => /\$150 unpaid was dropped/.test(f.text))).toBe(true);

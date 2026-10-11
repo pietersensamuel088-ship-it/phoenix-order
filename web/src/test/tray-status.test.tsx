@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, screen } from '@testing-library/react';
 import { renderWithProviders } from './render';
 import { ApiError } from '../lib/api';
-import { TrayStatus } from '../member/alerts/tray-status';
+import { TrayStatus } from '../components/alerts/tray-status';
 
 const api = vi.hoisted(() => vi.fn());
 vi.mock('../lib/api', async importOriginal => ({ ...(await importOriginal<object>()), api }));

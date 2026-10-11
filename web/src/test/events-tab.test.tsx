@@ -2,7 +2,7 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen } from '@testing-library/react';
 import { renderWithProviders } from './render';
-import { EventsTab } from '../member/alerts';
+import { EventsTab } from '../pages/member/alerts';
 
 const api = vi.hoisted(() => vi.fn());
 vi.mock('../lib/api', async importOriginal => ({ ...(await importOriginal<object>()), api }));

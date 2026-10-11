@@ -10,12 +10,12 @@ import {
 import { FormModal } from '../../components/common/blocks';
 import { api, ApiError, errorMessage, isUnauthorized, Row } from '../../lib/api';
 import { notify, confirmAction } from '../../app/ui';
-import { AlertModule, SIT_BIND, TERRITORIES, clampTax, discordReport, paidTotal, roundNet, roundTotal, taxCut } from './engine';
+import { AlertModule, SIT_BIND, TERRITORIES, clampTax, discordReport, paidTotal, roundNet, roundTotal, taxCut } from '../../components/alerts/engine';
 import {
   FeedItem, ImportReport, Payee, adjustSits, closeReport, openReport, canWatchFiles, copyGive, deleteLedger, editLedger, loadGangNames, sendMark, deleteMark, matchMember, memberOf, owedTo, ownerOfRecord, withdrawalKeys, assignWithdrawal, unpaidOnClose, DELETED, loadMySits, syncPayoutRound, pickConsoleLog, resetMySits, playAlert, primeAudio, resetRound, rereadConsoleLog, requestPayoutReRead, stopWatching, updateSettings, setMyGameName, stripTags,
   useAlerts,
-} from './store';
-import { TrayStatus } from './tray-status';
+} from '../../components/alerts/store';
+import { TrayStatus } from '../../components/alerts/tray-status';
 
 const GMOD_LOG = 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\GarrysMod\\garrysmod\\console.log';
 // Chrome blocks Program Files in the file picker; a hard link elsewhere is the same file and isn't blocked.

@@ -2,12 +2,12 @@ import React, { useEffect, useState } from 'react';
 import {
   Badge, Button, Group, Paper, Radio, SimpleGrid, Stack, Table, Text, Textarea, Title,
 } from '@mantine/core';
-import { api, Row } from '../lib/api';
-import { notify } from '../app/ui';
-import { EmptyState, PageHeader } from '../components/common/blocks';
-import { LoadError, Loading } from '../components/common/feedback';
+import { api, Row } from '../../lib/api';
+import { notify } from '../../app/ui';
+import { EmptyState, PageHeader } from '../../components/common/blocks';
+import { LoadError, Loading } from '../../components/common/feedback';
 import { meetingStatusColor } from './shared';
-import { useApi } from '../hooks/useApi';
+import { useApi } from '../../hooks/useApi';
 
 const ATTENDANCE = [
   { value: 'yes', label: "Yes, I'll be there" },

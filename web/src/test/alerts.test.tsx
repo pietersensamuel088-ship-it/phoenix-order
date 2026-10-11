@@ -3,12 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from './render';
-import { PAYCHECK_SEC, discordReport, emptyRound, estimateTimes, giveCommand, roundNet } from '../member/alerts/engine';
+import { PAYCHECK_SEC, discordReport, emptyRound, estimateTimes, giveCommand, roundNet } from '../components/alerts/engine';
 import {
   adjustSits, closeReport, copyGive, flushLines, getAlertsState, loadGangNames, loadRules, primeAudio, queueLines, replayHistory, resetForTests, syncPayoutRound, updateSettings,
-} from '../member/alerts/store';
+} from '../components/alerts/store';
 import { ApiError } from '../lib/api';
-import { AlertsHeaderActions, AlertsPage } from '../member/alerts';
+import { AlertsHeaderActions, AlertsPage } from '../pages/member/alerts';
 import { GameAlertsPage } from '../pages/game-alerts';
 import golden from './fixtures/payout-report.json';
 

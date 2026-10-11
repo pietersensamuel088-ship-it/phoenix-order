@@ -17,7 +17,7 @@ import { GuideTrayFileLoadingPage } from './pages/guide-tray-file-loading';
 
 // The staff and member areas are loaded on demand, so public visitors only download the landing page.
 const CommandCenter = lazy(() => import('./pages/command-center').then(m => ({ default: m.CommandCenter })));
-const MemberPanel = lazy(() => import('./member').then(m => ({ default: m.MemberPanel })));
+const MemberPanel = lazy(() => import('./pages/member').then(m => ({ default: m.MemberPanel })));
 const WheelPage = lazy(() => import('./pages/giveaway').then(m => ({ default: m.WheelPage })));
 const MutinyStaffHub = lazy(() => import('./mutiny').then(m => ({ default: m.MutinyStaffHub })));
 

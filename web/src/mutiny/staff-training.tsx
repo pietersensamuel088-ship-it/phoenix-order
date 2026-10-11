@@ -12,8 +12,6 @@ import {
 import {
   INTERVIEW_CHEAT_SHEETS,
   InterviewSheet,
-  SCORING_GUIDELINES,
-  SCORING_NOTES,
   TRAINING_GROUPS,
   TRAINING_SECTIONS,
   TrainingChecklistItem,
@@ -31,7 +29,6 @@ type ActiveViewId =
   | 'training-failbase'
   | 'training-sits'
   | 'post-finishing'
-  | 'cheatsheet-scoring'
   | 'cheatsheet-int1'
   | 'cheatsheet-int2'
   | 'cheatsheet-int3';
@@ -57,8 +54,7 @@ const SUB_NAV_ITEMS: SubNavEntry[] = [
   { id: 'training-sits', group: 'training', shortLabel: 'Sits', badge: '7' },
   // Post Training (1 section)
   { id: 'post-finishing', group: 'post', shortLabel: 'Finishing up', badge: '✓' },
-  // Interview Cheat Sheet (4 sections)
-  { id: 'cheatsheet-scoring', group: 'cheatsheet', shortLabel: 'Scoring', badge: 'Pts' },
+  // Interview Cheat Sheet (3 sections — clean reference only, no scoring/points system)
   { id: 'cheatsheet-int1', group: 'cheatsheet', shortLabel: 'Interview 1', badge: '#1' },
   { id: 'cheatsheet-int2', group: 'cheatsheet', shortLabel: 'Interview 2', badge: '#2' },
   { id: 'cheatsheet-int3', group: 'cheatsheet', shortLabel: 'Interview 3', badge: '#3' },
@@ -494,137 +490,8 @@ function SectionDetailView({
   );
 }
 
-function CheatSheetScoringView({
-  onSelectSheet,
-}: {
-  onSelectSheet: (id: ActiveViewId) => void;
-}) {
-  return (
-    <Stack gap="lg">
-      <Paper
-        p="xl"
-        radius="lg"
-        style={{
-          background: 'linear-gradient(145deg, rgba(24, 22, 29, 0.92), rgba(15, 16, 22, 0.96))',
-          border: '1px solid rgba(255, 104, 38, 0.28)',
-          borderRadius: 18,
-        }}
-      >
-        <Badge
-          size="md"
-          radius="xl"
-          variant="gradient"
-          gradient={{ from: '#f04418', to: '#ff912d', deg: 110 }}
-          mb="xs"
-        >
-          Interview Cheat Sheet • Section 1 / 4
-        </Badge>
-        <Title order={2} fw={800} c="white">
-          Interview Scoring System &amp; Rubric
-        </Title>
-        <Text size="sm" c="dimmed" mt={4}>
-          How to grade answers fairly and consistently across Interview 1, Interview 2, and Interview 3.
-        </Text>
-      </Paper>
-
-      <SimpleGrid cols={{ base: 1, md: 3 }} spacing="md">
-        {SCORING_GUIDELINES.map(g => (
-          <Paper
-            key={g.score}
-            p="xl"
-            radius="lg"
-            style={{
-              borderRadius: 16,
-              background: 'rgba(18, 20, 26, 0.9)',
-              border: '1px solid rgba(255, 255, 255, 0.08)',
-            }}
-          >
-            <Badge color={g.color} variant="filled" size="lg" radius="xl" mb="sm">
-              {g.score}
-            </Badge>
-            <Text size="sm" fw={600} c="white" style={{ lineHeight: 1.5 }}>
-              {g.summary}
-            </Text>
-          </Paper>
-        ))}
-      </SimpleGrid>
-
-      <Paper
-        p="xl"
-        radius="lg"
-        style={{
-          borderRadius: 18,
-          background: 'rgba(18, 20, 26, 0.85)',
-          border: '1px solid rgba(255, 255, 255, 0.08)',
-        }}
-      >
-        <Text fw={700} size="md" c="white" mb="sm">
-          Important Grading Rules for S-Mods
-        </Text>
-        <Stack gap="xs">
-          {SCORING_NOTES.map((note, idx) => (
-            <Box
-              key={idx}
-              p="sm"
-              style={{
-                borderRadius: 12,
-                background: 'rgba(255, 255, 255, 0.025)',
-                border: '1px solid rgba(255, 255, 255, 0.06)',
-              }}
-            >
-              <Text size="sm" c="gray.2">
-                • {note}
-              </Text>
-            </Box>
-          ))}
-        </Stack>
-      </Paper>
-
-      <SimpleGrid cols={{ base: 1, md: 3 }} spacing="md">
-        {INTERVIEW_CHEAT_SHEETS.map(sheet => (
-          <Paper
-            key={sheet.id}
-            p="lg"
-            radius="lg"
-            style={{
-              borderRadius: 16,
-              background: 'rgba(255, 104, 38, 0.08)',
-              border: '1px solid rgba(255, 104, 38, 0.3)',
-            }}
-          >
-            <Stack justify="space-between" h="100%" gap="sm">
-              <Box>
-                <Badge color="orange" variant="light" radius="xl" mb={6}>
-                  13 Questions
-                </Badge>
-                <Text fw={800} size="md" c="white">
-                  {sheet.title}
-                </Text>
-                <Text size="xs" c="dimmed" mt={4}>
-                  {sheet.subtitle}
-                </Text>
-              </Box>
-              <Button
-                fullWidth
-                radius="xl"
-                color="orange"
-                variant="light"
-                rightSection={<LuArrowRight size={14} />}
-                onClick={() => onSelectSheet(sheet.id)}
-              >
-                Open Interview {sheet.number}
-              </Button>
-            </Stack>
-          </Paper>
-        ))}
-      </SimpleGrid>
-    </Stack>
-  );
-}
-
 function InterviewCheatSheetView({ sheet }: { sheet: InterviewSheet }) {
   const [search, setSearch] = useState('');
-  const maxPoints = sheet.questions.length;
 
   const groupedQuestions = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -633,7 +500,6 @@ function InterviewCheatSheetView({ sheet }: { sheet: InterviewSheet }) {
         !q ||
         item.question.toLowerCase().includes(q) ||
         item.fullPoint.toLowerCase().includes(q) ||
-        (item.halfPoint && item.halfPoint.toLowerCase().includes(q)) ||
         item.category.toLowerCase().includes(q),
     );
     const map = new Map<string, typeof filtered>();
@@ -669,20 +535,20 @@ function InterviewCheatSheetView({ sheet }: { sheet: InterviewSheet }) {
                 Interview Cheat Sheet #{sheet.number}
               </Badge>
               <Badge color="gray" variant="light" radius="xl">
-                {maxPoints} Questions Total
+                Quick Answer Reference
               </Badge>
             </Group>
             <Title order={2} fw={800} c="white">
               {sheet.title}
             </Title>
             <Text size="sm" c="dimmed" mt={2}>
-              {sheet.subtitle}
+              Quick reference answers for Interview #{sheet.number}.
             </Text>
           </Box>
 
           <Group gap="xs">
             <TextInput
-              placeholder="Filter questions or answers..."
+              placeholder="Search cheat sheet..."
               leftSection={<LuSearch size={14} />}
               size="xs"
               radius="xl"
@@ -706,7 +572,7 @@ function InterviewCheatSheetView({ sheet }: { sheet: InterviewSheet }) {
         </Group>
       </Paper>
 
-      {/* Questions & Answers Grouped by Category */}
+      {/* Clean Reference Topics & Answers Grouped by Category (No Points System) */}
       {groupedQuestions.map(([category, items]) => (
         <Paper
           key={category}
@@ -723,11 +589,11 @@ function InterviewCheatSheetView({ sheet }: { sheet: InterviewSheet }) {
               {category}
             </Text>
             <Badge color="orange" variant="light" radius="xl">
-              {items.length} Questions
+              {items.length} Topics
             </Badge>
           </Group>
 
-          <Stack gap="sm">
+          <SimpleGrid cols={{ base: 1, md: 2 }} spacing="sm">
             {items.map(q => (
               <Box
                 key={q.id}
@@ -738,46 +604,15 @@ function InterviewCheatSheetView({ sheet }: { sheet: InterviewSheet }) {
                   border: '1px solid rgba(255, 255, 255, 0.07)',
                 }}
               >
-                <Text fw={800} size="sm" c="white" mb={8}>
+                <Text fw={800} size="sm" c="orange.3" mb={4}>
                   {q.question}
                 </Text>
-
-                <Stack gap={6}>
-                  <Group gap="xs" align="flex-start" wrap="nowrap">
-                    <Badge
-                      color="teal"
-                      variant="light"
-                      size="xs"
-                      radius="xl"
-                      style={{ flexShrink: 0, marginTop: 2 }}
-                    >
-                      1 Point
-                    </Badge>
-                    <Text size="xs" c="gray.2" style={{ lineHeight: 1.5 }}>
-                      {q.fullPoint}
-                    </Text>
-                  </Group>
-
-                  {q.halfPoint && (
-                    <Group gap="xs" align="flex-start" wrap="nowrap">
-                      <Badge
-                        color="orange"
-                        variant="light"
-                        size="xs"
-                        radius="xl"
-                        style={{ flexShrink: 0, marginTop: 2 }}
-                      >
-                        0.5 Point
-                      </Badge>
-                      <Text size="xs" c="dimmed" style={{ lineHeight: 1.5 }}>
-                        {q.halfPoint}
-                      </Text>
-                    </Group>
-                  )}
-                </Stack>
+                <Text size="xs" c="gray.2" style={{ lineHeight: 1.55 }}>
+                  {q.fullPoint}
+                </Text>
               </Box>
             ))}
-          </Stack>
+          </SimpleGrid>
         </Paper>
       ))}
     </Stack>
@@ -1119,10 +954,6 @@ export function StaffTrainingTab() {
                 onToggleCheck={toggleCheck}
                 onCheckAllInSection={checkAllInSection}
               />
-            )}
-
-            {activeId === 'cheatsheet-scoring' && (
-              <CheatSheetScoringView onSelectSheet={id => setActiveId(id)} />
             )}
 
             {activeCheatSheet && <InterviewCheatSheetView sheet={activeCheatSheet} />}

@@ -70,7 +70,7 @@ export const TRAINING_GROUPS: { key: TrainingGroupKey; label: string; countLabel
   { key: 'interview', label: 'Interview', countLabel: '2 Sections' },
   { key: 'training', label: 'Training', countLabel: '7 Sections' },
   { key: 'post', label: 'Post Training', countLabel: '1 Section' },
-  { key: 'cheatsheet', label: 'Interview Cheat Sheet', countLabel: '4 Sections' },
+  { key: 'cheatsheet', label: 'Interview Cheat Sheet', countLabel: '3 Sections' },
 ];
 
 export const TRAINING_SECTIONS: TrainingSection[] = [

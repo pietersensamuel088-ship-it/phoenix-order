@@ -9,7 +9,8 @@ import { notify } from '../app/ui';
 import { Select } from '../components/common/select';
 import { date, pretty } from '../lib/format';
 import { EmptyState, PageHeader } from '../components/common/blocks';
-import { LoadError, Loading, asList, useApi, useList } from './shared';
+import { LoadError, Loading } from '../components/common/feedback';
+import { asList, useApi, useList } from '../hooks/useApi';
 
 const FORM_CATEGORIES = [
   { id: 'report_player', label: 'Report a Player', icon: '🚨', hint: 'Report toxic behavior, cheating, or rule breaking.' },

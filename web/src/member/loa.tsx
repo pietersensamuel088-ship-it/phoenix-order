@@ -5,7 +5,8 @@ import { notify } from '../app/ui';
 import { dateShort } from '../lib/format';
 import { PageHeader } from '../components/common/blocks';
 import { ActiveLoaAlert } from './profile';
-import { ListState, useList } from './shared';
+import { ListState } from '../components/common/feedback';
+import { useList } from '../hooks/useApi';
 
 // ─────────── My LOA ───────────
 export function MyLoaPage() {

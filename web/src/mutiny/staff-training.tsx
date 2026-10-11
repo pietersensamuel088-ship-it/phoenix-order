@@ -624,13 +624,6 @@ function CheatSheetScoringView({
 
 function InterviewCheatSheetView({ sheet }: { sheet: InterviewSheet }) {
   const [search, setSearch] = useState('');
-  const [scores, setScores] = useState<Record<string, number>>({});
-
-  const totalScore = useMemo(
-    () => Object.values(scores).reduce((acc, v) => acc + v, 0),
-    [scores],
-  );
-  const answeredCount = Object.keys(scores).length;
   const maxPoints = sheet.questions.length;
 
   const groupedQuestions = useMemo(() => {
@@ -652,20 +645,9 @@ function InterviewCheatSheetView({ sheet }: { sheet: InterviewSheet }) {
     return Array.from(map.entries());
   }, [sheet, search]);
 
-  const setQuestionScore = (id: string, val: number) => {
-    setScores(prev => {
-      if (prev[id] === val) {
-        const next = { ...prev };
-        delete next[id];
-        return next;
-      }
-      return { ...prev, [id]: val };
-    });
-  };
-
   return (
     <Stack gap="lg">
-      {/* Header + Live Score Tally Bar */}
+      {/* Header + Search Bar */}
       <Paper
         p="xl"
         radius="lg"
@@ -675,30 +657,39 @@ function InterviewCheatSheetView({ sheet }: { sheet: InterviewSheet }) {
           borderRadius: 18,
         }}
       >
-        <Stack gap="md">
-          <Group justify="space-between" align="flex-start" wrap="wrap">
-            <Box>
-              <Group gap="xs" mb={6}>
-                <Badge
-                  size="md"
-                  radius="xl"
-                  variant="gradient"
-                  gradient={{ from: '#f04418', to: '#ff912d', deg: 110 }}
-                >
-                  Interview Cheat Sheet #{sheet.number}
-                </Badge>
-                <Badge color="gray" variant="light" radius="xl">
-                  {maxPoints} Questions Total
-                </Badge>
-              </Group>
-              <Title order={2} fw={800} c="white">
-                {sheet.title}
-              </Title>
-              <Text size="sm" c="dimmed" mt={2}>
-                {sheet.subtitle}
-              </Text>
-            </Box>
+        <Group justify="space-between" align="flex-end" wrap="wrap" gap="md">
+          <Box>
+            <Group gap="xs" mb={6}>
+              <Badge
+                size="md"
+                radius="xl"
+                variant="gradient"
+                gradient={{ from: '#f04418', to: '#ff912d', deg: 110 }}
+              >
+                Interview Cheat Sheet #{sheet.number}
+              </Badge>
+              <Badge color="gray" variant="light" radius="xl">
+                {maxPoints} Questions Total
+              </Badge>
+            </Group>
+            <Title order={2} fw={800} c="white">
+              {sheet.title}
+            </Title>
+            <Text size="sm" c="dimmed" mt={2}>
+              {sheet.subtitle}
+            </Text>
+          </Box>
 
+          <Group gap="xs">
+            <TextInput
+              placeholder="Filter questions or answers..."
+              leftSection={<LuSearch size={14} />}
+              size="xs"
+              radius="xl"
+              value={search}
+              onChange={e => setSearch(e.currentTarget.value)}
+              w={240}
+            />
             <Button
               component="a"
               href={sheet.url}
@@ -712,66 +703,10 @@ function InterviewCheatSheetView({ sheet }: { sheet: InterviewSheet }) {
               Official Sheet Link
             </Button>
           </Group>
-
-          {/* Interactive Live Score Tracker */}
-          <Paper
-            p="md"
-            style={{
-              borderRadius: 14,
-              background: 'rgba(0, 0, 0, 0.35)',
-              border: '1px solid rgba(255, 255, 255, 0.08)',
-            }}
-          >
-            <Group justify="space-between" align="center" wrap="wrap" gap="sm">
-              <Group gap="md">
-                <Box>
-                  <Text size="11px" c="dimmed" tt="uppercase" fw={700}>
-                    Live Score Tally
-                  </Text>
-                  <Text fw={800} size="xl" c="orange.3">
-                    {totalScore} / {maxPoints} pts
-                  </Text>
-                </Box>
-                <Divider orientation="vertical" color="rgba(255,255,255,0.1)" />
-                <Box>
-                  <Text size="11px" c="dimmed" tt="uppercase" fw={700}>
-                    Graded Questions
-                  </Text>
-                  <Text fw={700} size="sm" c="white">
-                    {answeredCount} of {maxPoints} answered
-                  </Text>
-                </Box>
-              </Group>
-
-              <Group gap="xs">
-                <TextInput
-                  placeholder="Filter questions or keywords..."
-                  leftSection={<LuSearch size={14} />}
-                  size="xs"
-                  radius="xl"
-                  value={search}
-                  onChange={e => setSearch(e.currentTarget.value)}
-                  w={230}
-                />
-                {answeredCount > 0 && (
-                  <Button
-                    size="xs"
-                    radius="xl"
-                    variant="subtle"
-                    color="gray"
-                    leftSection={<LuRotateCcw size={13} />}
-                    onClick={() => setScores({})}
-                  >
-                    Reset Tally
-                  </Button>
-                )}
-              </Group>
-            </Group>
-          </Paper>
-        </Stack>
+        </Group>
       </Paper>
 
-      {/* Questions Grouped by Category */}
+      {/* Questions & Answers Grouped by Category */}
       {groupedQuestions.map(([category, items]) => (
         <Paper
           key={category}
@@ -793,107 +728,55 @@ function InterviewCheatSheetView({ sheet }: { sheet: InterviewSheet }) {
           </Group>
 
           <Stack gap="sm">
-            {items.map(q => {
-              const currentScore = scores[q.id];
-              return (
-                <Box
-                  key={q.id}
-                  p="md"
-                  style={{
-                    borderRadius: 14,
-                    background:
-                      currentScore === 1
-                        ? 'rgba(20, 184, 166, 0.09)'
-                        : currentScore === 0.5
-                          ? 'rgba(249, 115, 22, 0.09)'
-                          : currentScore === 0
-                            ? 'rgba(239, 68, 68, 0.09)'
-                            : 'rgba(255, 255, 255, 0.025)',
-                    border:
-                      currentScore === 1
-                        ? '1px solid rgba(20, 184, 166, 0.4)'
-                        : currentScore === 0.5
-                          ? '1px solid rgba(249, 115, 22, 0.4)'
-                          : currentScore === 0
-                            ? '1px solid rgba(239, 68, 68, 0.4)'
-                            : '1px solid rgba(255, 255, 255, 0.07)',
-                  }}
-                >
-                  <Group justify="space-between" align="flex-start" wrap="wrap" mb={8} gap="xs">
-                    <Text fw={800} size="sm" c="white">
-                      {q.question}
-                    </Text>
+            {items.map(q => (
+              <Box
+                key={q.id}
+                p="md"
+                style={{
+                  borderRadius: 14,
+                  background: 'rgba(255, 255, 255, 0.025)',
+                  border: '1px solid rgba(255, 255, 255, 0.07)',
+                }}
+              >
+                <Text fw={800} size="sm" c="white" mb={8}>
+                  {q.question}
+                </Text>
 
-                    {/* Quick 1 / 0.5 / 0 Point Buttons */}
-                    <Group gap={6}>
-                      <Button
-                        size="compact-xs"
-                        radius="xl"
-                        color="teal"
-                        variant={currentScore === 1 ? 'filled' : 'light'}
-                        onClick={() => setQuestionScore(q.id, 1)}
-                      >
-                        1 pt
-                      </Button>
-                      {q.halfPoint && (
-                        <Button
-                          size="compact-xs"
-                          radius="xl"
-                          color="orange"
-                          variant={currentScore === 0.5 ? 'filled' : 'light'}
-                          onClick={() => setQuestionScore(q.id, 0.5)}
-                        >
-                          0.5 pt
-                        </Button>
-                      )}
-                      <Button
-                        size="compact-xs"
-                        radius="xl"
-                        color="red"
-                        variant={currentScore === 0 ? 'filled' : 'light'}
-                        onClick={() => setQuestionScore(q.id, 0)}
-                      >
-                        0 pt
-                      </Button>
-                    </Group>
+                <Stack gap={6}>
+                  <Group gap="xs" align="flex-start" wrap="nowrap">
+                    <Badge
+                      color="teal"
+                      variant="light"
+                      size="xs"
+                      radius="xl"
+                      style={{ flexShrink: 0, marginTop: 2 }}
+                    >
+                      1 Point
+                    </Badge>
+                    <Text size="xs" c="gray.2" style={{ lineHeight: 1.5 }}>
+                      {q.fullPoint}
+                    </Text>
                   </Group>
 
-                  <Stack gap={6}>
+                  {q.halfPoint && (
                     <Group gap="xs" align="flex-start" wrap="nowrap">
                       <Badge
-                        color="teal"
+                        color="orange"
                         variant="light"
                         size="xs"
                         radius="xl"
                         style={{ flexShrink: 0, marginTop: 2 }}
                       >
-                        1 Point
+                        0.5 Point
                       </Badge>
-                      <Text size="xs" c="gray.2" style={{ lineHeight: 1.5 }}>
-                        {q.fullPoint}
+                      <Text size="xs" c="dimmed" style={{ lineHeight: 1.5 }}>
+                        {q.halfPoint}
                       </Text>
                     </Group>
-
-                    {q.halfPoint && (
-                      <Group gap="xs" align="flex-start" wrap="nowrap">
-                        <Badge
-                          color="orange"
-                          variant="light"
-                          size="xs"
-                          radius="xl"
-                          style={{ flexShrink: 0, marginTop: 2 }}
-                        >
-                          0.5 Point
-                        </Badge>
-                        <Text size="xs" c="dimmed" style={{ lineHeight: 1.5 }}>
-                          {q.halfPoint}
-                        </Text>
-                      </Group>
-                    )}
-                  </Stack>
-                </Box>
-              );
-            })}
+                  )}
+                </Stack>
+              </Box>
+            ))}
           </Stack>
         </Paper>
       ))}

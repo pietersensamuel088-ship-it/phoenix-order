@@ -11,7 +11,7 @@ const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'
 const UNITS = [{ value: 'weeks', label: 'weeks' }, { value: 'days', label: 'days' }];
 const AUDIENCES = [{ value: 'everyone', label: 'Everyone' }, { value: 'officers', label: 'Officers' }];
 
-export const LOCAL_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const LOCAL_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 const offsetMinutes = (at: number, tz: string) => {
   const name = new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'longOffset' }).formatToParts(at).find(p => p.type === 'timeZoneName')?.value ?? 'GMT';

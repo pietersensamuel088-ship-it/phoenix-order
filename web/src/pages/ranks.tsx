@@ -6,7 +6,7 @@ import { Select } from '../select';
 import { roleColor } from '../format';
 import { PageHeader as Header } from '../components';
 
-export const PERMISSIONS = ['admin', 'mutiny.staff', 'members.read', 'members.rank', 'blacklist.manage', 'loa.read', 'loa.manage', 'audit.read', 'meetings.manage'];
+const PERMISSIONS = ['admin', 'mutiny.staff', 'members.read', 'members.rank', 'blacklist.manage', 'loa.read', 'loa.manage', 'audit.read', 'meetings.manage'];
 
 export function RanksPage({ ranks, roles, canEdit, reload }: { ranks: Row[]; roles: Row[]; canEdit: boolean; reload: () => void }) {
   const [editing, setEditing] = useState<Row>();

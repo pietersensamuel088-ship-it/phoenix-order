@@ -37,7 +37,6 @@ const loadList = (path: string) => {
 
 /** Who an announcement pings when posted (stored with the announcement). */
 export type Mentions = { everyone: boolean; here: boolean; roles: string[]; users: string[] };
-export const noMentions = (): Mentions => ({ everyone: false, here: false, roles: [], users: [] });
 
 /** Picker values ('everyone', 'here', 'role:<id>', 'user:<id>') <-> the API's mentions object. */
 export const mentionValues = (m?: Partial<Mentions> | null): string[] => [

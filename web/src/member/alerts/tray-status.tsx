@@ -7,8 +7,8 @@ type TrayStatusData = {
   gmod_running: boolean | null; app_version: string | null; last_test_at: string | null;
 };
 
-export const POLL_MS = 10000;
-export const FLASH_MS = 5000;
+const POLL_MS = 10000;
+const FLASH_MS = 5000;
 
 const ago = (iso: string) => {
   const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));

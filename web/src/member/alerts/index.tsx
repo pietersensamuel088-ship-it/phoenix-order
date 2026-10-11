@@ -622,7 +622,7 @@ function ImportReportModal({ report, onClose }: { report: ImportReport; onClose:
   </FormModal>;
 }
 
-export function SettingsMenu({ me, onChanged }: { me: Row; onChanged: () => void }) {
+function SettingsMenu({ me, onChanged }: { me: Row; onChanged: () => void }) {
   const s = useAlerts();
   const live = s.status === 'live';
   return <Popover width={360} position="bottom-end" trapFocus withArrow shadow="md">

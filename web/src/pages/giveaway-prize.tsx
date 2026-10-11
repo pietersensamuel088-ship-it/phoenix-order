@@ -5,7 +5,7 @@ import { notify } from '../ui';
 
 // What a giveaway is for: a short prize text and an optional screenshot of it.
 
-export const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
 /** A screenshot on screen: the server's URL, or a local preview of a file not uploaded yet. */

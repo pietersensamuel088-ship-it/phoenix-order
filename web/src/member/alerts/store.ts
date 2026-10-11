@@ -16,7 +16,7 @@ export type Settings = {
   taxRate: number;
 };
 /** A territory under attack, with the kills involving gang members since the alert. */
-export type TurfFight = { name: string; start: number; last: number; kills: number; deaths: number };
+type TurfFight = { name: string; start: number; last: number; kills: number; deaths: number };
 export type FeedItem = { id: number; ts: number; module: AlertModule | 'raid' | 'sit' | 'system'; text: string; muted?: boolean };
 export type ImportReport = {
   at: string; full: boolean; lines: number; from?: number; to?: number;
@@ -702,7 +702,7 @@ const gross = (name: string, upTo = Infinity) => {
 const netAt = (name: string, tax: number) => { const g = gross(name); return g - taxCut(g, tax); };
 const net = (name: string) => netAt(name, state.ledger[key(name)]?.tax ?? state.settings.taxRate);
 /** IOU left over from earlier rounds: stored on a current-round line, the open remainder of an older one. */
-export const carryTo = (name: string) => { const p = state.ledger[key(name)]; return sameRound(p) ? p!.carry || 0 : remaining(p); };
+const carryTo = (name: string) => { const p = state.ledger[key(name)]; return sameRound(p) ? p!.carry || 0 : remaining(p); };
 /** Carry plus this person's collected share (after their tax), less what this round's line already paid. */
 export function owedTo(name: string) {
   const p = state.ledger[key(name)];
@@ -710,7 +710,7 @@ export function owedTo(name: string) {
 }
 
 /** Whose line a withdrawal sits on: the first switch at or after it, else the selected payee. */
-export const ownerOf = (ts: number) => windows.find(x => x.round === roundId() && ts <= x.to)?.name ?? state.payee.trim();
+const ownerOf = (ts: number) => windows.find(x => x.round === roundId() && ts <= x.to)?.name ?? state.payee.trim();
 
 /** Who a withdrawal counts for: where it was moved to by hand, else the automatic owner. '' = unassigned. */
 export const ownerOfRecord = (k: string, ts: number) => k in state.assign ? state.assign[k] : ownerOf(ts);

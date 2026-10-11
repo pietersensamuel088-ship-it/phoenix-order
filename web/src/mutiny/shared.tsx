@@ -6,13 +6,13 @@ import {
 
 export const MUTINY_PATH = '/mutiny';
 
-export interface DiscordRoleBadge {
+interface DiscordRoleBadge {
   id: string;
   name: string;
   color?: number;
 }
 
-export interface DiscordDetails {
+interface DiscordDetails {
   id: string;
   username: string | null;
   display_name: string;
@@ -23,14 +23,14 @@ export interface DiscordDetails {
   role_badges?: DiscordRoleBadge[];
 }
 
-export interface SteamDetails {
+interface SteamDetails {
   steam_id64: string;
   persona_name: string | null;
   avatar_url: string | null;
   profile_url: string;
 }
 
-export interface MutinyRoleTier {
+interface MutinyRoleTier {
   key: 'tmod' | 'mod' | 'smod' | 'admin' | 'sadmin' | 'hadmin';
   name: string;
   short: string;

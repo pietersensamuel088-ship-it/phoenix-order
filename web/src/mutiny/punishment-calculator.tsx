@@ -31,7 +31,7 @@ export interface ResolvedSteamPlayer {
   profile_url: string;
 }
 
-export function validateSteamInput(raw: string): {
+function validateSteamInput(raw: string): {
   valid: boolean;
   normalizedId: string;
   steamId64?: string;

@@ -10,13 +10,13 @@ export interface TrainingChecklistItem {
   copyLabel?: string;
 }
 
-export interface TrainingCopySnippet {
+interface TrainingCopySnippet {
   label: string;
   value: string;
   note?: string;
 }
 
-export interface TrainingExternalLink {
+interface TrainingExternalLink {
   label: string;
   url: string;
   description: string;
@@ -48,7 +48,7 @@ export interface TrainingSection {
   smodTips: string[];
 }
 
-export interface InterviewQuestion {
+interface InterviewQuestion {
   id: string;
   category: string;
   question: string;
@@ -843,30 +843,6 @@ export const TRAINING_SECTIONS: TrainingSection[] = [
 // ===========================================================================
 // INTERVIEW CHEAT SHEETS (SCORING + INTERVIEWS 1, 2, 3)
 // ===========================================================================
-export const SCORING_GUIDELINES = [
-  {
-    score: '1 Point',
-    color: 'teal',
-    summary: 'The answer is correct and includes all important parts.',
-  },
-  {
-    score: '0.5 Points',
-    color: 'orange',
-    summary: 'Part of the answer is correct, but part is missing or wrong.',
-  },
-  {
-    score: '0 Points',
-    color: 'red',
-    summary: 'The answer is incorrect or they don’t know.',
-  },
-];
-
-export const SCORING_NOTES = [
-  'Don’t deduct points for slightly off wording or small technicalities if they clearly understand the rule.',
-  'If they give the correct answer but then add something directly incorrect or change their answer, 0.5 points may be appropriate.',
-  'Some questions are binary (either right or wrong) and do not have a reasonable 0.5-point answer.',
-];
-
 export const INTERVIEW_CHEAT_SHEETS: InterviewSheet[] = [
   {
     id: 'cheatsheet-int1',

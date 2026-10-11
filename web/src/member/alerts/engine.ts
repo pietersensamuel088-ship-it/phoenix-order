@@ -12,13 +12,13 @@ export const TERRITORIES = [
 
 // ─────────── Payout round ───────────
 
-export type Withdrawal = { ts: number; amount: number; src: 'printer' | 'bot' | 'vault' };
+type Withdrawal = { ts: number; amount: number; src: 'printer' | 'bot' | 'vault' };
 export type Payout = { id?: number; ts: number; name: string; amount: number; tax: number; kind?: 'paid' | 'partial' | 'iou' };
 /** IOU entries are owed, not paid out. */
 export const paidTotal = (payouts: Payout[]) => payouts.reduce((sum, p) => p.kind === 'iou' ? sum : sum + p.amount, 0);
 export type IgnoredPayment = { name: string; amount: number; reason: 'no-copy' | 'mismatch'; expected: number | null; ts?: number };
 /** A payment this far under what is owed is still a full payment: max(5% of owed, $1,000). */
-export const payTolerance = (owed: number) => Math.max(Math.floor(owed * 0.05), 1000);
+const payTolerance = (owed: number) => Math.max(Math.floor(owed * 0.05), 1000);
 /** paid >= owed - tolerance settles the line (overpay too); anything lower is partial. */
 export const settleKind = (owed: number, paid: number): 'paid' | 'partial' => paid >= owed - payTolerance(owed) ? 'paid' : 'partial';
 export type Round = { id?: number | null; withdrawals: Withdrawal[]; payouts: Payout[]; copiedAmount: number | null; tray_active?: boolean; ignored?: IgnoredPayment | null };

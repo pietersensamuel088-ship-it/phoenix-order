@@ -6,7 +6,7 @@ import { Select } from '../select';
 import { date, pretty } from '../format';
 import { EmptyState, PageHeader as Header, StatGrid } from '../components';
 
-export const TICKET_CATEGORIES: Record<string, { label: string; icon: string }> = {
+const TICKET_CATEGORIES: Record<string, { label: string; icon: string }> = {
   report_player: { label: 'Report Player', icon: '🚨' },
   report_officer: { label: 'Report Officer', icon: '🛡️' },
   anonymous: { label: 'Anonymous Feedback', icon: '🕵️' },

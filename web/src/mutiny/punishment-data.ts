@@ -1,4 +1,4 @@
-export interface EscalationStep {
+interface EscalationStep {
   level: number; // 1 to 10
   label: string; // '1st', '2nd', etc.
   punishment: string; // Exact string from source of truth
@@ -61,14 +61,6 @@ export const TRIAL_MODERATOR_COMMANDS: StaffCommandDoc[] = [
   { command: '!sellall', syntax: '!sellall (name)', description: "Sells all of a user's doors", category: 'utility' },
   { command: '!blogs', syntax: '!blogs', description: 'Opens the log menu', category: 'utility' },
   { command: '!menu', syntax: '!menu', description: 'Shows all useable commands', category: 'utility' },
-];
-
-export const OFFENCE_CATEGORIES: { id: PunishmentRule['category'] | 'all'; label: string }[] = [
-  { id: 'all', label: 'All Offences' },
-  { id: 'combat', label: 'Combat & RDM' },
-  { id: 'rp', label: 'Roleplay & Arrests' },
-  { id: 'conduct', label: 'Conduct & Chat/Mic' },
-  { id: 'props_exploits', label: 'Props & Exploits' },
 ];
 
 export const PUNISHMENT_RULES: PunishmentRule[] = [

@@ -31,7 +31,7 @@ export function Table({ title, rows, columns }: { title: string; rows: Row[]; co
   );
 }
 
-export function Activity({ items }: { items: Row[] }) {
+function Activity({ items }: { items: Row[] }) {
   return (
     <section>
       <Title order={3} tt="uppercase" mb="sm">Recent activity</Title>

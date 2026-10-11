@@ -8,7 +8,7 @@ import { Eyebrow, FormModal, PageHeader as Header } from '../components';
 import { ChannelsCard } from '../channels';
 import { MeetingCard } from '../meeting-settings';
 
-export const PERMISSION_DESCRIPTIONS: Record<string, string> = {
+const PERMISSION_DESCRIPTIONS: Record<string, string> = {
   admin: 'Full administrator access to the Command Center, rank configuration, and Discord roles.',
   'mutiny.staff': 'Access to the Mutiny Staff Hub (welcome dashboard, staff commands, personal details).',
   'members.read': 'View active Discord roster, individual profiles, Steam IDs, and member history.',

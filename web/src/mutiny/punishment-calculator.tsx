@@ -1,19 +1,21 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActionIcon, Anchor, Avatar, Badge, Box, Button, Container, CopyButton,
-  Group, Loader, Paper, SimpleGrid, Stack, Switch,
+  Divider, Group, Loader, Paper, SimpleGrid, Stack, Switch,
   Text, TextInput,
 } from '@mantine/core';
 import {
   LuArrowRight, LuCheck, LuClock, LuCopy,
   LuExternalLink, LuGamepad2, LuLayers, LuRotateCcw, LuSearch,
-  LuShieldAlert, LuUserX, LuX,
+  LuShieldAlert, LuTerminal, LuUserX, LuX,
 } from 'react-icons/lu';
 import { api } from '../api';
 import {
   computeLtapJailConversion,
+  generatePunishmentActionCommands,
   PUNISHMENT_RULES,
   PunishmentRule,
+  TRIAL_MODERATOR_COMMANDS,
 } from './punishment-data';
 
 const STEAM_ID32_REGEX = /^STEAM_[0-5]:([01]):(\d+)$/i;
@@ -121,7 +123,7 @@ export function PunishmentCalculatorTab() {
             profile_url: data.profile_url,
           });
           if (data.persona_name) {
-            setPlayerName(prev => prev.trim() ? prev : data.persona_name);
+            setPlayerName(prev => (prev.trim() ? prev : data.persona_name));
           }
           setLookupError(null);
         }
@@ -200,8 +202,13 @@ export function PunishmentCalculatorTab() {
 
     const requiresSlt = Boolean(finalStep.requiresSlt || rawStep.requiresSlt);
 
-    // Target Name for the command (NEVER uses SteamID in the command — uses player's name)
     const cleanName = playerName.trim() || resolvedPlayer?.persona_name?.trim() || '<PlayerName>';
+    const cleanSteamId =
+      resolvedPlayer?.steam_id32 ||
+      steamValidation.steamId32 ||
+      resolvedPlayer?.steam_id64 ||
+      steamValidation.steamId64 ||
+      '<SteamID>';
 
     const stackSuffix = selectedRule.stackable && effectiveStack > 1 ? ` x${effectiveStack}` : '';
     const ltapSuffix = isLtap ? ' + LTAP' : '';
@@ -211,10 +218,20 @@ export function PunishmentCalculatorTab() {
     // e.g. MRDM + LTAP | [2nd] [12h Jail] or RDM | [2nd] [30m Dmgban/Weapon Blacklist]
     const warnDescription = `${ruleLabel} | [${finalStep.label}] [${finalPunishmentText}]`;
 
-    // Warning Command Format using Player Name (NOT SteamID) + Points + Reason with | and [ ]:
+    // Warning Command Format using Player Name:
     // !warn <PlayerName> <Points> <Rule> | [<Offence>] [<Punishment>]
-    // e.g. !warn TTVRecod 1 RDM | [2nd] [30m Dmgban/Weapon Blacklist]
     const warnCommand = `!warn ${cleanName} ${selectedRule.points} ${warnDescription}`;
+
+    // Generate matching punishment action commands (!dmgban, !jail, !jailid, !mute, !gag, !cpban, Ban Reason)
+    const actionCommands = generatePunishmentActionCommands({
+      ruleId: selectedRule.id,
+      ruleLabel,
+      offenceLabel: finalStep.label,
+      punishmentText: finalPunishmentText,
+      playerName: cleanName,
+      steamId: cleanSteamId,
+      isLtap,
+    });
 
     return {
       effectiveStack,
@@ -226,11 +243,13 @@ export function PunishmentCalculatorTab() {
       finalPunishmentText,
       requiresSlt,
       cleanName,
+      cleanSteamId,
       warnCommand,
       warnDescription,
+      actionCommands,
       suggestMassRule: selectedRule.stackable && effectiveStack >= 5 && selectedRule.massEquivalentId,
     };
-  }, [selectedRule, priorWarnings, stackCount, isLtap, resolvedPlayer, playerName]);
+  }, [selectedRule, priorWarnings, stackCount, isLtap, resolvedPlayer, playerName, steamValidation]);
 
   return (
     <Container size="lg" py="xl">
@@ -239,10 +258,10 @@ export function PunishmentCalculatorTab() {
         <Group justify="space-between" align="center" wrap="wrap">
           <Box>
             <Text size="xl" fw={800} c="white" style={{ letterSpacing: '0.4px' }}>
-              Punishment Calculator &amp; Warning Generator
+              Punishment Calculator &amp; Command Generator
             </Text>
             <Text size="sm" c="dimmed">
-              Lookup a player by SteamID, use their name in the command, and copy the exact <Text span ff="monospace" c="orange.3">!warn</Text> with <Text span ff="monospace" c="orange.3">| [ ]</Text>.
+              Auto-generates the exact <Text span ff="monospace" c="orange.3">!warn</Text>, punishment commands (<Text span ff="monospace" c="orange.3">!dmgban</Text>, <Text span ff="monospace" c="orange.3">!jail</Text>, <Text span ff="monospace" c="orange.3">!mute</Text>, <Text span ff="monospace" c="orange.3">!gag</Text>, <Text span ff="monospace" c="orange.3">!cpban</Text>), and ban format.
             </Text>
           </Box>
 
@@ -273,7 +292,7 @@ export function PunishmentCalculatorTab() {
               <Group gap="xs">
                 <LuGamepad2 size={18} color="#ff6826" />
                 <Text fw={700} size="md" c="white">
-                  1. Player Lookup &amp; Name
+                  1. Player Name &amp; SteamID Lookup
                 </Text>
               </Group>
               <Group gap="xs">
@@ -292,7 +311,7 @@ export function PunishmentCalculatorTab() {
 
             <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
               <TextInput
-                label="Player Name (Used in !warn command)"
+                label="Player Name (Used in !warn, !dmgban, !jail, !mute, !gag)"
                 placeholder="e.g. TTVRecod or Loader"
                 value={playerName}
                 onChange={e => setPlayerName(e.currentTarget.value)}
@@ -314,7 +333,7 @@ export function PunishmentCalculatorTab() {
               />
 
               <TextInput
-                label="Search SteamID32 / SteamID64 (Auto-Fetches Profile & Name)"
+                label="Search SteamID32 / SteamID64 (Auto-Fetches Profile & !jailid)"
                 placeholder="STEAM_0:1:12345678 or 76561198…"
                 value={steamInput}
                 onChange={e => {
@@ -345,6 +364,36 @@ export function PunishmentCalculatorTab() {
                 size="md"
               />
             </SimpleGrid>
+
+            {/* Quick Sit Teleport / Utility Buttons for Target Player */}
+            <Group gap="xs" wrap="wrap">
+              <Text size="xs" c="dimmed" fw={600}>
+                Quick Sit Actions:
+              </Text>
+              {[
+                { label: '!bring', cmd: `!bring ${calc.cleanName}` },
+                { label: '!goto', cmd: `!goto ${calc.cleanName}` },
+                { label: '!return', cmd: `!return ${calc.cleanName}` },
+                { label: '!freeze', cmd: `!freeze ${calc.cleanName}` },
+                { label: '!spectate', cmd: `!spectate ${calc.cleanName}` },
+                { label: '!jailtime', cmd: `!jailtime ${calc.cleanName}` },
+              ].map(item => (
+                <CopyButton key={item.label} value={item.cmd} timeout={1400}>
+                  {({ copied, copy }) => (
+                    <Button
+                      size="compact-xs"
+                      radius="xl"
+                      variant={copied ? 'filled' : 'default'}
+                      color={copied ? 'teal' : 'gray'}
+                      leftSection={copied ? <LuCheck size={11} /> : <LuCopy size={11} />}
+                      onClick={copy}
+                    >
+                      {copied ? `Copied ${item.label}` : item.label}
+                    </Button>
+                  )}
+                </CopyButton>
+              ))}
+            </Group>
 
             {/* Resolved Steam Profile Card */}
             {resolvedPlayer && (
@@ -678,7 +727,7 @@ export function PunishmentCalculatorTab() {
             </Stack>
           </Paper>
 
-          {/* Right Card: Prepared Command & Warning Description */}
+          {/* Right Card: Prepared Command, Action Commands & Warning Description */}
           <Paper
             p="xl"
             radius="lg"
@@ -780,11 +829,22 @@ export function PunishmentCalculatorTab() {
                 <Stack gap="xs">
                   <Group justify="space-between" align="center">
                     <Text size="xs" c="orange.4" fw={700}>
-                      Prepared !warn Command (Uses Player Name)
+                      1. Mandatory !warn Command
                     </Text>
-                    <Text size="11px" c="dimmed">
-                      !warn (Name) (Points) (Reason)
-                    </Text>
+                    <CopyButton value={calc.warnDescription} timeout={1600}>
+                      {({ copied, copy }) => (
+                        <Button
+                          size="compact-xs"
+                          radius="xl"
+                          variant="subtle"
+                          color={copied ? 'teal' : 'gray'}
+                          leftSection={copied ? <LuCheck size={12} /> : <LuCopy size={12} />}
+                          onClick={copy}
+                        >
+                          {copied ? 'Copied Reason' : 'Copy Reason Only'}
+                        </Button>
+                      )}
+                    </CopyButton>
                   </Group>
 
                   <TextInput
@@ -812,58 +872,128 @@ export function PunishmentCalculatorTab() {
                         leftSection={copied ? <LuCheck size={15} /> : <LuCopy size={15} />}
                         onClick={copy}
                       >
-                        {copied ? 'Command Copied!' : 'Copy Command'}
+                        {copied ? 'Copied !warn Command!' : 'Copy !warn Command'}
                       </Button>
                     )}
                   </CopyButton>
                 </Stack>
               </Paper>
 
-              {/* 2. Separate Readable Warning Description Field + Copy Description Button */}
-              <Paper
-                p="md"
-                style={{
-                  borderRadius: 14,
-                  background: 'rgba(0, 0, 0, 0.4)',
-                  border: '1px solid rgba(255, 255, 255, 0.1)',
-                }}
-              >
-                <Stack gap="xs">
-                  <Text size="xs" c="gray.3" fw={700}>
-                    Warning Description / In-Game Reason
-                  </Text>
+              {/* 2. Dynamic Punishment Action Commands (!dmgban, !jail, !jailid, !mute, !gag, !cpban, Ban Format) */}
+              {calc.actionCommands.length > 0 && (
+                <Paper
+                  p="md"
+                  style={{
+                    borderRadius: 14,
+                    background: 'rgba(255, 104, 38, 0.07)',
+                    border: '1px solid rgba(255, 104, 38, 0.3)',
+                  }}
+                >
+                  <Stack gap="sm">
+                    <Group gap="xs">
+                      <LuTerminal size={15} color="#ff6826" />
+                      <Text size="xs" c="white" fw={700}>
+                        2. Punishment Execution Commands
+                      </Text>
+                    </Group>
 
-                  <TextInput
-                    readOnly
-                    value={calc.warnDescription}
-                    styles={{
-                      input: {
-                        fontFamily: 'monospace',
-                        fontWeight: 600,
-                        background: 'rgba(255, 255, 255, 0.03)',
-                        color: '#fff',
-                        borderRadius: 10,
-                      },
-                    }}
-                  />
-
-                  <CopyButton value={calc.warnDescription} timeout={1800}>
-                    {({ copied, copy }) => (
-                      <Button
-                        fullWidth
-                        size="sm"
-                        radius="xl"
-                        variant={copied ? 'filled' : 'default'}
-                        color={copied ? 'teal' : 'gray'}
-                        leftSection={copied ? <LuCheck size={15} /> : <LuCopy size={15} />}
-                        onClick={copy}
+                    {calc.actionCommands.map((act, idx) => (
+                      <Box
+                        key={`${act.id}-${idx}`}
+                        p="xs"
+                        style={{
+                          borderRadius: 10,
+                          background: 'rgba(0, 0, 0, 0.35)',
+                          border: '1px solid rgba(255, 255, 255, 0.08)',
+                        }}
                       >
-                        {copied ? 'Description Copied!' : 'Copy Description'}
-                      </Button>
-                    )}
-                  </CopyButton>
-                </Stack>
-              </Paper>
+                        <Stack gap={6}>
+                          <Group justify="space-between" align="center">
+                            <Badge color={act.badgeColor} variant="light" size="xs" radius="xl">
+                              {act.label}
+                            </Badge>
+                            {act.note && (
+                              <Text size="10px" c="dimmed">
+                                {act.note}
+                              </Text>
+                            )}
+                          </Group>
+
+                          <Group gap="xs" wrap="nowrap">
+                            <TextInput
+                              readOnly
+                              size="xs"
+                              style={{ flex: 1 }}
+                              value={act.command}
+                              styles={{
+                                input: {
+                                  fontFamily: 'monospace',
+                                  fontWeight: 600,
+                                  background: 'rgba(255, 255, 255, 0.03)',
+                                  color: '#fff',
+                                  borderRadius: 8,
+                                },
+                              }}
+                            />
+                            <CopyButton value={act.command} timeout={1600}>
+                              {({ copied, copy }) => (
+                                <Button
+                                  size="xs"
+                                  radius="xl"
+                                  variant={copied ? 'filled' : 'default'}
+                                  color={copied ? 'teal' : 'gray'}
+                                  leftSection={copied ? <LuCheck size={13} /> : <LuCopy size={13} />}
+                                  onClick={copy}
+                                >
+                                  {copied ? 'Copied' : 'Copy'}
+                                </Button>
+                              )}
+                            </CopyButton>
+                          </Group>
+
+                          {/* Optional SteamID / Secondary Command (e.g. !jailid or !jblacklist) */}
+                          {act.altCommand && (
+                            <Group gap="xs" wrap="nowrap" mt={2}>
+                              <Text size="11px" c="dimmed" fw={600} style={{ whiteSpace: 'nowrap' }}>
+                                {act.altLabel}:
+                              </Text>
+                              <TextInput
+                                readOnly
+                                size="xs"
+                                style={{ flex: 1 }}
+                                value={act.altCommand}
+                                styles={{
+                                  input: {
+                                    fontFamily: 'monospace',
+                                    fontSize: 11,
+                                    background: 'rgba(255, 255, 255, 0.02)',
+                                    color: '#c8c9ce',
+                                    borderRadius: 8,
+                                  },
+                                }}
+                              />
+                              <CopyButton value={act.altCommand} timeout={1600}>
+                                {({ copied, copy }) => (
+                                  <Button
+                                    size="compact-xs"
+                                    radius="xl"
+                                    variant={copied ? 'filled' : 'subtle'}
+                                    color={copied ? 'teal' : 'orange'}
+                                    leftSection={copied ? <LuCheck size={12} /> : <LuCopy size={12} />}
+                                    onClick={copy}
+                                  >
+                                    {copied ? 'Copied' : 'Copy'}
+                                  </Button>
+                                )}
+                              </CopyButton>
+                            </Group>
+                          )}
+                        </Stack>
+                      </Box>
+                    ))}
+                  </Stack>
+                </Paper>
+              )}
             </Stack>
           </Paper>
         </SimpleGrid>
@@ -936,6 +1066,66 @@ export function PunishmentCalculatorTab() {
               );
             })}
           </SimpleGrid>
+        </Paper>
+
+        {/* Trial Moderator Commands & Time System Reference Card */}
+        <Paper
+          p="xl"
+          radius="lg"
+          style={{
+            background: 'rgba(20, 22, 28, 0.75)',
+            border: '1px solid rgba(255, 255, 255, 0.08)',
+            borderRadius: 18,
+          }}
+        >
+          <Stack gap="lg">
+            <Group justify="space-between" align="center" wrap="wrap">
+              <Box>
+                <Text fw={700} size="md" c="white">
+                  Trial Moderator Commands &amp; Time Format Reference
+                </Text>
+                <Text size="xs" c="dimmed">
+                  Quick expressions: <Text span ff="monospace" c="orange.3">1m</Text> (minute), <Text span ff="monospace" c="orange.3">1h</Text> (hour), <Text span ff="monospace" c="orange.3">1d</Text> (day), <Text span ff="monospace" c="orange.3">1w</Text> (week), <Text span ff="monospace" c="orange.3">1mo</Text> (month) · Ban format: <Text span ff="monospace" c="orange.3">Reason | Number of Offence | Appeal @ discord.gg/mutiny</Text>
+                </Text>
+              </Box>
+            </Group>
+
+            <SimpleGrid cols={{ base: 1, sm: 2, md: 3 }} spacing="xs">
+              {TRIAL_MODERATOR_COMMANDS.map(cmd => (
+                <Paper
+                  key={cmd.command}
+                  p="sm"
+                  style={{
+                    borderRadius: 12,
+                    background: 'rgba(255, 255, 255, 0.02)',
+                    border: '1px solid rgba(255, 255, 255, 0.06)',
+                  }}
+                >
+                  <Group justify="space-between" align="center" mb={2}>
+                    <Text ff="monospace" size="xs" fw={700} c="orange.3">
+                      {cmd.syntax}
+                    </Text>
+                    <CopyButton value={cmd.command} timeout={1400}>
+                      {({ copied, copy }) => (
+                        <ActionIcon
+                          size="xs"
+                          variant="subtle"
+                          color={copied ? 'teal' : 'gray'}
+                          onClick={copy}
+                          aria-label={`Copy ${cmd.command}`}
+                        >
+                          {copied ? <LuCheck size={12} /> : <LuCopy size={12} />}
+                        </ActionIcon>
+                      )}
+                    </CopyButton>
+                  </Group>
+                  <Text size="11px" c="dimmed">
+                    {cmd.description}
+                  </Text>
+                </Paper>
+              ))}
+            </SimpleGrid>
+          </Stack>
         </Paper>
       </Stack>
     </Container>

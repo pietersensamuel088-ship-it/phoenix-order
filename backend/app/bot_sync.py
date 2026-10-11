@@ -43,8 +43,18 @@ async def sync_roles(guild) -> None:
         await db.commit()
 
 
+MUTINY_DISCORD_ROLES: dict[int, tuple[str, int]] = {
+    1558914146249220167: ("Trial Moderator", 21),
+    1558914202746495088: ("Moderator", 22),
+    1558914208048091136: ("Senior Moderator", 23),
+    1558914210761805884: ("Admin", 24),
+    1558914213680775288: ("Senior Admin", 25),
+    1558914241141014548: ("Head Admin", 26),
+}
+
+
 async def sync_auto_ranks(db, guild) -> None:
-    """Roles named like "Eternal Flame 『I" become ranks automatically.
+    """Roles named like "Eternal Flame 『I" or Mutiny Staff roles become ranks automatically.
 
     A new rank gets a suggested position (from the numeral) and suggested
     permissions (from the role's Discord permissions). Ranks that already
@@ -52,6 +62,24 @@ async def sync_auto_ranks(db, guild) -> None:
     """
     matched: set[int] = set()
     for role in guild.roles:
+        if role.id in MUTINY_DISCORD_ROLES:
+            matched.add(role.id)
+            default_name, default_pos = MUTINY_DISCORD_ROLES[role.id]
+            rank = await db.scalar(select(Rank).where(Rank.discord_role_id == role.id))
+            if rank:
+                rank.name = role.name or default_name
+                perms = set(rank.permissions or [])
+                if "mutiny.staff" not in perms:
+                    rank.permissions = sorted(perms | {"mutiny.staff"})
+                rank.active = True
+                continue
+            pos = default_pos
+            while await db.scalar(select(Rank).where(Rank.position == pos)):
+                pos += 1
+            db.add(Rank(discord_role_id=role.id, name=role.name or default_name, position=pos, staff_access=False, permissions=["mutiny.staff"], active=True, auto=True))
+            await db.flush()
+            continue
+
         number = rank_number(role.name)
         if number is None:
             continue

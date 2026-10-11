@@ -1,14 +1,13 @@
 import React, { useState } from 'react';
 import {
-  ActionIcon, Anchor, Avatar, Badge, Box, Button, Card, Code, Container,
-  CopyButton, Divider, Group, Paper, SimpleGrid, Stack, Text, TextInput, Tooltip,
+  ActionIcon, Anchor, Avatar, Badge, Box, Button, Code, Container,
+  CopyButton, Divider, Group, Paper, SimpleGrid, Stack, Text, TextInput,
 } from '@mantine/core';
 import {
-  LuCheck, LuCopy, LuExternalLink, LuGamepad2, LuRefreshCw, LuShieldCheck,
-  LuSparkles, LuUserCheck,
+  LuCheck, LuCopy, LuExternalLink, LuGamepad2, LuLock, LuShieldCheck,
 } from 'react-icons/lu';
 import { FaDiscord } from 'react-icons/fa6';
-import { MutinyMe } from './shared';
+import { MUTINY_STAFF_HIERARCHY, MutinyMe } from './shared';
 import { api } from '../api';
 import { notify } from '../ui';
 import { BRAND_GRADIENT } from '../theme';
@@ -17,6 +16,11 @@ import { Eyebrow } from '../components';
 export function DetailsTab({ me, onReload }: { me: MutinyMe; onReload: () => void }) {
   const [steamInput, setSteamInput] = useState('');
   const [busy, setBusy] = useState(false);
+
+  const staffTier = me.mutiny_role;
+  const canBan = staffTier ? staffTier.can_ban : true;
+  const canTrain = staffTier ? staffTier.can_train : true;
+  const userDiscordRoleIds = new Set(me.discord.roles || []);
 
   const linkSteam = async () => {
     if (!steamInput.trim()) return;
@@ -40,10 +44,10 @@ export function DetailsTab({ me, onReload }: { me: MutinyMe; onReload: () => voi
     <Container size="xl" py="lg">
       <Stack gap="xl">
         <Box>
-          <Eyebrow>Staff Identity & Integrations</Eyebrow>
-          <Text fw={700} size="xl" mt={4}>My Profile & Verification</Text>
+          <Eyebrow>Staff Identity &amp; Integrations</Eyebrow>
+          <Text fw={700} size="xl" mt={4}>My Profile &amp; Discord Role Sync</Text>
           <Text size="sm" c="dimmed">
-            Your identity details synchronized across the Discord authentication system and the Steam API.
+            Your Discord staff roles, rank clearance, and Steam identity synchronized automatically with the Mutiny bot and website.
           </Text>
         </Box>
 
@@ -51,10 +55,11 @@ export function DetailsTab({ me, onReload }: { me: MutinyMe; onReload: () => voi
           {/* Discord Integration Card */}
           <Paper
             p="xl"
-            radius="md"
+            radius="lg"
             style={{
               background: 'linear-gradient(145deg, rgba(24, 21, 26, 0.95), rgba(15, 16, 20, 0.95))',
               border: '1px solid rgba(88, 101, 242, 0.3)',
+              borderRadius: 18,
               boxShadow: '0 10px 30px rgba(0, 0, 0, 0.4)',
             }}
           >
@@ -62,9 +67,11 @@ export function DetailsTab({ me, onReload }: { me: MutinyMe; onReload: () => voi
               <Group justify="space-between" align="center">
                 <Group gap="xs">
                   <FaDiscord size={24} color="#5865F2" />
-                  <Text fw={700} size="lg">Discord Account</Text>
+                  <Text fw={700} size="lg">Discord Account &amp; Roles</Text>
                 </Group>
-                <Badge color="indigo" variant="light" size="sm">OAuth2 Verified</Badge>
+                <Badge color="indigo" variant="light" size="sm" radius="xl">
+                  Bot &amp; OAuth2 Synced
+                </Badge>
               </Group>
 
               <Group gap="md" align="center">
@@ -80,11 +87,15 @@ export function DetailsTab({ me, onReload }: { me: MutinyMe; onReload: () => voi
                   {me.discord.username && (
                     <Text size="sm" c="dimmed">@{me.discord.username}</Text>
                   )}
-                  <Group gap={6} mt={6}>
-                    <Badge color="green" size="xs" variant="dot">Staff Role Active</Badge>
-                    {me.rank?.name && (
+                  <Group gap={6} mt={6} wrap="wrap">
+                    <Badge color="green" size="xs" variant="dot">Staff Synced</Badge>
+                    {staffTier ? (
+                      <Badge color={staffTier.color} size="xs" variant="filled">
+                        {staffTier.name} ({staffTier.short})
+                      </Badge>
+                    ) : me.rank?.name ? (
                       <Badge color="orange" size="xs" variant="filled">{me.rank.name}</Badge>
-                    )}
+                    ) : null}
                   </Group>
                 </Box>
               </Group>
@@ -106,20 +117,71 @@ export function DetailsTab({ me, onReload }: { me: MutinyMe; onReload: () => voi
                   </Group>
                 </Box>
 
-                {me.discord.joined_at && (
-                  <Box>
-                    <Text size="xs" c="dimmed" tt="uppercase" fw={600}>Server Joined</Text>
-                    <Text size="sm" mt={2}>
-                      {new Date(me.discord.joined_at).toLocaleDateString(undefined, { dateStyle: 'long' })}
-                    </Text>
-                  </Box>
-                )}
-
+                {/* Synced Mutiny Staff Roles */}
                 <Box>
-                  <Text size="xs" c="dimmed" tt="uppercase" fw={600}>Clearance Level</Text>
-                  <Text size="sm" mt={2}>
-                    {me.rank ? `${me.rank.name} (Authority Position: ${me.rank.position})` : 'Mutiny Staff Authorization'}
+                  <Text size="xs" c="dimmed" tt="uppercase" fw={600} mb={6}>
+                    Synced Discord Staff Roles
                   </Text>
+                  {me.mutiny_roles && me.mutiny_roles.length > 0 ? (
+                    <Group gap="xs">
+                      {me.mutiny_roles.map(r => (
+                        <Badge key={r.role_id} color={r.color} variant="light" radius="xl" size="md">
+                          {r.name} ({r.short})
+                        </Badge>
+                      ))}
+                    </Group>
+                  ) : me.discord.role_badges && me.discord.role_badges.length > 0 ? (
+                    <Group gap="xs">
+                      {me.discord.role_badges.map(b => (
+                        <Badge key={b.id} color="orange" variant="light" radius="xl" size="md">
+                          {b.name}
+                        </Badge>
+                      ))}
+                    </Group>
+                  ) : (
+                    <Text size="sm" c="dimmed">
+                      {me.rank?.name || 'Authorized Staff Member'}
+                    </Text>
+                  )}
+                </Box>
+
+                {/* Clearance Capabilities */}
+                <Box>
+                  <Text size="xs" c="dimmed" tt="uppercase" fw={600} mb={6}>
+                    Rank Clearance &amp; Capabilities
+                  </Text>
+                  <SimpleGrid cols={1} spacing={6}>
+                    <Group justify="space-between" px="sm" py={6} style={{ borderRadius: 10, background: 'rgba(255,255,255,0.03)' }}>
+                      <Text size="xs" fw={600} c="white">Warnings, Jails, Dmgbans, Mutes &amp; Gags</Text>
+                      <Badge color="teal" variant="light" size="xs" radius="xl" leftSection={<LuShieldCheck size={11} />}>
+                        Allowed (T-Mod+)
+                      </Badge>
+                    </Group>
+                    <Group justify="space-between" px="sm" py={6} style={{ borderRadius: 10, background: 'rgba(255,255,255,0.03)' }}>
+                      <Text size="xs" fw={600} c="white">Server Bans (Executing Bans)</Text>
+                      {canBan ? (
+                        <Badge color="teal" variant="light" size="xs" radius="xl" leftSection={<LuShieldCheck size={11} />}>
+                          Allowed (S-Mod+)
+                        </Badge>
+                      ) : (
+                        <Badge color="red" variant="light" size="xs" radius="xl" leftSection={<LuLock size={11} />}>
+                          Locked — Requires S-Mod+
+                        </Badge>
+                      )}
+                    </Group>
+                    <Group justify="space-between" px="sm" py={6} style={{ borderRadius: 10, background: 'rgba(255,255,255,0.03)' }}>
+                      <Text size="xs" fw={600} c="white">Staff Training &amp; Onboarding</Text>
+                      {canTrain ? (
+                        <Badge color="teal" variant="light" size="xs" radius="xl" leftSection={<LuShieldCheck size={11} />}>
+                          Allowed (S-Mod+)
+                        </Badge>
+                      ) : (
+                        <Badge color="red" variant="light" size="xs" radius="xl" leftSection={<LuLock size={11} />}>
+                          Locked — Requires S-Mod+
+                        </Badge>
+                      )}
+                    </Group>
+                  </SimpleGrid>
                 </Box>
               </Stack>
             </Stack>
@@ -230,6 +292,97 @@ export function DetailsTab({ me, onReload }: { me: MutinyMe; onReload: () => voi
             </Stack>
           </Paper>
         </SimpleGrid>
+
+        {/* Synced Discord Staff Role Hierarchy */}
+        <Paper
+          p="xl"
+          radius="lg"
+          style={{
+            background: 'linear-gradient(145deg, rgba(22, 20, 26, 0.9), rgba(14, 15, 20, 0.95))',
+            border: '1px solid rgba(255, 255, 255, 0.08)',
+            borderRadius: 18,
+          }}
+        >
+          <Stack gap="md">
+            <Group justify="space-between" align="center" wrap="wrap">
+              <Box>
+                <Text fw={700} size="lg" c="white">
+                  Mutiny Discord Staff Role Hierarchy &amp; Clearance
+                </Text>
+                <Text size="xs" c="dimmed">
+                  The Discord bot and website automatically synchronize these 6 Discord Role IDs and apply rank permissions.
+                </Text>
+              </Box>
+              <Badge color="indigo" variant="light" radius="xl">
+                6 Active Staff Roles
+              </Badge>
+            </Group>
+
+            <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }} spacing="sm">
+              {MUTINY_STAFF_HIERARCHY.map(tier => {
+                const isHeld =
+                  userDiscordRoleIds.has(tier.role_id) ||
+                  me.mutiny_role?.role_id === tier.role_id;
+                return (
+                  <Box
+                    key={tier.role_id}
+                    p="md"
+                    style={{
+                      borderRadius: 14,
+                      background: isHeld
+                        ? 'rgba(255, 104, 38, 0.14)'
+                        : 'rgba(255, 255, 255, 0.025)',
+                      border: isHeld
+                        ? '1.5px solid rgba(255, 104, 38, 0.6)'
+                        : '1px solid rgba(255, 255, 255, 0.07)',
+                    }}
+                  >
+                    <Stack gap={8}>
+                      <Group justify="space-between" align="center">
+                        <Group gap={6}>
+                          <Badge color={tier.color} variant="filled" size="sm" radius="xl">
+                            {tier.short}
+                          </Badge>
+                          <Text fw={700} size="sm" c="white">
+                            {tier.name}
+                          </Text>
+                        </Group>
+                        {isHeld && (
+                          <Badge color="green" variant="light" size="xs" radius="xl">
+                            Your Role
+                          </Badge>
+                        )}
+                      </Group>
+
+                      <Code style={{ fontSize: 11, background: 'rgba(0,0,0,0.35)' }}>
+                        Role ID: {tier.role_id}
+                      </Code>
+
+                      <Group gap={6}>
+                        <Badge
+                          color={tier.can_ban ? 'teal' : 'gray'}
+                          variant="light"
+                          size="xs"
+                          radius="xl"
+                        >
+                          {tier.can_ban ? '✓ Can Ban' : '✗ Cannot Ban'}
+                        </Badge>
+                        <Badge
+                          color={tier.can_train ? 'teal' : 'gray'}
+                          variant="light"
+                          size="xs"
+                          radius="xl"
+                        >
+                          {tier.can_train ? '✓ Can Train' : '✗ No Training Access'}
+                        </Badge>
+                      </Group>
+                    </Stack>
+                  </Box>
+                );
+              })}
+            </SimpleGrid>
+          </Stack>
+        </Paper>
       </Stack>
     </Container>
   );

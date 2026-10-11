@@ -1,11 +1,16 @@
 import React from 'react';
 import {
-  LuBookOpen, LuCalculator, LuGamepad2, LuGavel, LuGraduationCap, LuLayoutDashboard,
-  LuScrollText, LuTerminal, LuUserRound, LuWrench,
+  LuCalculator, LuGraduationCap, LuLayoutDashboard,
+  LuScrollText, LuUserRound,
 } from 'react-icons/lu';
-import { Row } from '../api';
 
 export const MUTINY_PATH = '/mutiny';
+
+export interface DiscordRoleBadge {
+  id: string;
+  name: string;
+  color?: number;
+}
 
 export interface DiscordDetails {
   id: string;
@@ -15,6 +20,7 @@ export interface DiscordDetails {
   joined_at: string | null;
   status?: string | null;
   roles?: (string | number)[];
+  role_badges?: DiscordRoleBadge[];
 }
 
 export interface SteamDetails {
@@ -22,6 +28,17 @@ export interface SteamDetails {
   persona_name: string | null;
   avatar_url: string | null;
   profile_url: string;
+}
+
+export interface MutinyRoleTier {
+  key: 'tmod' | 'mod' | 'smod' | 'admin' | 'sadmin' | 'hadmin';
+  name: string;
+  short: string;
+  level: number; // 1 = T-Mod, 2 = Mod, 3 = S-Mod, 4 = Admin, 5 = Senior Admin, 6 = Head Admin
+  can_ban: boolean;
+  can_train: boolean;
+  role_id?: string;
+  color?: string;
 }
 
 export interface MutinyMe {
@@ -32,6 +49,8 @@ export interface MutinyMe {
     position: number;
     role_id?: string;
   } | null;
+  mutiny_role?: MutinyRoleTier | null;
+  mutiny_roles?: MutinyRoleTier[];
   permissions: string[];
 }
 
@@ -41,8 +60,26 @@ export interface MutinyNavItem {
   icon: React.ReactNode;
   category: 'core' | 'operations' | 'resources';
   description?: string;
-  isFuture?: boolean;
+  minLevel?: number; // e.g., 3 = Senior Moderator+
+  minRankLabel?: string;
 }
+
+export const MUTINY_STAFF_HIERARCHY: {
+  role_id: string;
+  name: string;
+  short: string;
+  level: number;
+  can_ban: boolean;
+  can_train: boolean;
+  color: string;
+}[] = [
+  { role_id: '1558914146249220167', name: 'Trial Moderator', short: 'T-Mod', level: 1, can_ban: false, can_train: false, color: 'teal' },
+  { role_id: '1558914202746495088', name: 'Moderator', short: 'Mod', level: 2, can_ban: false, can_train: false, color: 'cyan' },
+  { role_id: '1558914208048091136', name: 'Senior Moderator', short: 'S-Mod', level: 3, can_ban: true, can_train: true, color: 'blue' },
+  { role_id: '1558914210761805884', name: 'Admin', short: 'Admin', level: 4, can_ban: true, can_train: true, color: 'violet' },
+  { role_id: '1558914213680775288', name: 'Senior Admin', short: 'Senior Admin', level: 5, can_ban: true, can_train: true, color: 'orange' },
+  { role_id: '1558914241141014548', name: 'Head Admin', short: 'Head Admin', level: 6, can_ban: true, can_train: true, color: 'red' },
+];
 
 export const MUTINY_NAV_ITEMS: MutinyNavItem[] = [
   {
@@ -50,23 +87,35 @@ export const MUTINY_NAV_ITEMS: MutinyNavItem[] = [
     label: 'Welcome',
     icon: <LuLayoutDashboard />,
     category: 'core',
+    minLevel: 1,
   },
   {
     slug: 'calculator',
     label: 'Punishment Calculator',
     icon: <LuCalculator />,
     category: 'core',
+    minLevel: 1,
   },
   {
     slug: 'rules',
     label: 'Server Rules',
     icon: <LuScrollText />,
     category: 'core',
+    minLevel: 1,
+  },
+  {
+    slug: 'training',
+    label: 'Staff Training',
+    icon: <LuGraduationCap />,
+    category: 'core',
+    minLevel: 3, // Restricted to Senior Moderator (level 3) and above
+    minRankLabel: 'S-Mod+',
   },
   {
     slug: 'details',
     label: 'My Details',
     icon: <LuUserRound />,
     category: 'core',
+    minLevel: 1,
   },
 ];

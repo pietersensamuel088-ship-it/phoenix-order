@@ -201,6 +201,8 @@ async def callback(request: Request, code: str | None = None, state: str | None 
     roles=[int(r) for r in member_response.json().get("roles",[])]
     member=await db.get(Member,int(identity["id"]))
     if not member: raise HTTPException(403,"Your membership has not synchronized yet; please retry shortly.")
+    # Immediately update member.discord_roles from Discord OAuth so newly granted Discord roles sync right away
+    member.discord_roles = roles
     # Determine staff vs regular member and redirect to the right panel
     ranks=(await db.scalars(select(Rank).where(Rank.active.is_(True),Rank.discord_role_id.in_(roles)))).all()
     highest=max(ranks,key=lambda r:r.position,default=None)
@@ -224,6 +226,27 @@ async def callback(request: Request, code: str | None = None, state: str | None 
 async def logout():
     response=Response(status_code=204); response.delete_cookie("phoenix_session",path="/"); return response
 
+# Official Mutiny Staff Discord Role Hierarchy (Discord Role ID -> Tier metadata)
+MUTINY_STAFF_ROLES: dict[int, dict] = {
+    1558914146249220167: {"key": "tmod", "role_id": "1558914146249220167", "name": "Trial Moderator", "short": "T-Mod", "level": 1, "can_ban": False, "can_train": False, "color": "teal"},
+    1558914202746495088: {"key": "mod", "role_id": "1558914202746495088", "name": "Moderator", "short": "Mod", "level": 2, "can_ban": False, "can_train": False, "color": "cyan"},
+    1558914208048091136: {"key": "smod", "role_id": "1558914208048091136", "name": "Senior Moderator", "short": "S-Mod", "level": 3, "can_ban": True, "can_train": True, "color": "blue"},
+    1558914210761805884: {"key": "admin", "role_id": "1558914210761805884", "name": "Admin", "short": "Admin", "level": 4, "can_ban": True, "can_train": True, "color": "violet"},
+    1558914213680775288: {"key": "sadmin", "role_id": "1558914213680775288", "name": "Senior Admin", "short": "Senior Admin", "level": 5, "can_ban": True, "can_train": True, "color": "orange"},
+    1558914241141014548: {"key": "hadmin", "role_id": "1558914241141014548", "name": "Head Admin", "short": "Head Admin", "level": 6, "can_ban": True, "can_train": True, "color": "red"},
+}
+
+def resolve_mutiny_tier(member_roles: list[int], all_perms: set[str]) -> dict | None:
+    held = [MUTINY_STAFF_ROLES[int(rid)] for rid in (member_roles or []) if str(rid).isdigit() and int(rid) in MUTINY_STAFF_ROLES]
+    if held:
+        best = max(held, key=lambda r: r["level"])
+        return best
+    if "admin" in all_perms:
+        return {"key": "hadmin", "name": "Head Admin / Website Admin", "short": "Admin", "level": 6, "can_ban": True, "can_train": True, "color": "red"}
+    if "mutiny.staff" in all_perms:
+        return {"key": "tmod", "name": "Mutiny Staff", "short": "Staff", "level": 1, "can_ban": False, "can_train": False, "color": "teal"}
+    return None
+
 @app.get("/api/auth/session")
 async def auth_session(request: Request, db: AsyncSession = Depends(get_session)):
     raw = request.cookies.get("phoenix_session")
@@ -238,8 +261,8 @@ async def auth_session(request: Request, db: AsyncSession = Depends(get_session)
     for r in ranks:
         if r.permissions: all_perms.update(r.permissions)
     mutiny_setting = await setting_value(db, "mutiny_staff")
-    mutiny_role_ids = {int(x) for x in mutiny_setting.get("role_ids", []) if str(x).isdigit()}
-    member_roles_set = set(member.discord_roles or [])
+    mutiny_role_ids = {int(x) for x in mutiny_setting.get("role_ids", []) if str(x).isdigit()} | set(MUTINY_STAFF_ROLES.keys())
+    member_roles_set = {int(x) for x in (member.discord_roles or []) if str(x).isdigit()}
     has_mutiny_role = bool(mutiny_role_ids & member_roles_set)
     is_mutiny_staff = bool("admin" in all_perms or "mutiny.staff" in all_perms or has_mutiny_role)
     return {
@@ -1955,13 +1978,14 @@ async def mutiny_staff_user(request: Request, db: AsyncSession = Depends(get_ses
     for r in ranks:
         if r.permissions: all_perms.update(r.permissions)
     mutiny_setting = await setting_value(db, "mutiny_staff")
-    mutiny_role_ids = {int(x) for x in mutiny_setting.get("role_ids", []) if str(x).isdigit()}
-    member_roles_set = set(member.discord_roles or [])
+    mutiny_role_ids = {int(x) for x in mutiny_setting.get("role_ids", []) if str(x).isdigit()} | set(MUTINY_STAFF_ROLES.keys())
+    member_roles_set = {int(x) for x in (member.discord_roles or []) if str(x).isdigit()}
     has_mutiny_role = bool(mutiny_role_ids & member_roles_set)
     if "admin" not in all_perms and "mutiny.staff" not in all_perms and not has_mutiny_role:
         raise HTTPException(403, "Mutiny Staff clearance required. An authorized staff member must grant you the Mutiny Staff role.")
     highest = max(ranks, key=lambda r: r.position, default=None)
-    return {**user, "member": member, "highest_rank": highest, "permissions": all_perms, "ranks": ranks}
+    mutiny_tier = resolve_mutiny_tier(list(member_roles_set), all_perms)
+    return {**user, "member": member, "highest_rank": highest, "permissions": all_perms, "ranks": ranks, "mutiny_role": mutiny_tier}
 
 @app.get("/api/mutiny/me")
 async def mutiny_me(data: dict = Depends(mutiny_staff_user), db: AsyncSession = Depends(get_session)):
@@ -1978,6 +2002,14 @@ async def mutiny_me(data: dict = Depends(mutiny_staff_user), db: AsyncSession = 
                 "profile_url": f"https://steamcommunity.com/profiles/{member.steam_id64}"
             }
     highest = data.get("highest_rank")
+    mutiny_role = data.get("mutiny_role")
+    role_rows = (await db.scalars(select(DiscordRole).where(DiscordRole.discord_role_id.in_(member.discord_roles or [])).order_by(DiscordRole.position.desc()))).all() if member.discord_roles else []
+    held_mutiny_roles = [
+        {**MUTINY_STAFF_ROLES[int(rid)], "role_id": str(rid)}
+        for rid in (member.discord_roles or [])
+        if str(rid).isdigit() and int(rid) in MUTINY_STAFF_ROLES
+    ]
+    held_mutiny_roles.sort(key=lambda r: r["level"], reverse=True)
     return {
         "discord": {
             "id": str(member.discord_id),
@@ -1986,14 +2018,17 @@ async def mutiny_me(data: dict = Depends(mutiny_staff_user), db: AsyncSession = 
             "avatar_url": member.avatar_url,
             "joined_at": member.joined_at.isoformat() if member.joined_at else None,
             "status": member.status,
-            "roles": member.discord_roles or [],
+            "roles": [str(x) for x in (member.discord_roles or [])],
+            "role_badges": [{"id": str(r.discord_role_id), "name": r.name, "color": r.color} for r in role_rows],
         },
         "steam": steam_info,
         "rank": {
-            "name": highest.name,
-            "position": highest.position,
-            "role_id": str(highest.discord_role_id)
-        } if highest else None,
+            "name": mutiny_role["name"] if mutiny_role else (highest.name if highest else "Mutiny Staff"),
+            "position": mutiny_role["level"] if mutiny_role else (highest.position if highest else 1),
+            "role_id": str(highest.discord_role_id) if highest else None,
+        },
+        "mutiny_role": mutiny_role,
+        "mutiny_roles": held_mutiny_roles,
         "permissions": list(data.get("permissions") or []),
     }
 

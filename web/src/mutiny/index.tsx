@@ -1,14 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Anchor, AppShell, Avatar, Badge, Box, Burger, Button, Center, Container,
-  Divider, Group, Loader, NavLink, ScrollArea, Stack, Text, Title,
+  Anchor, AppShell, Avatar, Badge, Box, Burger, Button, Center,
+  Divider, Group, Loader, NavLink, Paper, ScrollArea, Stack, Text, ThemeIcon, Title,
 } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
 import {
-  LuArrowLeft, LuLogOut, LuShieldAlert, LuShieldCheck,
+  LuArrowLeft, LuLock, LuLogOut, LuShieldAlert, LuShieldCheck,
 } from 'react-icons/lu';
 import { api } from '../api';
-import { linkHandler, navigate } from '../router';
+import { navigate } from '../router';
 import { startDiscordLogin } from '../pages/session';
 import { BRAND_GRADIENT } from '../theme';
 import { MUTINY_NAV_ITEMS, MUTINY_PATH, MutinyMe, MutinyNavItem } from './shared';
@@ -45,7 +45,7 @@ function AccessDenied({ error }: { error?: string }) {
         <Badge color="red" variant="filled" size="lg">Restricted Access</Badge>
 
         <Text c="dimmed" style={{ lineHeight: 1.6 }}>
-          {error || 'This section is strictly for authorized Mutiny staff members. Access is restricted and requires the Mutiny Staff role to be assigned by an authorized website staff member.'}
+          {error || 'This section is strictly for authorized Mutiny staff members. Access is restricted and requires a Mutiny Staff Discord role (Trial Moderator or above).'}
         </Text>
 
         <Group justify="center" gap="sm" mt="md">
@@ -63,9 +63,52 @@ function AccessDenied({ error }: { error?: string }) {
         </Group>
 
         <Text size="xs" c="dimmed" mt="xs">
-          If you believe this is an error, verify that you have logged in with the correct Discord account or ask an administrator to grant your staff rank.
+          If you were just given your staff role on Discord, click &ldquo;Authenticate with Discord&rdquo; to sync your roles immediately.
         </Text>
       </Stack>
+    </Center>
+  );
+}
+
+function RankRestrictedView({
+  item,
+  currentRankName,
+  onReturnHome,
+}: {
+  item: MutinyNavItem;
+  currentRankName: string;
+  onReturnHome: () => void;
+}) {
+  return (
+    <Center mih="65vh" p="md">
+      <Paper
+        p="xl"
+        maw={520}
+        ta="center"
+        style={{
+          borderRadius: 20,
+          background: 'rgba(20, 22, 28, 0.85)',
+          border: '1px solid rgba(248, 113, 113, 0.35)',
+        }}
+      >
+        <Stack align="center" gap="md">
+          <ThemeIcon color="red" variant="light" size={60} radius="xl">
+            <LuLock size={28} />
+          </ThemeIcon>
+          <Badge color="red" variant="light" radius="xl" size="md">
+            Requires {item.minRankLabel || 'Higher Clearance'}
+          </Badge>
+          <Title order={3} c="white">
+            {item.label} Restricted
+          </Title>
+          <Text size="sm" c="dimmed">
+            Your current synced rank is <strong>{currentRankName}</strong>. Only <strong>Senior Moderator (S-Mod) and above</strong> have clearance to access {item.label}.
+          </Text>
+          <Button radius="xl" variant="default" onClick={onReturnHome} mt="xs">
+            Back to Welcome
+          </Button>
+        </Stack>
+      </Paper>
     </Center>
   );
 }
@@ -126,10 +169,14 @@ export function MutinyStaffHub({ path }: { path: string }) {
     return <AccessDenied error={error || undefined} />;
   }
 
+  const staffLevel = me.mutiny_role?.level || 1;
+  const staffRankName = me.mutiny_role?.name || me.rank?.name || 'Trial Moderator';
+  const isCurrentTabLocked = Boolean(activeItem.minLevel && staffLevel < activeItem.minLevel);
+
   return (
     <AppShell
       header={{ height: 64 }}
-      navbar={{ width: 280, breakpoint: 'md', collapsed: { mobile: !opened } }}
+      navbar={{ width: 270, breakpoint: 'md', collapsed: { mobile: !opened } }}
       padding="md"
       styles={{
         main: {
@@ -155,7 +202,9 @@ export function MutinyStaffHub({ path }: { path: string }) {
                 <Text fw={800} size="lg" tt="uppercase" style={{ letterSpacing: '1px', color: '#fff' }}>
                   MUTINY <Text span inherit c="ember">STAFF</Text>
                 </Text>
-                <Badge color="orange" variant="light" size="xs">HUB</Badge>
+                <Badge color="orange" variant="light" size="xs" radius="xl">
+                  {me.mutiny_role?.short || 'HUB'}
+                </Badge>
               </Group>
             </Anchor>
           </Group>
@@ -171,7 +220,7 @@ export function MutinyStaffHub({ path }: { path: string }) {
               />
               <Box>
                 <Text size="xs" fw={700} truncate maw={140}>{me.discord.display_name}</Text>
-                <Text size="10px" c="dimmed">{me.rank?.name || 'Staff'}</Text>
+                <Text size="10px" c="orange.3" fw={600}>{staffRankName}</Text>
               </Box>
             </Group>
             <Button
@@ -179,6 +228,7 @@ export function MutinyStaffHub({ path }: { path: string }) {
               href="/"
               variant="default"
               size="xs"
+              radius="xl"
               leftSection={<LuArrowLeft size={14} />}
             >
               Public Site
@@ -197,22 +247,37 @@ export function MutinyStaffHub({ path }: { path: string }) {
       >
         <AppShell.Section grow component={ScrollArea}>
           <Stack gap={6} mt="xs">
-            {MUTINY_NAV_ITEMS.map(item => (
-              <NavLink
-                key={item.slug}
-                label={item.label}
-                leftSection={item.icon}
-                active={activeItem.slug === item.slug}
-                onClick={() => handleNav(item.slug)}
-                styles={{
-                  root: {
-                    borderRadius: 12,
-                    padding: '10px 14px',
-                    fontWeight: 600,
-                  },
-                }}
-              />
-            ))}
+            {MUTINY_NAV_ITEMS.map(item => {
+              const locked = Boolean(item.minLevel && staffLevel < item.minLevel);
+              return (
+                <NavLink
+                  key={item.slug}
+                  label={item.label}
+                  leftSection={item.icon}
+                  rightSection={
+                    locked ? (
+                      <Badge size="xs" color="gray" variant="outline" radius="xl" leftSection={<LuLock size={10} />}>
+                        {item.minRankLabel}
+                      </Badge>
+                    ) : item.minRankLabel ? (
+                      <Badge size="xs" color="teal" variant="light" radius="xl">
+                        {item.minRankLabel}
+                      </Badge>
+                    ) : undefined
+                  }
+                  active={activeItem.slug === item.slug}
+                  onClick={() => handleNav(item.slug)}
+                  styles={{
+                    root: {
+                      borderRadius: 12,
+                      padding: '10px 14px',
+                      fontWeight: 600,
+                      opacity: locked ? 0.65 : 1,
+                    },
+                  }}
+                />
+              );
+            })}
           </Stack>
         </AppShell.Section>
 
@@ -229,9 +294,9 @@ export function MutinyStaffHub({ path }: { path: string }) {
                   size={32}
                   radius="xl"
                 />
-                <Box maw={140}>
+                <Box maw={150}>
                   <Text size="xs" fw={600} truncate>{me.discord.display_name}</Text>
-                  <Text size="10px" c="green">● Staff Active</Text>
+                  <Text size="10px" c="green">● {staffRankName}</Text>
                 </Box>
               </Group>
               <Button
@@ -250,20 +315,30 @@ export function MutinyStaffHub({ path }: { path: string }) {
 
       {/* Main Content Area */}
       <AppShell.Main>
-        {activeItem.slug === 'welcome' && (
-          <WelcomeTab me={me} onNavigate={handleNav} />
-        )}
-        {activeItem.slug === 'details' && (
-          <DetailsTab me={me} onReload={loadData} />
-        )}
-        {activeItem.slug === 'calculator' && (
-          <PunishmentCalculatorTab />
-        )}
-        {activeItem.slug === 'rules' && (
-          <ServerRulesTab />
-        )}
-        {activeItem.isFuture && (
-          <PlaceholderTab item={activeItem} onReturnHome={() => handleNav('welcome')} />
+        {isCurrentTabLocked ? (
+          <RankRestrictedView
+            item={activeItem}
+            currentRankName={staffRankName}
+            onReturnHome={() => handleNav('welcome')}
+          />
+        ) : (
+          <>
+            {activeItem.slug === 'welcome' && (
+              <WelcomeTab me={me} onNavigate={handleNav} />
+            )}
+            {activeItem.slug === 'details' && (
+              <DetailsTab me={me} onReload={loadData} />
+            )}
+            {activeItem.slug === 'calculator' && (
+              <PunishmentCalculatorTab me={me} />
+            )}
+            {activeItem.slug === 'rules' && (
+              <ServerRulesTab />
+            )}
+            {activeItem.slug === 'training' && (
+              <PlaceholderTab item={activeItem} onReturnHome={() => handleNav('welcome')} />
+            )}
+          </>
         )}
       </AppShell.Main>
     </AppShell>

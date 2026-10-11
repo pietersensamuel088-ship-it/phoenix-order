@@ -10,6 +10,7 @@ import {
   LuShieldAlert, LuTerminal, LuUserX, LuX,
 } from 'react-icons/lu';
 import { api } from '../api';
+import { MutinyMe } from './shared';
 import {
   computeLtapJailConversion,
   generatePunishmentActionCommands,
@@ -80,7 +81,7 @@ export function validateSteamInput(raw: string): {
   };
 }
 
-export function PunishmentCalculatorTab() {
+export function PunishmentCalculatorTab({ me }: { me?: MutinyMe }) {
   const [search, setSearch] = useState('');
   const [selectedRuleId, setSelectedRuleId] = useState<string>('rdm');
   const [priorWarnings, setPriorWarnings] = useState<number>(0);
@@ -178,6 +179,9 @@ export function PunishmentCalculatorTab() {
     );
   }, [search]);
 
+  const staffCanBan = Boolean(me?.mutiny_role ? me.mutiny_role.can_ban : false);
+  const staffRankName = me?.mutiny_role?.name || me?.rank?.name || 'Trial Moderator';
+
   // Core calculation logic
   const calc = useMemo(() => {
     const effectiveStack = selectedRule.stackable ? Math.max(1, stackCount) : 1;
@@ -233,6 +237,8 @@ export function PunishmentCalculatorTab() {
       isLtap,
     });
 
+    const isServerBan = actionCommands.some(a => a.id === 'ban_reason');
+
     return {
       effectiveStack,
       clampedLevel,
@@ -242,6 +248,7 @@ export function PunishmentCalculatorTab() {
       isAutoEscalated,
       finalPunishmentText,
       requiresSlt,
+      isServerBan,
       cleanName,
       cleanSteamId,
       warnCommand,
@@ -813,6 +820,30 @@ export function PunishmentCalculatorTab() {
                     <Text size="xs" c="red.1" fw={600}>
                       SLT+ Required: {calc.finalStep.sltNote || calc.rawStep.sltNote || 'Consult SLT+'}
                     </Text>
+                  </Group>
+                </Paper>
+              )}
+
+              {/* Rank Ban Restriction Banner for T-Mod / Mod */}
+              {calc.isServerBan && !staffCanBan && (
+                <Paper
+                  p="sm"
+                  style={{
+                    borderRadius: 12,
+                    background: 'rgba(245, 158, 11, 0.16)',
+                    border: '1px solid rgba(251, 191, 36, 0.45)',
+                  }}
+                >
+                  <Group gap="xs" wrap="nowrap" align="flex-start">
+                    <LuShieldAlert size={18} color="#fbbf24" style={{ flexShrink: 0, marginTop: 2 }} />
+                    <Box>
+                      <Text size="xs" c="yellow.2" fw={700}>
+                        S-Mod+ Ban Clearance Required ({staffRankName} Cannot Ban)
+                      </Text>
+                      <Text size="xs" c="yellow.1" mt={2}>
+                        Trial Moderators &amp; Moderators cannot issue server bans. Issue the <b>!warn</b> command first, then copy the Ban Reason below and ask a <b>Senior Moderator (S-Mod)+</b> to execute the ban.
+                      </Text>
+                    </Box>
                   </Group>
                 </Paper>
               )}

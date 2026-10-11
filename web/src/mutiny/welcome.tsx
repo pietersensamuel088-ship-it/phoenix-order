@@ -3,8 +3,8 @@ import {
   Avatar, Badge, Box, Button, Card, Container, Group, Paper, SimpleGrid, Stack, Text, ThemeIcon, Title,
 } from '@mantine/core';
 import {
-  LuBookOpen, LuChevronRight, LuGamepad2, LuGavel,
-  LuShieldAlert, LuShieldCheck, LuSparkles, LuTerminal, LuUserRound,
+  LuBookOpen, LuCalculator, LuChevronRight, LuGamepad2, LuGavel,
+  LuScrollText, LuShieldAlert, LuShieldCheck, LuSparkles, LuTerminal, LuUserRound,
 } from 'react-icons/lu';
 import { MutinyMe } from './shared';
 import { BRAND_GRADIENT } from '../theme';
@@ -55,10 +55,17 @@ export function WelcomeTab({ me, onNavigate }: { me: MutinyMe; onNavigate: (slug
               <Button
                 variant="gradient"
                 gradient={BRAND_GRADIENT}
+                leftSection={<LuCalculator />}
+                onClick={() => onNavigate('calculator')}
+              >
+                Punishment Calculator
+              </Button>
+              <Button
+                variant="default"
                 leftSection={<LuUserRound />}
                 onClick={() => onNavigate('details')}
               >
-                View My Details
+                My Details
               </Button>
             </Group>
           </Group>
@@ -78,44 +85,88 @@ export function WelcomeTab({ me, onNavigate }: { me: MutinyMe; onNavigate: (slug
               The <strong>Mutiny Staff Hub</strong> is built specifically for verified Mutiny staff members to assist you in executing your administrative duties with speed, precision, and consistency.
             </Text>
             <Text c="dimmed" style={{ lineHeight: 1.7 }}>
-              This central console will provide comprehensive access to <strong>server moderation commands</strong>, standardized <strong>punishment guidelines</strong>, step-by-step <strong>disciplinary protocols</strong>, and internal staff resources.
+              Use the <strong>Punishment Calculator</strong> during sits to determine exact offence tiers, LTAP jail conversions, and <Text span ff="monospace">!warn</Text> commands, or search the full 8-section <strong>Server Rules Reference</strong> instantly.
             </Text>
           </Stack>
         </Card>
 
         {/* Feature & Pillar Grid */}
         <SimpleGrid cols={{ base: 1, md: 3 }} spacing="md">
-          <Card p="lg" radius="md">
-            <ThemeIcon color="ember" variant="light" size="xl" radius="md" mb="md">
-              <LuTerminal size={24} />
-            </ThemeIcon>
-            <Text fw={700} size="lg" mb={4}>Server Commands</Text>
-            <Text size="sm" c="dimmed">
-              Quick-reference guide for DarkRP administration, player teleports, spectate bindings, and server command syntax.
-            </Text>
-            <Badge mt="md" variant="outline" color="orange" size="xs">Module In Staging</Badge>
+          <Card p="lg" radius="md" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+            <Box>
+              <Group justify="space-between" mb="md">
+                <ThemeIcon color="ember" variant="light" size="xl" radius="md">
+                  <LuCalculator size={24} />
+                </ThemeIcon>
+                <Badge variant="filled" color="teal" size="xs">Live Module</Badge>
+              </Group>
+              <Text fw={700} size="lg" mb={4}>Punishment Calculator</Text>
+              <Text size="sm" c="dimmed">
+                Calculate the exact punishment based on active warnings, stack RDM/ARDM/RDA counts, convert LTAPs to jails, and copy <Text span ff="monospace">!warn</Text> commands.
+              </Text>
+            </Box>
+            <Button
+              mt="md"
+              variant="gradient"
+              gradient={BRAND_GRADIENT}
+              size="xs"
+              rightSection={<LuChevronRight />}
+              onClick={() => onNavigate('calculator')}
+              fullWidth
+            >
+              Open Calculator
+            </Button>
           </Card>
 
-          <Card p="lg" radius="md">
-            <ThemeIcon color="red" variant="light" size="xl" radius="md" mb="md">
-              <LuGavel size={24} />
-            </ThemeIcon>
-            <Text fw={700} size="lg" mb={4}>Punishment Guidelines</Text>
-            <Text size="sm" c="dimmed">
-              Clear, transparent offense scales covering RDM, FailRP, exploits, and verbal abuse to maintain fair disciplinary action.
-            </Text>
-            <Badge mt="md" variant="outline" color="orange" size="xs">Module In Staging</Badge>
+          <Card p="lg" radius="md" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+            <Box>
+              <Group justify="space-between" mb="md">
+                <ThemeIcon color="orange" variant="light" size="xl" radius="md">
+                  <LuScrollText size={24} />
+                </ThemeIcon>
+                <Badge variant="filled" color="teal" size="xs">Live Module</Badge>
+              </Group>
+              <Text fw={700} size="lg" mb={4}>Server Rules Reference</Text>
+              <Text size="sm" c="dimmed">
+                Complete searchable Mutiny Server Rules across all 8 sections, including Building, Roleplay, Purge, Job, and Custom Class rules.
+              </Text>
+            </Box>
+            <Button
+              mt="md"
+              variant="default"
+              size="xs"
+              rightSection={<LuChevronRight />}
+              onClick={() => onNavigate('rules')}
+              fullWidth
+            >
+              Browse Server Rules
+            </Button>
           </Card>
 
-          <Card p="lg" radius="md">
-            <ThemeIcon color="blue" variant="light" size="xl" radius="md" mb="md">
-              <LuBookOpen size={24} />
-            </ThemeIcon>
-            <Text fw={700} size="lg" mb={4}>Staff Handbook & Training</Text>
-            <Text size="sm" c="dimmed">
-              Operational standard operating procedures (SOP), handling tickets objectively, gathering evidence, and escalating reports.
-            </Text>
-            <Badge mt="md" variant="outline" color="orange" size="xs">Module In Staging</Badge>
+          <Card p="lg" radius="md" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+            <Box>
+              <Group justify="space-between" mb="md">
+                <ThemeIcon color="blue" variant="light" size="xl" radius="md">
+                  <LuBookOpen size={24} />
+                </ThemeIcon>
+                <Badge variant="outline" color="orange" size="xs">Module In Staging</Badge>
+              </Group>
+              <Text fw={700} size="lg" mb={4}>Staff Handbook &amp; Commands</Text>
+              <Text size="sm" c="dimmed">
+                Operational standard operating procedures (SOP), in-game command syntax, ticket handling, and escalating reports.
+              </Text>
+            </Box>
+            <Button
+              mt="md"
+              variant="subtle"
+              color="gray"
+              size="xs"
+              rightSection={<LuChevronRight />}
+              onClick={() => onNavigate('commands')}
+              fullWidth
+            >
+              View Upcoming Modules
+            </Button>
           </Card>
         </SimpleGrid>
 

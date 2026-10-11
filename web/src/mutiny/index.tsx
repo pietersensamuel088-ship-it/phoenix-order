@@ -14,6 +14,8 @@ import { BRAND_GRADIENT } from '../theme';
 import { MUTINY_NAV_ITEMS, MUTINY_PATH, MutinyMe, MutinyNavItem } from './shared';
 import { WelcomeTab } from './welcome';
 import { DetailsTab } from './details';
+import { PunishmentCalculatorTab } from './punishment-calculator';
+import { ServerRulesTab } from './server-rules';
 import { PlaceholderTab } from './placeholder';
 
 function AccessDenied({ error }: { error?: string }) {
@@ -295,6 +297,12 @@ export function MutinyStaffHub({ path }: { path: string }) {
         )}
         {activeItem.slug === 'details' && (
           <DetailsTab me={me} onReload={loadData} />
+        )}
+        {activeItem.slug === 'calculator' && (
+          <PunishmentCalculatorTab />
+        )}
+        {activeItem.slug === 'rules' && (
+          <ServerRulesTab />
         )}
         {activeItem.isFuture && (
           <PlaceholderTab item={activeItem} onReturnHome={() => handleNav('welcome')} />

@@ -1,7 +1,7 @@
 import React from 'react';
 import {
-  LuBookOpen, LuGamepad2, LuGavel, LuGraduationCap, LuLayoutDashboard,
-  LuTerminal, LuUserRound, LuWrench,
+  LuBookOpen, LuCalculator, LuGamepad2, LuGavel, LuGraduationCap, LuLayoutDashboard,
+  LuScrollText, LuTerminal, LuUserRound, LuWrench,
 } from 'react-icons/lu';
 import { Row } from '../api';
 
@@ -45,13 +45,13 @@ export interface MutinyNavItem {
 }
 
 export const MUTINY_NAV_ITEMS: MutinyNavItem[] = [
-  // Version 1 Live Tabs
+  // Core Dashboard Tabs
   {
     slug: 'welcome',
     label: 'Welcome',
     icon: <LuLayoutDashboard />,
     category: 'core',
-    description: 'Staff Hub overview, operational status, and guidelines.',
+    description: 'Staff Hub overview, operational status, and quick links.',
   },
   {
     slug: 'details',
@@ -61,7 +61,21 @@ export const MUTINY_NAV_ITEMS: MutinyNavItem[] = [
     description: 'Your verified Discord and Steam profile details.',
   },
 
-  // Future Expansion Sections (Ready for expansion)
+  // Live Operations & Reference Tools
+  {
+    slug: 'calculator',
+    label: 'Punishment Calculator',
+    icon: <LuCalculator />,
+    category: 'operations',
+    description: 'Interactive offence calculator, LTAP converter, stacking engine, and !warn generator.',
+  },
+  {
+    slug: 'rules',
+    label: 'Server Rules',
+    icon: <LuScrollText />,
+    category: 'operations',
+    description: 'Official 8-section Mutiny Server Rules & Guidelines reference with instant search.',
+  },
   {
     slug: 'commands',
     label: 'Server Commands',
@@ -71,13 +85,15 @@ export const MUTINY_NAV_ITEMS: MutinyNavItem[] = [
     isFuture: true,
   },
   {
-    slug: 'guidelines',
-    label: 'Punishment Guidelines',
-    icon: <LuGavel />,
+    slug: 'tools',
+    label: 'Moderation Tools',
+    icon: <LuWrench />,
     category: 'operations',
-    description: 'Standard ban lengths, warning protocols, and offense tiers.',
+    description: 'Live moderation tools, player lookup, and evidence logs.',
     isFuture: true,
   },
+
+  // Staff Resources
   {
     slug: 'handbook',
     label: 'Staff Handbook',
@@ -92,14 +108,6 @@ export const MUTINY_NAV_ITEMS: MutinyNavItem[] = [
     icon: <LuGraduationCap />,
     category: 'resources',
     description: 'Staff onboarding walkthroughs, situational guides, and FAQs.',
-    isFuture: true,
-  },
-  {
-    slug: 'tools',
-    label: 'Moderation Tools',
-    icon: <LuWrench />,
-    category: 'operations',
-    description: 'Live moderation tools, player lookup, and evidence logs.',
     isFuture: true,
   },
 ];

@@ -11,7 +11,9 @@ import { api } from '../../lib/api';
 import { navigate } from '../../app/router';
 import { startDiscordLogin } from '../../lib/session';
 import { BRAND_GRADIENT } from '../../app/theme';
-import { MUTINY_NAV_ITEMS, MUTINY_PATH, MutinyMe, MutinyNavItem } from '../../components/mutiny/shared';
+import {
+  logMutinyCommandCopy, logMutinyStaffEntry, MUTINY_NAV_ITEMS, MUTINY_PATH, MutinyMe, MutinyNavItem,
+} from '../../components/mutiny/shared';
 import { WelcomeTab } from '../../components/mutiny/welcome';
 import { SitCreditsTab } from '../../components/mutiny/sit-credits';
 import { DetailsTab } from '../../components/mutiny/details';
@@ -124,6 +126,7 @@ export function MutinyStaffHub({ path }: { path: string }) {
       .then(res => {
         setMe(res);
         setError(null);
+        logMutinyStaffEntry(location.pathname);
       })
       .catch(e => {
         setError(e.message || 'Access denied');
@@ -303,7 +306,21 @@ export function MutinyStaffHub({ path }: { path: string }) {
       </AppShell.Navbar>
 
       {/* Main Content Area */}
-      <AppShell.Main>
+      <AppShell.Main
+        onCopy={e => {
+          let copiedText = window.getSelection()?.toString().trim() || '';
+          if (!copiedText && e.target instanceof HTMLInputElement) {
+            const start = e.target.selectionStart ?? 0;
+            const end = e.target.selectionEnd ?? 0;
+            copiedText = e.target.value.slice(start, end).trim() || e.target.value.trim();
+          }
+          if (copiedText) {
+            logMutinyCommandCopy(copiedText, `Manual Copy (${activeItem.label})`, {
+              page: location.pathname,
+            });
+          }
+        }}
+      >
         {isCurrentTabLocked ? (
           <RankRestrictedView
             item={activeItem}

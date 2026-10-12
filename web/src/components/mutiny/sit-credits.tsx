@@ -9,7 +9,7 @@ import {
 } from 'react-icons/lu';
 import { api } from '../../lib/api';
 import { BRAND_GRADIENT } from '../../app/theme';
-import { MutinyMe } from './shared';
+import { logMutinyCommandCopy, MutinyMe } from './shared';
 import { TrayStatus } from '../alerts/tray-status';
 import { TrayTokenCard } from '../alerts/setup-cards';
 import { canWatchFiles, pickConsoleLog, stopWatching, useAlerts } from '../alerts/store';
@@ -587,7 +587,12 @@ export function SitCreditsTab({ me }: { me: MutinyMe }) {
                           color={copied ? 'teal' : 'orange'}
                           variant={copied ? 'filled' : 'light'}
                           leftSection={copied ? <LuCheck size={13} /> : <LuCopy size={13} />}
-                          onClick={copy}
+                          onClick={() => {
+                            copy();
+                            logMutinyCommandCopy(sitBindCommand, 'Sit Counter Console Bind', {
+                              page: '/mutiny/sits',
+                            });
+                          }}
                         >
                           {copied ? 'Copied' : 'Copy'}
                         </Button>

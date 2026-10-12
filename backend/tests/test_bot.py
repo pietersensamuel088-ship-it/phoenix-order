@@ -72,6 +72,8 @@ async def test_events_from_the_main_server_are_synced(recorder, monkeypatch):
 
 
 @pytest.mark.parametrize("action,channel", [
+    ("mutiny_staff_entry", "mutiny_staff_login_channel_id"),
+    ("mutiny_command_copied", "mutiny_command_copy_channel_id"),
     ("staff_login", "member_login_log_channel_id"),
     ("member_loa_request", "member_login_log_channel_id"),
     ("ticket_reply", "ticket_log_channel_id"),

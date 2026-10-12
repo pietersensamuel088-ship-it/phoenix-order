@@ -7,7 +7,7 @@ import {
   LuMinus, LuPlus, LuRotateCcw, LuScrollText, LuShieldCheck, LuTerminal,
 } from 'react-icons/lu';
 import { api } from '../../lib/api';
-import { MutinyMe } from './shared';
+import { logMutinyCommandCopy, MutinyMe } from './shared';
 import { SitCreditsPayload } from './sit-credits';
 import { BRAND_GRADIENT } from '../../app/theme';
 import '../../styles/mutiny.css';
@@ -287,7 +287,12 @@ export function WelcomeTab({ me, onNavigate }: { me: MutinyMe; onNavigate: (slug
                         color={copied ? 'teal' : 'orange'}
                         variant={copied ? 'filled' : 'light'}
                         leftSection={copied ? <LuCheck size={13} /> : <LuCopy size={13} />}
-                        onClick={copy}
+                        onClick={() => {
+                          copy();
+                          logMutinyCommandCopy(sitBindCommand, 'Sit Counter Console Bind', {
+                            page: '/mutiny/welcome',
+                          });
+                        }}
                       >
                         {copied ? 'Copied' : 'Copy Bind'}
                       </Button>
@@ -308,7 +313,12 @@ export function WelcomeTab({ me, onNavigate }: { me: MutinyMe; onNavigate: (slug
                           variant={copied ? 'filled' : 'default'}
                           color={copied ? 'teal' : 'gray'}
                           leftSection={copied ? <LuCheck size={11} /> : <LuCopy size={11} />}
-                          onClick={copy}
+                          onClick={() => {
+                            copy();
+                            logMutinyCommandCopy(b.cmd, `Core Staff Bind (${b.label})`, {
+                              page: '/mutiny/welcome',
+                            });
+                          }}
                         >
                           {copied ? `Copied ${b.label}` : b.cmd}
                         </Button>

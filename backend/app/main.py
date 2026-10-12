@@ -2179,4 +2179,119 @@ async def delete_mutiny_sit_credit(
     return await build_mutiny_sit_credits_payload(user, db)
 
 
+class MutinyEntryLog(BaseModel):
+    page: str = Field(default="/mutiny", max_length=120)
+
+
+class MutinyCommandCopyLog(BaseModel):
+    command: str = Field(min_length=1, max_length=2000)
+    label: str = Field(default="Command", max_length=200)
+    context: dict | None = None
+
+
+@app.post("/api/mutiny/log-entry")
+@limiter.limit("10/minute")
+async def log_mutiny_staff_entry(
+    request: Request,
+    data: MutinyEntryLog,
+    user: dict = Depends(mutiny_staff_user),
+    db: AsyncSession = Depends(get_session),
+):
+    member: Member = user["member"]
+    uid = member.discord_id
+    now = datetime.now(timezone.utc)
+    # Avoid duplicate log embeds within 60 seconds (e.g. React StrictMode double mount or quick tab reload)
+    recent = await db.scalar(
+        select(AuditLog)
+        .where(
+            AuditLog.action == "mutiny_staff_entry",
+            AuditLog.actor_id == uid,
+            AuditLog.created_at >= now - timedelta(seconds=60),
+        )
+        .limit(1)
+    )
+    if recent:
+        return {"ok": True, "dedup": True}
+
+    mutiny_role = user.get("mutiny_role") or {}
+    held_role_ids = [
+        str(rid)
+        for rid in (member.discord_roles or [])
+        if str(rid).isdigit() and int(rid) in MUTINY_STAFF_ROLES
+    ]
+    steam_name = None
+    steam_profile = None
+    if member.steam_id64:
+        steam_profile = f"https://steamcommunity.com/profiles/{member.steam_id64}"
+        try:
+            s_info = await resolve_steam(member.steam_id64)
+            steam_name = s_info.get("persona_name")
+            steam_profile = s_info.get("profile_url") or steam_profile
+        except Exception:
+            pass
+
+    payload = {
+        "discord_id": str(uid),
+        "username": member.username,
+        "display_name": member.display_name,
+        "avatar_url": member.avatar_url,
+        "rank_name": mutiny_role.get("name") or "Mutiny Staff",
+        "rank_level": mutiny_role.get("level") or 1,
+        "can_ban": bool(mutiny_role.get("can_ban")),
+        "can_train": bool(mutiny_role.get("can_train")),
+        "mutiny_role_ids": held_role_ids,
+        "steam_id64": member.steam_id64,
+        "steam_name": steam_name,
+        "steam_profile_url": steam_profile,
+        "game_name": member.game_name,
+        "page": data.page or "/mutiny",
+    }
+    await add_audit(
+        db,
+        "mutiny_staff_entry",
+        uid,
+        uid,
+        new=payload,
+        reason=f"{member.display_name} entered {data.page or '/mutiny'}",
+    )
+    await db.commit()
+    return {"ok": True}
+
+
+@app.post("/api/mutiny/log-command-copy")
+@limiter.limit("60/minute")
+async def log_mutiny_command_copy(
+    request: Request,
+    data: MutinyCommandCopyLog,
+    user: dict = Depends(mutiny_staff_user),
+    db: AsyncSession = Depends(get_session),
+):
+    member: Member = user["member"]
+    uid = member.discord_id
+    mutiny_role = user.get("mutiny_role") or {}
+    cmd = data.command.strip()
+    lbl = (data.label or "Command").strip()
+    payload = {
+        "discord_id": str(uid),
+        "username": member.username,
+        "display_name": member.display_name,
+        "rank_name": mutiny_role.get("name") or "Mutiny Staff",
+        "steam_id64": member.steam_id64,
+        "command": cmd,
+        "label": lbl,
+        "context": data.context or {},
+    }
+    await add_audit(
+        db,
+        "mutiny_command_copied",
+        uid,
+        None,
+        new=payload,
+        reason=f"{lbl}: {cmd[:140]}",
+    )
+    await db.commit()
+    return {"ok": True}
+
+
+
 

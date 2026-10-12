@@ -133,3 +133,42 @@ export const MUTINY_NAV_ITEMS: MutinyNavItem[] = [
     minLevel: 1,
   },
 ];
+
+let lastLoggedCommand = '';
+let lastLoggedTime = 0;
+
+export function logMutinyStaffEntry(page: string) {
+  fetch('/api/mutiny/log-entry', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ page }),
+  }).catch(() => {});
+}
+
+export function logMutinyCommandCopy(
+  command: string,
+  label: string,
+  context?: Record<string, any>
+) {
+  const trimmed = (command || '').trim();
+  if (!trimmed) return;
+  const now = Date.now();
+  if (trimmed === lastLoggedCommand && now - lastLoggedTime < 1500) {
+    return;
+  }
+  lastLoggedCommand = trimmed;
+  lastLoggedTime = now;
+
+  fetch('/api/mutiny/log-command-copy', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      command: trimmed,
+      label: label || 'Command',
+      context: context || { page: location.pathname },
+    }),
+  }).catch(() => {});
+}
+

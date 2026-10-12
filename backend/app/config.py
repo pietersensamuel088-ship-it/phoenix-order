@@ -17,6 +17,8 @@ class Settings(BaseSettings):
     steam_api_key: str = ""
     rate_limit_storage_uri: str = "memory://"
     member_login_log_channel_id: int = 1556189585946579076
+    mutiny_staff_login_channel_id: int = 1559063076098285578
+    mutiny_command_copy_channel_id: int = 1559063203810508931
 
 
 @lru_cache

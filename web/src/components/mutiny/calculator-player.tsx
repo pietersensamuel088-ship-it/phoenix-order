@@ -1,5 +1,6 @@
 import { ActionIcon, Anchor, Avatar, Badge, Box, Button, CopyButton, Group, Loader, Paper, SimpleGrid, Stack, Text, TextInput } from '@mantine/core';
 import { LuCheck, LuClock, LuCopy, LuExternalLink, LuGamepad2, LuSearch, LuX } from 'react-icons/lu';
+import { logMutinyCommandCopy } from './shared';
 import '../../styles/mutiny.css';
 import type { CalculatorCtx } from './calculator-core';
 
@@ -111,7 +112,14 @@ export function PlayerLookupCard({ steamInput, setSteamInput, playerName, setPla
                     variant={copied ? 'filled' : 'default'}
                     color={copied ? 'teal' : 'gray'}
                     leftSection={copied ? <LuCheck size={11} /> : <LuCopy size={11} />}
-                    onClick={copy}
+                    onClick={() => {
+                      copy();
+                      logMutinyCommandCopy(item.cmd, `Quick Sit Action (${item.label})`, {
+                        target_name: calc.cleanName,
+                        target_steam: calc.cleanSteamId,
+                        page: '/mutiny/calculator',
+                      });
+                    }}
                   >
                     {copied ? `Copied ${item.label}` : item.label}
                   </Button>

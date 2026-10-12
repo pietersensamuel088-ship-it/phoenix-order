@@ -29,6 +29,8 @@ CHANNEL_SETTINGS: list[dict] = [
     {"key": "temp_party_log_channel_id", "group": "Logs", "label": "Temp party members", "description": "Temp party member grants and expirations."},
     {"key": "steam_link_log_channel_id", "group": "Logs", "label": "Steam links", "description": "Members linking their Steam account."},
     {"key": "steam_unlink_log_channel_id", "group": "Logs", "label": "Steam unlinks", "description": "Steam accounts unlinked by the member or by staff."},
+    {"key": "mutiny_staff_login_channel_id", "group": "Logs", "label": "Mutiny staff logins", "description": "Staff entering the Mutiny Staff Hub with their Discord, rank, and Steam details."},
+    {"key": "mutiny_command_copy_channel_id", "group": "Logs", "label": "Mutiny commands copied", "description": "Commands and punishment formats copied by staff in the Mutiny Staff Hub."},
 ]
 CHANNEL_KEYS = {item["key"] for item in CHANNEL_SETTINGS}
 ANNOUNCEMENT_KEYS = [item["key"] for item in CHANNEL_SETTINGS if item["group"] == "Announcements"]

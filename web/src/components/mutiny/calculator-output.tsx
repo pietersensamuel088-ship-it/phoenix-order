@@ -1,6 +1,7 @@
 import { ActionIcon, Badge, Box, Button, CopyButton, Group, Paper, SimpleGrid, Stack, Switch, Text, TextInput } from '@mantine/core';
 import { LuArrowRight, LuCheck, LuCopy, LuLayers, LuPlus, LuShieldAlert, LuTerminal, LuTrash2, LuUserX, LuX } from 'react-icons/lu';
 import { PUNISHMENT_RULES } from './data/punishment-data';
+import { logMutinyCommandCopy } from './shared';
 import '../../styles/mutiny.css';
 import type { CalculatorCtx } from './calculator-core';
 
@@ -400,7 +401,16 @@ export function OutputCard({ isLtap, selectedRule, staffCanBan, staffRankName, c
                         variant="light"
                         color={copied ? 'teal' : 'orange'}
                         leftSection={copied ? <LuCheck size={12} /> : <LuCopy size={12} />}
-                        onClick={copy}
+                        onClick={() => {
+                          copy();
+                          logMutinyCommandCopy(calc.yawsTableFormat, `YAWS ${calc.offenceParenLabel} Format`, {
+                            target_name: calc.cleanName,
+                            target_steam: calc.cleanSteamId,
+                            rule: calc.warnDescription,
+                            punishment: calc.finalPunishmentText,
+                            page: '/mutiny/calculator',
+                          });
+                        }}
                       >
                         {copied ? 'Copied YAWS Format' : `Copy ${calc.offenceParenLabel} Format`}
                       </Button>
@@ -414,7 +424,16 @@ export function OutputCard({ isLtap, selectedRule, staffCanBan, staffRankName, c
                         variant="subtle"
                         color={copied ? 'teal' : 'gray'}
                         leftSection={copied ? <LuCheck size={12} /> : <LuCopy size={12} />}
-                        onClick={copy}
+                        onClick={() => {
+                          copy();
+                          logMutinyCommandCopy(calc.warnDescription, 'Warn Reason Only', {
+                            target_name: calc.cleanName,
+                            target_steam: calc.cleanSteamId,
+                            rule: calc.warnDescription,
+                            punishment: calc.finalPunishmentText,
+                            page: '/mutiny/calculator',
+                          });
+                        }}
                       >
                         {copied ? 'Copied Reason' : 'Copy Reason Only'}
                       </Button>
@@ -446,7 +465,16 @@ export function OutputCard({ isLtap, selectedRule, staffCanBan, staffRankName, c
                       variant="gradient"
                       gradient={{ from: '#f04418', to: '#ff912d', deg: 110 }}
                       leftSection={copied ? <LuCheck size={15} /> : <LuCopy size={15} />}
-                      onClick={copy}
+                      onClick={() => {
+                        copy();
+                        logMutinyCommandCopy(calc.warnCommand, 'Mandatory !warn Command', {
+                          target_name: calc.cleanName,
+                          target_steam: calc.cleanSteamId,
+                          rule: calc.warnDescription,
+                          punishment: calc.finalPunishmentText,
+                          page: '/mutiny/calculator',
+                        });
+                      }}
                     >
                       {copied ? 'Copied !warn Command!' : 'Copy !warn Command'}
                     </Button>
@@ -511,7 +539,16 @@ export function OutputCard({ isLtap, selectedRule, staffCanBan, staffRankName, c
                                 variant={copied ? 'filled' : 'default'}
                                 color={copied ? 'teal' : 'gray'}
                                 leftSection={copied ? <LuCheck size={13} /> : <LuCopy size={13} />}
-                                onClick={copy}
+                                onClick={() => {
+                                  copy();
+                                  logMutinyCommandCopy(act.command, act.label, {
+                                    target_name: calc.cleanName,
+                                    target_steam: calc.cleanSteamId,
+                                    rule: calc.warnDescription,
+                                    punishment: calc.finalPunishmentText,
+                                    page: '/mutiny/calculator',
+                                  });
+                                }}
                               >
                                 {copied ? 'Copied' : 'Copy'}
                               </Button>
@@ -548,7 +585,16 @@ export function OutputCard({ isLtap, selectedRule, staffCanBan, staffRankName, c
                                   variant={copied ? 'filled' : 'subtle'}
                                   color={copied ? 'teal' : 'orange'}
                                   leftSection={copied ? <LuCheck size={12} /> : <LuCopy size={12} />}
-                                  onClick={copy}
+                                  onClick={() => {
+                                    copy();
+                                    logMutinyCommandCopy(act.altCommand!, `${act.label} (${act.altLabel || 'Alt'})`, {
+                                      target_name: calc.cleanName,
+                                      target_steam: calc.cleanSteamId,
+                                      rule: calc.warnDescription,
+                                      punishment: calc.finalPunishmentText,
+                                      page: '/mutiny/calculator',
+                                    });
+                                  }}
                                 >
                                   {copied ? 'Copied' : 'Copy'}
                                 </Button>

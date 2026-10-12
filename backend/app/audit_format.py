@@ -31,6 +31,8 @@ ACTIONS: dict[str, tuple[str, str, str]] = {
     "member_kicked": ("🥾", "Member kicked", "member"),
     "staff_login": ("🔐", "Staff signed in to the Command Center", "member"),
     "member_login": ("🔑", "Member signed in to the Member Panel", "member"),
+    "mutiny_staff_entry": ("🛡️", "Staff entered the Mutiny Staff Hub", "member"),
+    "mutiny_command_copied": ("📋", "Mutiny staff command copied", "system"),
     "ticket_created": ("🎫", "New ticket", "ticket"),
     "ticket_reply": ("💬", "Ticket reply", "ticket"),
     "ticket_status_changed": ("📌", "Ticket status changed", "ticket"),

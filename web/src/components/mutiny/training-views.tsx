@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Badge, Box, Button, Checkbox, Code, CopyButton, Group, Paper, SimpleGrid, Stack, Text, TextInput, Title } from '@mantine/core';
 import { LuCheck, LuClipboardCheck, LuCopy, LuExternalLink, LuLightbulb, LuMonitor, LuSearch, LuShieldAlert } from 'react-icons/lu';
 import { InterviewSheet, TrainingChecklistItem, TrainingSection } from './data/training-data';
+import { logMutinyCommandCopy } from './shared';
 import '../../styles/mutiny.css';
 
 function ChecklistRow({
@@ -87,7 +88,12 @@ function ChecklistRow({
                   variant={copied ? 'filled' : 'light'}
                   color={copied ? 'teal' : 'orange'}
                   leftSection={copied ? <LuCheck size={12} /> : <LuCopy size={12} />}
-                  onClick={copy}
+                  onClick={() => {
+                    copy();
+                    logMutinyCommandCopy(item.copyText!, item.copyLabel || item.title, {
+                      page: '/mutiny/training',
+                    });
+                  }}
                 >
                   {copied ? 'Copied' : item.copyLabel || 'Copy'}
                 </Button>
@@ -298,7 +304,12 @@ export function SectionDetailView({
                         color={copied ? 'teal' : 'orange'}
                         variant={copied ? 'filled' : 'light'}
                         leftSection={copied ? <LuCheck size={12} /> : <LuCopy size={12} />}
-                        onClick={copy}
+                        onClick={() => {
+                          copy();
+                          logMutinyCommandCopy(snip.value, `Training Snippet (${snip.label})`, {
+                            page: '/mutiny/training',
+                          });
+                        }}
                       >
                         {copied ? 'Copied!' : 'Copy'}
                       </Button>

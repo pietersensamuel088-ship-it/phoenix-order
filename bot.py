@@ -73,6 +73,8 @@ class BotConfig:
     base_change_log_channel_id: int
     purge_log_channel_id: int
     member_login_log_channel_id: int
+    mutiny_staff_login_channel_id: int
+    mutiny_command_copy_channel_id: int
     ticket_log_channel_id: int
     steam_link_log_channel_id: int
     steam_unlink_log_channel_id: int
@@ -111,6 +113,8 @@ config = BotConfig(
     base_change_log_channel_id=optional_int_env("BASE_CHANGE_LOG_CHANNEL_ID") or 1555974339675947170,
     purge_log_channel_id=optional_int_env("PURGE_LOG_CHANNEL_ID") or 1555974711446609990,
     member_login_log_channel_id=optional_int_env("MEMBER_LOGIN_LOG_CHANNEL_ID") or 1556189585946579076,
+    mutiny_staff_login_channel_id=optional_int_env("MUTINY_STAFF_LOGIN_CHANNEL_ID") or 1559063076098285578,
+    mutiny_command_copy_channel_id=optional_int_env("MUTINY_COMMAND_COPY_CHANNEL_ID") or 1559063203810508931,
     ticket_log_channel_id=optional_int_env("TICKET_LOG_CHANNEL_ID") or 1556245223083090071,
     steam_link_log_channel_id=optional_int_env("STEAM_LINK_LOG_CHANNEL_ID") or 1556268404069892216,
     steam_unlink_log_channel_id=optional_int_env("STEAM_UNLINK_LOG_CHANNEL_ID") or 1556268762431229993,
@@ -1133,6 +1137,10 @@ async def audit_member_label(guild: discord.Guild, member_id: int | None) -> str
 
 
 def audit_channel_for(action: str) -> int:
+    if action == "mutiny_staff_entry":
+        return config.mutiny_staff_login_channel_id
+    if action == "mutiny_command_copied":
+        return config.mutiny_command_copy_channel_id
     if action in {"staff_login", "member_login", "member_loa_request"}:
         return config.member_login_log_channel_id
     if action.startswith("ticket_"):
@@ -1242,6 +1250,105 @@ async def steam_log_embed(guild: discord.Guild, event: dict) -> discord.Embed:
     return embed
 
 
+async def mutiny_entry_embed(guild: discord.Guild, event: dict) -> discord.Embed:
+    """Detailed log card posted to channel 1559063076098285578 whenever someone enters the Mutiny Staff Hub."""
+    info = event["new"] or {}
+    discord_id = info.get("discord_id") or event.get("actor_id")
+    display_name = info.get("display_name") or "Unknown"
+    username = info.get("username") or "unknown"
+    rank_name = info.get("rank_name") or "Mutiny Staff"
+    rank_level = info.get("rank_level") or 1
+    can_ban = "Yes" if info.get("can_ban") else "No"
+    can_train = "Yes" if info.get("can_train") else "No"
+    role_ids = info.get("mutiny_role_ids") or []
+    role_mentions = " ".join(f"<@&{rid}>" for rid in role_ids if str(rid).isdigit()) or "None"
+    steam_id64 = info.get("steam_id64")
+    steam_name = info.get("steam_name")
+    steam_profile = info.get("steam_profile_url") or (f"https://steamcommunity.com/profiles/{steam_id64}" if steam_id64 else None)
+    game_name = info.get("game_name")
+    page = info.get("page") or "/mutiny"
+
+    embed = discord.Embed(
+        title="🛡️ Mutiny Staff Hub — Staff Member Entered",
+        description=f"<@{discord_id}> accessed **`{page}`**",
+        color=PHOENIX_COLOR,
+        timestamp=datetime.now(timezone.utc),
+    )
+    embed.add_field(
+        name="👤 Discord Identity",
+        value=f"<@{discord_id}>\n**Name:** `{display_name}` (`@{username}`)\n**Discord ID:** `{discord_id}`",
+        inline=True,
+    )
+    embed.add_field(
+        name="🎖️ Synced Staff Rank",
+        value=f"**{rank_name}** (Level {rank_level})\n**Can Ban:** `{can_ban}` · **Can Train:** `{can_train}`",
+        inline=True,
+    )
+    embed.add_field(
+        name="🎭 Synced Mutiny Roles",
+        value=role_mentions[:1024],
+        inline=False,
+    )
+    if steam_id64:
+        steam_lines = f"**SteamID64:** `{steam_id64}`"
+        if steam_name:
+            steam_lines += f"\n**Steam Name:** `{steam_name}`"
+        if steam_profile:
+            steam_lines += f"\n[Open Steam Profile]({steam_profile})"
+        embed.add_field(name="🎮 Linked Steam Account", value=steam_lines, inline=True)
+    else:
+        embed.add_field(name="🎮 Linked Steam Account", value="Not linked", inline=True)
+
+    if game_name:
+        embed.add_field(name="🕹️ In-Game Name", value=f"`{game_name}`", inline=True)
+
+    if info.get("avatar_url"):
+        embed.set_thumbnail(url=info["avatar_url"])
+    embed.set_footer(text=f"Audit ID: {event['reference']}")
+    return embed
+
+
+async def mutiny_command_copy_embed(guild: discord.Guild, event: dict) -> discord.Embed:
+    """Detailed log card posted to channel 1559063203810508931 whenever a staff member copies a command in the Mutiny Staff Hub."""
+    info = event["new"] or {}
+    discord_id = info.get("discord_id") or event.get("actor_id")
+    display_name = info.get("display_name") or "Unknown"
+    rank_name = info.get("rank_name") or "Mutiny Staff"
+    steam_id64 = info.get("steam_id64")
+    cmd = (info.get("command") or "").strip()
+    label_text = (info.get("label") or "Command").strip()
+    ctx = info.get("context") or {}
+
+    embed = discord.Embed(
+        title=f"📋 Mutiny Command Copied — {label_text[:180]}",
+        description=f"```\n{cmd[:1800]}\n```" if cmd else "*Empty command*",
+        color=discord.Color.orange(),
+        timestamp=datetime.now(timezone.utc),
+    )
+    staff_val = f"<@{discord_id}>\n`{display_name}` · **{rank_name}**\nDiscord ID: `{discord_id}`"
+    if steam_id64:
+        staff_val += f"\nSteamID64: `{steam_id64}`"
+    embed.add_field(name="🛡️ Copied By", value=staff_val, inline=True)
+
+    if isinstance(ctx, dict) and ctx:
+        ctx_lines = []
+        if ctx.get("target_name"):
+            ctx_lines.append(f"**Target Player:** `{ctx['target_name']}`")
+        if ctx.get("target_steam"):
+            ctx_lines.append(f"**Target SteamID:** `{ctx['target_steam']}`")
+        if ctx.get("rule"):
+            ctx_lines.append(f"**Rule / Offence:** `{ctx['rule']}`")
+        if ctx.get("punishment"):
+            ctx_lines.append(f"**Punishment:** `{ctx['punishment']}`")
+        if ctx.get("page"):
+            ctx_lines.append(f"**Tab:** `{ctx['page']}`")
+        if ctx_lines:
+            embed.add_field(name="🎯 Context", value="\n".join(ctx_lines)[:1024], inline=True)
+
+    embed.set_footer(text=f"Audit ID: {event['reference']}")
+    return embed
+
+
 async def dm_steam_linked(guild: discord.Guild, event: dict) -> None:
     """Confirm the link to the member by DM; closed DMs are fine."""
     new = event["new"] or {}
@@ -1267,6 +1374,14 @@ async def deliver_audit_logs() -> None:
         try:
             channel_id = audit_channel_for(event["action"])
             channel = await get_messageable_channel(guild, channel_id)
+            if event["action"] == "mutiny_staff_entry":
+                message = await channel.send(embed=await mutiny_entry_embed(guild, event))
+                await bot_sync.finish_audit(event["id"], message.id)
+                continue
+            if event["action"] == "mutiny_command_copied":
+                message = await channel.send(embed=await mutiny_command_copy_embed(guild, event))
+                await bot_sync.finish_audit(event["id"], message.id)
+                continue
             if event["action"] == "ticket_created":
                 message = await channel.send(embed=await ticket_created_embed(guild, event))
                 await bot_sync.finish_audit(event["id"], message.id)

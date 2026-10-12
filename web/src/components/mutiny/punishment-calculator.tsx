@@ -4,7 +4,7 @@ import { LuRotateCcw } from 'react-icons/lu';
 import { api } from '../../lib/api';
 import { MutinyMe } from './shared';
 import { PUNISHMENT_RULES, PunishmentRule } from './data/punishment-data';
-import { CalculatorCtx, computeCalculation } from './calculator-core';
+import { CalculatorCtx, computeCalculation, QueuedOffence } from './calculator-core';
 import { OffencePicker, PlayerLookupCard } from './calculator-player';
 import { OffenceCard, OutputCard } from './calculator-output';
 import { LadderStrip, ReferenceCard } from './calculator-reference';
@@ -17,6 +17,7 @@ export function PunishmentCalculatorTab({ me }: { me?: MutinyMe }) {
   const [priorWarnings, setPriorWarnings] = useState<number>(0);
   const [stackCount, setStackCount] = useState<number>(1);
   const [isLtap, setIsLtap] = useState<boolean>(false);
+  const [queuedOffences, setQueuedOffences] = useState<QueuedOffence[]>([]);
 
   // Target Player Steam Lookup & In-Game Name State
   const [steamInput, setSteamInput] = useState<string>('');
@@ -81,17 +82,65 @@ export function PunishmentCalculatorTab({ me }: { me?: MutinyMe }) {
     [selectedRuleId]
   );
 
+  // Keep queued item in sync when editing a rule that is already locked in the queue
+  useEffect(() => {
+    setQueuedOffences(prev => {
+      if (!prev.some(q => q.rule.id === selectedRule.id)) return prev;
+      return prev.map(q =>
+        q.rule.id === selectedRule.id
+          ? { rule: selectedRule, priorWarnings, stackCount: selectedRule.stackable ? stackCount : 1 }
+          : q
+      );
+    });
+  }, [selectedRule, priorWarnings, stackCount]);
+
   const handleSelectRule = (rule: PunishmentRule) => {
     setSelectedRuleId(rule.id);
-    if (!rule.stackable) {
+    const existing = queuedOffences.find(q => q.rule.id === rule.id);
+    if (existing) {
+      setPriorWarnings(existing.priorWarnings);
+      setStackCount(rule.stackable ? existing.stackCount : 1);
+    } else if (queuedOffences.length > 0) {
+      setPriorWarnings(0);
+      setStackCount(1);
+    } else if (!rule.stackable) {
       setStackCount(1);
     }
+  };
+
+  const handleLockInCurrentRule = () => {
+    setQueuedOffences(prev => {
+      const entry: QueuedOffence = {
+        rule: selectedRule,
+        priorWarnings,
+        stackCount: selectedRule.stackable ? stackCount : 1,
+      };
+      if (prev.some(q => q.rule.id === selectedRule.id)) {
+        return prev.map(q => (q.rule.id === selectedRule.id ? entry : q));
+      }
+      return [...prev, entry];
+    });
+  };
+
+  const handleRemoveQueuedRule = (ruleId: string) => {
+    setQueuedOffences(prev => prev.filter(q => q.rule.id !== ruleId));
+  };
+
+  const handleClearQueuedRules = () => {
+    setQueuedOffences([]);
+  };
+
+  const handleSelectQueuedRule = (item: QueuedOffence) => {
+    setSelectedRuleId(item.rule.id);
+    setPriorWarnings(item.priorWarnings);
+    setStackCount(item.rule.stackable ? item.stackCount : 1);
   };
 
   const handleReset = () => {
     setPriorWarnings(0);
     setStackCount(1);
     setIsLtap(false);
+    setQueuedOffences([]);
     setSteamInput('');
     setPlayerName('');
     setResolvedPlayer(null);
@@ -114,13 +163,51 @@ export function PunishmentCalculatorTab({ me }: { me?: MutinyMe }) {
 
   // Core calculation logic
   const calc = useMemo(
-    () => computeCalculation({ selectedRule, priorWarnings, stackCount, isLtap, resolvedPlayer, playerName, steamValidation }),
-    [selectedRule, priorWarnings, stackCount, isLtap, resolvedPlayer, playerName, steamValidation],
+    () =>
+      computeCalculation({
+        selectedRule,
+        priorWarnings,
+        stackCount,
+        isLtap,
+        queuedOffences,
+        resolvedPlayer,
+        playerName,
+        steamValidation,
+      }),
+    [selectedRule, priorWarnings, stackCount, isLtap, queuedOffences, resolvedPlayer, playerName, steamValidation]
   );
 
   const ctx: CalculatorCtx = {
-    search, setSearch, priorWarnings, setPriorWarnings, stackCount, setStackCount, isLtap, setIsLtap, steamInput, setSteamInput, playerName, setPlayerName,
-    lookupLoading, lookupError, setLookupError, resolvedPlayer, setResolvedPlayer, steamValidation, selectedRule, handleSelectRule, handleReset, filteredRules, staffCanBan, staffRankName, calc,
+    search,
+    setSearch,
+    priorWarnings,
+    setPriorWarnings,
+    stackCount,
+    setStackCount,
+    isLtap,
+    setIsLtap,
+    queuedOffences,
+    handleLockInCurrentRule,
+    handleRemoveQueuedRule,
+    handleClearQueuedRules,
+    handleSelectQueuedRule,
+    steamInput,
+    setSteamInput,
+    playerName,
+    setPlayerName,
+    lookupLoading,
+    lookupError,
+    setLookupError,
+    resolvedPlayer,
+    setResolvedPlayer,
+    steamValidation,
+    selectedRule,
+    handleSelectRule,
+    handleReset,
+    filteredRules,
+    staffCanBan,
+    staffRankName,
+    calc,
   };
 
   return (

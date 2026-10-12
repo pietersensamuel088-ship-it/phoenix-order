@@ -47,6 +47,47 @@ function extractQuickDuration(text: string, fallback = '30m'): string {
   return `${m[1]}${m[2].toLowerCase()}`;
 }
 
+function durationToMinutes(dur: string): number {
+  const m = dur.match(/^(\d+)(mo|m|h|d|w|y)$/i);
+  if (!m) return 0;
+  const val = parseInt(m[1], 10);
+  const unit = m[2].toLowerCase();
+  if (unit === 'm') return val;
+  if (unit === 'h') return val * 60;
+  if (unit === 'd') return val * 1440;
+  if (unit === 'w') return val * 10080;
+  if (unit === 'mo') return val * 43200;
+  if (unit === 'y') return val * 525600;
+  return val;
+}
+
+/**
+ * Scores a resolved punishment string so multi-rule sits automatically pick the highest-severity punishment.
+ */
+export function scorePunishmentSeverity(punishmentText: string, requiresSlt: boolean, points: number, finalLevel: number): number {
+  const p = punishmentText.trim();
+  const durMinutes = durationToMinutes(extractQuickDuration(p, '0m'));
+  const strippedBan = p.replace(/dmgban|cpban/gi, '');
+
+  let tier = 100_000_000; // Warn Player
+  if (/seek slt/i.test(p) && !/\d/.test(p)) {
+    tier = 600_000_000;
+  } else if (/\bban\b/i.test(strippedBan)) {
+    tier = 500_000_000;
+  } else if (/money wipe/i.test(p)) {
+    tier = 400_000_000;
+  } else if (/\bjail\b/i.test(p)) {
+    tier = 300_000_000;
+    // Compound jail + secondary punishment (CPBan / Mute / Gag) breaks ties over plain jail of equal length
+    if (/cpban|mute|gag/i.test(p)) tier += 500_000;
+  } else if (/dmgban|cpban|blacklist|mute|gag/i.test(p)) {
+    tier = 200_000_000;
+  }
+
+  if (requiresSlt) tier += 5_000_000;
+  return tier + durMinutes * 100 + points * 10 + finalLevel;
+}
+
 /**
  * Generates all relevant Trial Moderator in-game commands (!dmgban, !jail, !jailid, !mute, !gag, !cpban, !jblacklist, and Ban Format)
  * based on the calculated punishment string.

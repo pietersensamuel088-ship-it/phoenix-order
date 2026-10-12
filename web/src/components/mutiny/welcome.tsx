@@ -1,17 +1,85 @@
-import React from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
-  Avatar, Badge, Box, Button, Container, Group, Paper, SimpleGrid, Stack, Text, ThemeIcon, Title,
+  Avatar, Badge, Box, Button, CopyButton, Container, Group, Loader, Paper, SimpleGrid, Stack, Text, TextInput, ThemeIcon, Title,
 } from '@mantine/core';
 import {
-  LuCalculator, LuChevronRight, LuGamepad2,
-  LuScrollText, LuShieldCheck, LuUserRound,
+  LuCalculator, LuCheck, LuChevronRight, LuCopy, LuGamepad2,
+  LuMinus, LuPlus, LuRotateCcw, LuScrollText, LuShieldCheck, LuTerminal,
 } from 'react-icons/lu';
+import { api } from '../../lib/api';
 import { MutinyMe } from './shared';
 import { BRAND_GRADIENT } from '../../app/theme';
 import '../../styles/mutiny.css';
 
+interface GameStatsResponse {
+  sits: number;
+  sits_since: string;
+}
+
+const QUICK_STAFF_BINDS = [
+  { label: '!blogs', cmd: 'bind b "say !blogs"' },
+  { label: '!menu', cmd: 'bind m "say !menu"' },
+  { label: '!warns', cmd: 'bind n "say !warns"' },
+  { label: '!jblacklist', cmd: 'bind j "say !jblacklist"' },
+];
+
 export function WelcomeTab({ me, onNavigate }: { me: MutinyMe; onNavigate: (slug: string) => void }) {
   const steamConnected = Boolean(me.steam?.steam_id64);
+
+  const [sits, setSits] = useState<number>(0);
+  const [sitsSince, setSitsSince] = useState<string | null>(null);
+  const [sitsLoading, setSitsLoading] = useState<boolean>(true);
+  const [sitsBusy, setSitsBusy] = useState<boolean>(false);
+  const [sitBindKey, setSitBindKey] = useState<string>('p');
+
+  const loadGameStats = useCallback(async () => {
+    try {
+      const res: GameStatsResponse = await api('/member/game-stats');
+      setSits(typeof res.sits === 'number' ? res.sits : 0);
+      setSitsSince(res.sits_since || null);
+    } catch {
+      // Ignore if not available in offline dev preview
+    } finally {
+      setSitsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadGameStats();
+  }, [loadGameStats]);
+
+  const handleAdjustSit = async (delta: 1 | -1) => {
+    if (sitsBusy) return;
+    setSitsBusy(true);
+    try {
+      const res: GameStatsResponse = await api('/member/sits/adjust', {
+        method: 'POST',
+        body: JSON.stringify({ delta }),
+      });
+      setSits(typeof res.sits === 'number' ? res.sits : 0);
+      setSitsSince(res.sits_since || sitsSince);
+    } finally {
+      setSitsBusy(false);
+    }
+  };
+
+  const handleResetSits = async () => {
+    if (sitsBusy) return;
+    setSitsBusy(true);
+    try {
+      await api('/member/sits/reset', { method: 'POST' });
+      await loadGameStats();
+    } finally {
+      setSitsBusy(false);
+    }
+  };
+
+  const formattedSince = sitsSince
+    ? new Date(sitsSince).toLocaleDateString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+    : 'This Week';
+
+  const cleanBindKey = (sitBindKey.trim() || 'p').replace(/"/g, '');
+  const sitBindCommand = `bind ${cleanBindKey} "echo PO_SIT_TAKEN"`;
 
   return (
     <Container size="lg" py="xl">
@@ -56,6 +124,170 @@ export function WelcomeTab({ me, onNavigate }: { me: MutinyMe; onNavigate: (slug
           </Group>
         </Paper>
 
+        {/* Personal Weekly Sit Counter & Quick Keybind Tracker (T-Mod+) */}
+        <Paper p={{ base: 'lg', sm: 'xl' }} className="welcome-sit-card">
+          <SimpleGrid cols={{ base: 1, md: 2 }} spacing="xl">
+            {/* Left: Personal Sit Counter */}
+            <Stack justify="space-between" gap="md">
+              <Box>
+                <Group justify="space-between" align="center" mb={6}>
+                  <Group gap="xs">
+                    <Badge color="orange" variant="filled" size="sm" radius="xl">
+                      Weekly Sit Tracker
+                    </Badge>
+                    <Badge color="gray" variant="light" size="xs" radius="xl">
+                      Since {formattedSince}
+                    </Badge>
+                  </Group>
+                  {sitsLoading && <Loader size="xs" color="orange" />}
+                </Group>
+
+                <Group align="baseline" gap="md" my="xs">
+                  <Text className="welcome-sit-number" c="white">
+                    {sits}
+                  </Text>
+                  <Box>
+                    <Text fw={700} size="sm" c="white">
+                      Sits Taken This Week
+                    </Text>
+                    <Text size="xs" c="dimmed">
+                      Tracks automatically from GMod console bind or manual +/- buttons below.
+                    </Text>
+                  </Box>
+                </Group>
+              </Box>
+
+              <Group gap="xs" wrap="wrap">
+                <Button
+                  size="sm"
+                  radius="xl"
+                  variant="gradient"
+                  gradient={BRAND_GRADIENT}
+                  leftSection={<LuPlus size={15} />}
+                  loading={sitsBusy}
+                  onClick={() => handleAdjustSit(1)}
+                >
+                  +1 Sit Taken
+                </Button>
+                <Button
+                  size="sm"
+                  radius="xl"
+                  variant="default"
+                  leftSection={<LuMinus size={15} />}
+                  disabled={sits <= 0 || sitsBusy}
+                  onClick={() => handleAdjustSit(-1)}
+                >
+                  -1 Sit
+                </Button>
+                <Button
+                  size="sm"
+                  radius="xl"
+                  variant="subtle"
+                  color="gray"
+                  leftSection={<LuRotateCcw size={14} />}
+                  disabled={sitsBusy}
+                  onClick={handleResetSits}
+                >
+                  Reset Counter
+                </Button>
+              </Group>
+            </Stack>
+
+            {/* Right: In-Game Sit Keybind & Essential Staff Binds */}
+            <Box p="md" className="welcome-sit-bind-box">
+              <Stack gap="sm">
+                <Group justify="space-between" align="center">
+                  <Group gap="xs">
+                    <LuTerminal size={15} color="#ff912d" />
+                    <Text fw={700} size="sm" c="white">
+                      GMod Sit Keybind &amp; Quick Staff Binds
+                    </Text>
+                  </Group>
+                  <Badge color="teal" variant="light" size="xs" radius="xl">
+                    F10 Console
+                  </Badge>
+                </Group>
+
+                <Text size="xs" c="dimmed">
+                  Paste this bind in your Garry&apos;s Mod console (<Text span ff="monospace" c="orange.3">F10</Text>) to log sits with 1 key press:
+                </Text>
+
+                <Group gap="xs" wrap="nowrap">
+                  <TextInput
+                    size="xs"
+                    w={68}
+                    value={sitBindKey}
+                    onChange={e => setSitBindKey(e.currentTarget.value)}
+                    placeholder="Key"
+                    aria-label="Bind key"
+                    styles={{
+                      input: {
+                        fontFamily: 'monospace',
+                        fontWeight: 700,
+                        textAlign: 'center',
+                        background: 'rgba(255, 255, 255, 0.04)',
+                        color: '#ff912d',
+                        borderRadius: 8,
+                      },
+                    }}
+                  />
+                  <TextInput
+                    readOnly
+                    size="xs"
+                    className="u-flex-1"
+                    value={sitBindCommand}
+                    styles={{
+                      input: {
+                        fontFamily: 'monospace',
+                        fontWeight: 600,
+                        background: 'rgba(0, 0, 0, 0.35)',
+                        color: '#fff',
+                        borderRadius: 8,
+                      },
+                    }}
+                  />
+                  <CopyButton value={sitBindCommand} timeout={1600}>
+                    {({ copied, copy }) => (
+                      <Button
+                        size="xs"
+                        radius="xl"
+                        color={copied ? 'teal' : 'orange'}
+                        variant={copied ? 'filled' : 'light'}
+                        leftSection={copied ? <LuCheck size={13} /> : <LuCopy size={13} />}
+                        onClick={copy}
+                      >
+                        {copied ? 'Copied' : 'Copy Bind'}
+                      </Button>
+                    )}
+                  </CopyButton>
+                </Group>
+
+                <Group gap={6} wrap="wrap" pt={2}>
+                  <Text size="11px" c="dimmed" fw={600}>
+                    Core Binds:
+                  </Text>
+                  {QUICK_STAFF_BINDS.map(b => (
+                    <CopyButton key={b.label} value={b.cmd} timeout={1500}>
+                      {({ copied, copy }) => (
+                        <Button
+                          size="compact-xs"
+                          radius="xl"
+                          variant={copied ? 'filled' : 'default'}
+                          color={copied ? 'teal' : 'gray'}
+                          leftSection={copied ? <LuCheck size={11} /> : <LuCopy size={11} />}
+                          onClick={copy}
+                        >
+                          {copied ? `Copied ${b.label}` : b.cmd}
+                        </Button>
+                      )}
+                    </CopyButton>
+                  ))}
+                </Group>
+              </Stack>
+            </Box>
+          </SimpleGrid>
+        </Paper>
+
         {/* 3 Clean Action Cards */}
         <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="lg">
           <Paper
@@ -70,7 +302,7 @@ export function WelcomeTab({ me, onNavigate }: { me: MutinyMe; onNavigate: (slug
                 Punishment Calculator
               </Text>
               <Text size="sm" c="dimmed">
-                Get the exact punishment, stack RDM/ARDM/RDA, convert LTAPs to jails, and copy the !warn command.
+                Get the exact punishment, stack RDM/ARDM/RDA, combine multi-rule sits, convert LTAPs to jails, and copy the !warn command.
               </Text>
             </Box>
             <Button

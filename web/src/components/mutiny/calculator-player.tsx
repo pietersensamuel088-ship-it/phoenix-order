@@ -194,7 +194,7 @@ export function PlayerLookupCard({ steamInput, setSteamInput, playerName, setPla
   );
 }
 
-export function OffencePicker({ search, setSearch, selectedRule, handleSelectRule, filteredRules }: Pick<CalculatorCtx, 'search' | 'setSearch' | 'selectedRule' | 'handleSelectRule' | 'filteredRules'>) {
+export function OffencePicker({ search, setSearch, selectedRule, handleSelectRule, filteredRules, queuedOffences }: Pick<CalculatorCtx, 'search' | 'setSearch' | 'selectedRule' | 'handleSelectRule' | 'filteredRules' | 'queuedOffences'>) {
   return (
     <>
       {/* STEP 2: Smooth Offence Picker */}
@@ -205,9 +205,16 @@ export function OffencePicker({ search, setSearch, selectedRule, handleSelectRul
       >
         <Stack gap="lg">
           <Group justify="space-between" align="center" wrap="wrap" gap="sm">
-            <Text fw={700} size="md" c="white">
-              2. Choose Rule
-            </Text>
+            <Group gap="xs">
+              <Text fw={700} size="md" c="white">
+                2. Choose Rule
+              </Text>
+              {queuedOffences.length > 0 && (
+                <Badge color="teal" variant="light" radius="xl" size="sm">
+                  Multi-Warn Mode ({queuedOffences.length} locked + selecting next)
+                </Badge>
+              )}
+            </Group>
 
             <TextInput
               placeholder="Search offence…"
@@ -236,6 +243,7 @@ export function OffencePicker({ search, setSearch, selectedRule, handleSelectRul
           <SimpleGrid cols={{ base: 2, xs: 3, sm: 4, md: 6 }} spacing="sm">
             {filteredRules.map(rule => {
               const isSelected = rule.id === selectedRule.id;
+              const queuedEntry = queuedOffences.find(q => q.rule.id === rule.id);
               return (
                 <Box
                   key={rule.id}
@@ -250,31 +258,35 @@ export function OffencePicker({ search, setSearch, selectedRule, handleSelectRul
                     transition: 'all 160ms ease',
                     background: isSelected
                       ? 'linear-gradient(135deg, rgba(255, 104, 38, 0.24), rgba(240, 68, 24, 0.08))'
-                      : 'rgba(255, 255, 255, 0.03)',
+                      : queuedEntry
+                        ? 'linear-gradient(135deg, rgba(20, 184, 166, 0.18), rgba(15, 118, 110, 0.08))'
+                        : 'rgba(255, 255, 255, 0.03)',
                     border: isSelected
                       ? '1.5px solid #ff6826'
-                      : '1px solid rgba(255, 255, 255, 0.07)',
+                      : queuedEntry
+                        ? '1.5px solid #2dd4bf'
+                        : '1px solid rgba(255, 255, 255, 0.07)',
                     boxShadow: isSelected
                       ? '0 8px 24px rgba(255, 104, 38, 0.18)'
                       : 'none',
                   }}
                 >
                   <Group justify="space-between" align="center" gap={4} wrap="nowrap">
-                    <Text fw={700} size="sm" c={isSelected ? 'white' : 'gray.2'} truncate>
+                    <Text fw={700} size="sm" c={isSelected || queuedEntry ? 'white' : 'gray.2'} truncate>
                       {rule.shortName}
                     </Text>
                     <Badge
                       size="xs"
                       radius="xl"
-                      color={isSelected ? 'orange' : 'gray'}
-                      variant="light"
+                      color={queuedEntry ? 'teal' : isSelected ? 'orange' : 'gray'}
+                      variant={queuedEntry ? 'filled' : 'light'}
                     >
-                      {rule.points}pt
+                      {queuedEntry ? 'In Sit' : `${rule.points}pt`}
                     </Badge>
                   </Group>
                   <Group gap={5} mt={6} align="center">
-                    <LuClock size={11} color={isSelected ? '#ff985e' : '#73767d'} />
-                    <Text size="xs" c={isSelected ? 'orange.2' : 'dimmed'}>
+                    <LuClock size={11} color={isSelected ? '#ff985e' : queuedEntry ? '#5eead4' : '#73767d'} />
+                    <Text size="xs" c={isSelected ? 'orange.2' : queuedEntry ? 'teal.2' : 'dimmed'}>
                       {rule.expires}
                     </Text>
                   </Group>

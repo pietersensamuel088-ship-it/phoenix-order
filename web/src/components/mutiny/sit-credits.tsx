@@ -55,39 +55,98 @@ export interface SitCreditsPayload {
   claims: CreditClaimItem[];
 }
 
+const SAVED_SIT_BIND_KEY = 'mutiny_saved_sit_bind_v1';
+const SAVED_SIT_STATS_KEY = 'mutiny_saved_sit_stats_v1';
+const SAVED_CREDIT_FORM_KEY = 'mutiny_saved_credit_form_v1';
+
+function readCachedSitPayload(): SitCreditsPayload | null {
+  try {
+    const raw = localStorage.getItem(SAVED_SIT_STATS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && Array.isArray(parsed.claims) ? (parsed as SitCreditsPayload) : null;
+  } catch {
+    return null;
+  }
+}
+
+function readSavedCreditForm() {
+  try {
+    const raw = localStorage.getItem(SAVED_CREDIT_FORM_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
 export function SitCreditsTab({ me }: { me: MutinyMe }) {
   const staffLevel = me.mutiny_role?.level || 1;
   const defaultSubmittingAs = me.steam?.persona_name || me.discord.display_name || 'Staff Member';
   const defaultSteamId64 = me.steam?.steam_id64 || '';
+  const savedForm = useMemo(() => readSavedCreditForm(), []);
 
-  const [data, setData] = useState<SitCreditsPayload>({
-    in_game_sits: 0,
-    ticket_credits: 0,
-    combined_sits: 0,
-    sits_since: new Date().toISOString(),
-    claims: [],
+  const [data, setData] = useState<SitCreditsPayload>(() => {
+    return (
+      readCachedSitPayload() || {
+        in_game_sits: 0,
+        ticket_credits: 0,
+        combined_sits: 0,
+        sits_since: new Date().toISOString(),
+        claims: [],
+      }
+    );
   });
-  const [loading, setLoading] = useState<boolean>(true);
+  const [loading, setLoading] = useState<boolean>(() => !readCachedSitPayload());
   const [busy, setBusy] = useState<boolean>(false);
 
-  // Form state
-  const [selectedTaskKey, setSelectedTaskKey] = useState<string | null>('general_support');
-  const [customCredits, setCustomCredits] = useState<number | string>('');
-  const [reference, setReference] = useState<string>('');
-  const [submittingAs, setSubmittingAs] = useState<string>(defaultSubmittingAs);
-  const [steamId64, setSteamId64] = useState<string>(defaultSteamId64);
+  // Form state (auto-saved so nothing is lost if switching tabs)
+  const [selectedTaskKey, setSelectedTaskKey] = useState<string | null>(savedForm.selectedTaskKey || 'general_support');
+  const [customCredits, setCustomCredits] = useState<number | string>(savedForm.customCredits ?? '');
+  const [reference, setReference] = useState<string>(savedForm.reference || '');
+  const [submittingAs, setSubmittingAs] = useState<string>(savedForm.submittingAs || defaultSubmittingAs);
+  const [steamId64, setSteamId64] = useState<string>(savedForm.steamId64 || defaultSteamId64);
   const [formError, setFormError] = useState<string | null>(null);
   const [formSuccess, setFormSuccess] = useState<string | null>(null);
 
   // Keybind generator state
-  const [sitBindKey, setSitBindKey] = useState<string>('f9');
+  const [sitBindKey, setSitBindKey] = useState<string>(() => {
+    try {
+      return localStorage.getItem(SAVED_SIT_BIND_KEY) || 'f9';
+    } catch {
+      return 'f9';
+    }
+  });
   const alertState = useAlerts();
   const browserWatching = alertState.status === 'live';
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SAVED_SIT_BIND_KEY, sitBindKey);
+    } catch {
+      // Ignore
+    }
+  }, [sitBindKey]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        SAVED_CREDIT_FORM_KEY,
+        JSON.stringify({ selectedTaskKey, customCredits, reference, submittingAs, steamId64 })
+      );
+    } catch {
+      // Ignore
+    }
+  }, [selectedTaskKey, customCredits, reference, submittingAs, steamId64]);
 
   const loadCredits = useCallback(async () => {
     try {
       const res: SitCreditsPayload = await api('/mutiny/sit-credits');
       setData(res);
+      try {
+        localStorage.setItem(SAVED_SIT_STATS_KEY, JSON.stringify(res));
+      } catch {
+        // Ignore
+      }
     } catch {
       // Fallback if offline
     } finally {

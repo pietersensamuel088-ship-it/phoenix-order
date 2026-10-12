@@ -7,7 +7,7 @@ import { useDisclosure } from '@mantine/hooks';
 import {
   LuArrowLeft, LuLock, LuLogOut, LuShieldAlert, LuShieldCheck,
 } from 'react-icons/lu';
-import { api } from '../../lib/api';
+import { api, isUnauthorized } from '../../lib/api';
 import { navigate } from '../../app/router';
 import { startDiscordLogin } from '../../lib/session';
 import { BRAND_GRADIENT } from '../../app/theme';
@@ -22,6 +22,34 @@ import { StaffHandbookTab } from '../../components/mutiny/staff-handbook';
 import { ServerRulesTab } from '../../components/mutiny/server-rules';
 import { StaffTrainingTab } from '../../components/mutiny/staff-training';
 import '../../styles/mutiny.css';
+
+const SAVED_PROFILE_KEY = 'mutiny_saved_profile_v1';
+const REMEMBER_LOGIN_KEY = 'mutiny_remember_login_v1';
+const AUTO_REAUTH_ATTEMPT_KEY = 'mutiny_auto_reauth_ts';
+
+function readSavedProfile(): MutinyMe | null {
+  try {
+    const raw = localStorage.getItem(SAVED_PROFILE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && parsed.discord?.id ? (parsed as MutinyMe) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeSavedProfile(profile: MutinyMe | null) {
+  try {
+    if (profile) {
+      localStorage.setItem(SAVED_PROFILE_KEY, JSON.stringify(profile));
+      localStorage.setItem(REMEMBER_LOGIN_KEY, '1');
+    } else {
+      localStorage.removeItem(SAVED_PROFILE_KEY);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function AccessDenied({ error }: { error?: string }) {
   const [busy, setBusy] = useState(false);
@@ -113,22 +141,38 @@ function RankRestrictedView({
 
 export function MutinyStaffHub({ path }: { path: string }) {
   const [opened, { toggle, close }] = useDisclosure(false);
-  const [me, setMe] = useState<MutinyMe | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [me, setMe] = useState<MutinyMe | null>(() => readSavedProfile());
+  const [loading, setLoading] = useState<boolean>(() => !readSavedProfile());
   const [error, setError] = useState<string | null>(null);
 
   const slug = path.replace(/^\/mutiny\/?/, '') || 'welcome';
   const activeItem = MUTINY_NAV_ITEMS.find(item => item.slug === slug) || MUTINY_NAV_ITEMS[0];
 
   const loadData = () => {
-    setLoading(true);
+    if (!me) setLoading(true);
     api('/mutiny/me')
       .then(res => {
         setMe(res);
+        writeSavedProfile(res);
         setError(null);
         logMutinyStaffEntry(location.pathname);
       })
       .catch(e => {
+        // If the browser cookie ever expired/cleared and the user previously logged in, silently re-authenticate once
+        if (isUnauthorized(e)) {
+          try {
+            const remembered = localStorage.getItem(REMEMBER_LOGIN_KEY) === '1';
+            const lastAttempt = Number(sessionStorage.getItem(AUTO_REAUTH_ATTEMPT_KEY) || 0);
+            if (remembered && Date.now() - lastAttempt > 60_000) {
+              sessionStorage.setItem(AUTO_REAUTH_ATTEMPT_KEY, String(Date.now()));
+              startDiscordLogin(location.pathname, true);
+              return;
+            }
+          } catch {
+            // Ignore storage errors
+          }
+        }
+        writeSavedProfile(null);
         setError(e.message || 'Access denied');
         setMe(null);
       })
@@ -145,6 +189,12 @@ export function MutinyStaffHub({ path }: { path: string }) {
   };
 
   const handleLogout = async () => {
+    try {
+      localStorage.removeItem(SAVED_PROFILE_KEY);
+      localStorage.removeItem(REMEMBER_LOGIN_KEY);
+    } catch {
+      // Ignore
+    }
     try {
       await api('/auth/logout', { method: 'POST' });
     } catch {

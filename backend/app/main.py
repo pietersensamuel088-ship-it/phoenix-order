@@ -34,14 +34,25 @@ from .channels import ANNOUNCEMENT_KEYS, CHANNEL_KEYS, CHANNEL_SETTINGS
 from .models import ActionStatus, Announcement, AuditLog, Blacklist, CustomMeeting, DiscordRole, EventLog, GameAlert, Loa, ManagedAction, Member, PayoutRound, PayoutWithdrawal, PayoutPayment, Rank, MeetingForm, Setting, TempPartyGrant, Ticket, Wheel
 
 cfg = settings(); serializer = URLSafeTimedSerializer(cfg.session_secret, salt="phoenix-session")
+SESSION_MAX_AGE = 60 * 60 * 24 * 365  # 365 days (sliding persistent login)
 def hash_token(token: str) -> str: return hashlib.sha256(token.encode()).hexdigest()
+def refresh_session_cookie(response: Response, member_id: int, roles: list[int] | None = None) -> None:
+    response.set_cookie(
+        "phoenix_session",
+        serializer.dumps({"id": int(member_id), "roles": list(roles or [])}),
+        httponly=True,
+        secure=cfg.cookie_secure,
+        samesite="lax",
+        max_age=SESSION_MAX_AGE,
+        path="/",
+    )
 def rate_limit_key(request: Request) -> str:
     """Rate-limit tray apps by token, authenticated staff by Discord ID, public traffic by IP."""
     auth=request.headers.get("authorization","")
     if auth.startswith("Bearer ") and request.url.path in {"/api/member/console-ingest","/api/member/console-filter-rules","/api/member/console-heartbeat","/api/member/console-test"}: return f"console:{hash_token(auth[7:].strip())[:16]}"
     raw=request.cookies.get("phoenix_session")
     try:
-        user=serializer.loads(raw,max_age=28800) if raw else None
+        user=serializer.loads(raw,max_age=SESSION_MAX_AGE) if raw else None
         if user and user.get("id"):
             return f"staff:{user['id']}"
     except BadSignature:
@@ -147,7 +158,7 @@ async def add_audit(db: AsyncSession, action: str, actor_id: int, target_id: int
 
 async def current_user(request: Request, db: AsyncSession = Depends(get_session)) -> dict:
     raw = request.cookies.get("phoenix_session")
-    try: user = serializer.loads(raw, max_age=28800) if raw else None
+    try: user = serializer.loads(raw, max_age=SESSION_MAX_AGE) if raw else None
     except BadSignature: user = None
     if not user: raise HTTPException(401, "Login required")
     # Roles come from the bot-synced member record, so Discord role changes apply without a new login.
@@ -176,13 +187,16 @@ async def app_version(): return {"version":read_version()}
 OAUTH_STATE_COOKIE = "phoenix_oauth_state"
 
 @app.get("/api/auth/login")
-async def login(response: Response, target: str | None = None):
+async def login(response: Response, target: str | None = None, silent: bool = False):
     # The state ties the Discord callback to this browser, so nobody can log a victim into their own account (login CSRF).
     state = secrets.token_urlsafe(24)
     response.set_cookie(OAUTH_STATE_COOKIE, state, httponly=True, secure=cfg.cookie_secure, samesite="lax", max_age=600, path="/api/auth")
     if target and target.startswith("/"):
         response.set_cookie("phoenix_target", target, httponly=True, secure=cfg.cookie_secure, samesite="lax", max_age=600, path="/api/auth")
-    query = urlencode({"client_id":cfg.discord_client_id,"redirect_uri":cfg.discord_redirect_uri,"response_type":"code","scope":"identify guilds.members.read","state":state})
+    params = {"client_id":cfg.discord_client_id,"redirect_uri":cfg.discord_redirect_uri,"response_type":"code","scope":"identify guilds.members.read","state":state}
+    if silent:
+        params["prompt"] = "none"
+    query = urlencode(params)
     return {"url": f"https://discord.com/oauth2/authorize?{query}"}
 
 @app.get("/api/auth/callback")
@@ -217,7 +231,7 @@ async def callback(request: Request, code: str | None = None, state: str | None 
     db.add(AuditLog(action=login_action,actor_id=int(identity["id"]),target_id=None,old_value=None,new_value={"username":identity.get("username"),"display_name":member.display_name,"rank":highest.name if highest else None,"is_staff":is_staff},reason="Discord OAuth login"))
     await db.commit()
     response=Response(status_code=302,headers={"Location":cfg.public_app_url+redirect_path})
-    response.set_cookie("phoenix_session",serializer.dumps({"id":int(identity["id"]),"roles":roles}),httponly=True,secure=cfg.cookie_secure,samesite="lax",max_age=28800,path="/")
+    refresh_session_cookie(response, int(identity["id"]), roles)
     response.delete_cookie(OAUTH_STATE_COOKIE,path="/api/auth")
     response.delete_cookie("phoenix_target",path="/api/auth")
     return response
@@ -248,13 +262,14 @@ def resolve_mutiny_tier(member_roles: list[int], all_perms: set[str]) -> dict | 
     return None
 
 @app.get("/api/auth/session")
-async def auth_session(request: Request, db: AsyncSession = Depends(get_session)):
+async def auth_session(request: Request, response: Response, db: AsyncSession = Depends(get_session)):
     raw = request.cookies.get("phoenix_session")
-    try: user = serializer.loads(raw, max_age=28800) if raw else None
+    try: user = serializer.loads(raw, max_age=SESSION_MAX_AGE) if raw else None
     except BadSignature: user = None
     if not user: return {"logged_in": False}
     member = await db.get(Member, user["id"])
     if not member or member.left_at is not None: return {"logged_in": False}
+    refresh_session_cookie(response, member.discord_id, member.discord_roles or [])
     ranks = (await db.scalars(select(Rank).where(Rank.active.is_(True), Rank.discord_role_id.in_(member.discord_roles or [])))).all()
     highest = max(ranks, key=lambda r: r.position, default=None)
     all_perms = set()
@@ -276,8 +291,10 @@ async def auth_session(request: Request, db: AsyncSession = Depends(get_session)
     }
 
 @app.get("/api/me")
-async def me(user: dict=Depends(current_user), db: AsyncSession=Depends(get_session)):
+async def me(response: Response, user: dict=Depends(current_user), db: AsyncSession=Depends(get_session)):
     member = await db.get(Member, user["id"])
+    if member:
+        refresh_session_cookie(response, member.discord_id, member.discord_roles or [])
     ranks = (await db.scalars(select(Rank).where(Rank.active.is_(True), Rank.discord_role_id.in_(member.discord_roles or [])))).all() if member else []
     highest = max(ranks, key=lambda r: r.position, default=None)
     return {
@@ -297,7 +314,7 @@ async def me(user: dict=Depends(current_user), db: AsyncSession=Depends(get_sess
 # ---------------------------------------------------------------------------
 async def member_user(request: Request, db: AsyncSession = Depends(get_session)) -> dict:
     raw = request.cookies.get("phoenix_session")
-    try: user = serializer.loads(raw, max_age=28800) if raw else None
+    try: user = serializer.loads(raw, max_age=SESSION_MAX_AGE) if raw else None
     except BadSignature: user = None
     if not user: raise HTTPException(401, "Login required")
     member = await db.get(Member, user["id"])
@@ -324,9 +341,10 @@ async def bearer_or_member(request: Request, db: AsyncSession = Depends(get_sess
 # ---------------------------------------------------------------------------
 
 @app.get("/api/member/me")
-async def member_me(user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+async def member_me(response: Response, user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
     m=await db.get(Member,user["id"])
     if not m: raise HTTPException(404,"Member not found")
+    refresh_session_cookie(response, m.discord_id, m.discord_roles or [])
     ranks=(await db.scalars(select(Rank).where(Rank.active.is_(True)))).all()
     current=max((r for r in ranks if r.discord_role_id in (m.discord_roles or [])),key=lambda r:r.position,default=None)
     loa=await db.scalar(select(Loa).where(Loa.member_id==user["id"],Loa.active.is_(True)))
@@ -1967,7 +1985,7 @@ async def update_temp_party_settings(data:TempPartySettings,user:dict=Depends(re
 # ---------------------------------------------------------------------------
 async def mutiny_staff_user(request: Request, db: AsyncSession = Depends(get_session)) -> dict:
     raw = request.cookies.get("phoenix_session")
-    try: user = serializer.loads(raw, max_age=28800) if raw else None
+    try: user = serializer.loads(raw, max_age=SESSION_MAX_AGE) if raw else None
     except BadSignature: user = None
     if not user: raise HTTPException(401, "Login required")
     member = await db.get(Member, user["id"])
@@ -1988,8 +2006,9 @@ async def mutiny_staff_user(request: Request, db: AsyncSession = Depends(get_ses
     return {**user, "member": member, "highest_rank": highest, "permissions": all_perms, "ranks": ranks, "mutiny_role": mutiny_tier}
 
 @app.get("/api/mutiny/me")
-async def mutiny_me(data: dict = Depends(mutiny_staff_user), db: AsyncSession = Depends(get_session)):
+async def mutiny_me(response: Response, data: dict = Depends(mutiny_staff_user), db: AsyncSession = Depends(get_session)):
     member: Member = data["member"]
+    refresh_session_cookie(response, member.discord_id, member.discord_roles or [])
     steam_info = None
     if member.steam_id64:
         try:

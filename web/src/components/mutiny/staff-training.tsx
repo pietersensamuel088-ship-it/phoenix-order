@@ -1,9 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Badge, Box, Button, Container, CopyButton, Group, Paper, Progress, Stack, Text, TextInput, Title } from '@mantine/core';
 import { LuArrowLeft, LuArrowRight, LuCheck, LuCopy, LuGraduationCap, LuRotateCcw } from 'react-icons/lu';
 import { INTERVIEW_CHEAT_SHEETS, TRAINING_GROUPS, TRAINING_SECTIONS } from './data/training-data';
 import { SectionDetailView, InterviewCheatSheetView } from './training-views';
 import '../../styles/mutiny.css';
+
+const SAVED_TRAINING_KEY = 'mutiny_saved_training_v1';
 
 type ActiveViewId =
   | 'interview-prep'
@@ -47,11 +49,32 @@ const SUB_NAV_ITEMS: SubNavEntry[] = [
   { id: 'cheatsheet-int3', group: 'cheatsheet', shortLabel: 'Interview 3', badge: '#3' },
 ];
 
+function readSavedTraining() {
+  try {
+    const raw = localStorage.getItem(SAVED_TRAINING_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
 export function StaffTrainingTab() {
-  const [activeId, setActiveId] = useState<ActiveViewId>('interview-prep');
-  const [checkedIds, setCheckedIds] = useState<Record<string, boolean>>({});
-  const [traineeName, setTraineeName] = useState('');
-  const [traineeSteamId, setTraineeSteamId] = useState('');
+  const initial = useMemo(() => readSavedTraining(), []);
+  const [activeId, setActiveId] = useState<ActiveViewId>(initial.activeId || 'interview-prep');
+  const [checkedIds, setCheckedIds] = useState<Record<string, boolean>>(initial.checkedIds || {});
+  const [traineeName, setTraineeName] = useState<string>(initial.traineeName || '');
+  const [traineeSteamId, setTraineeSteamId] = useState<string>(initial.traineeSteamId || '');
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        SAVED_TRAINING_KEY,
+        JSON.stringify({ activeId, checkedIds, traineeName, traineeSteamId })
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }, [activeId, checkedIds, traineeName, traineeSteamId]);
 
   // Total checklist items across Interview, Training, and Post-Training
   const allChecklistIds = useMemo(() => {

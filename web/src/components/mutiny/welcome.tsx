@@ -19,16 +19,43 @@ const QUICK_STAFF_BINDS = [
   { label: '!jblacklist', cmd: 'bind j "say !jblacklist"' },
 ];
 
+const SAVED_SIT_BIND_KEY = 'mutiny_saved_sit_bind_v1';
+const SAVED_SIT_STATS_KEY = 'mutiny_saved_sit_stats_v1';
+
+function readCachedSitStats(): Partial<SitCreditsPayload> {
+  try {
+    const raw = localStorage.getItem(SAVED_SIT_STATS_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
 export function WelcomeTab({ me, onNavigate }: { me: MutinyMe; onNavigate: (slug: string) => void }) {
   const steamConnected = Boolean(me.steam?.steam_id64);
+  const cachedStats = readCachedSitStats();
 
-  const [sits, setSits] = useState<number>(0);
-  const [ticketCredits, setTicketCredits] = useState<number>(0);
-  const [combinedSits, setCombinedSits] = useState<number>(0);
-  const [sitsSince, setSitsSince] = useState<string | null>(null);
-  const [sitsLoading, setSitsLoading] = useState<boolean>(true);
+  const [sits, setSits] = useState<number>(cachedStats.in_game_sits ?? 0);
+  const [ticketCredits, setTicketCredits] = useState<number>(cachedStats.ticket_credits ?? 0);
+  const [combinedSits, setCombinedSits] = useState<number>(cachedStats.combined_sits ?? 0);
+  const [sitsSince, setSitsSince] = useState<string | null>(cachedStats.sits_since ?? null);
+  const [sitsLoading, setSitsLoading] = useState<boolean>(cachedStats.combined_sits === undefined);
   const [sitsBusy, setSitsBusy] = useState<boolean>(false);
-  const [sitBindKey, setSitBindKey] = useState<string>('f9');
+  const [sitBindKey, setSitBindKey] = useState<string>(() => {
+    try {
+      return localStorage.getItem(SAVED_SIT_BIND_KEY) || 'f9';
+    } catch {
+      return 'f9';
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SAVED_SIT_BIND_KEY, sitBindKey);
+    } catch {
+      // Ignore
+    }
+  }, [sitBindKey]);
 
   const loadGameStats = useCallback(async () => {
     try {
@@ -37,6 +64,11 @@ export function WelcomeTab({ me, onNavigate }: { me: MutinyMe; onNavigate: (slug
       setTicketCredits(res.ticket_credits);
       setCombinedSits(res.combined_sits);
       setSitsSince(res.sits_since || null);
+      try {
+        localStorage.setItem(SAVED_SIT_STATS_KEY, JSON.stringify(res));
+      } catch {
+        // Ignore
+      }
     } catch {
       // Ignore if not available in offline dev preview
     } finally {

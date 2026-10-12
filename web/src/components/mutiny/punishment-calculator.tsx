@@ -11,20 +11,79 @@ import { LadderStrip, ReferenceCard } from './calculator-reference';
 import { ResolvedSteamPlayer, validateSteamInput } from './steam-validation';
 import '../../styles/mutiny.css';
 
+const SAVED_CALC_KEY = 'mutiny_saved_calculator_v1';
+
+interface SavedCalcState {
+  selectedRuleId?: string;
+  priorWarnings?: number;
+  stackCount?: number;
+  isLtap?: boolean;
+  queuedOffences?: Array<{ ruleId: string; priorWarnings: number; stackCount: number }>;
+  steamInput?: string;
+  playerName?: string;
+  resolvedPlayer?: ResolvedSteamPlayer | null;
+}
+
+function readSavedCalc(): SavedCalcState {
+  try {
+    const raw = localStorage.getItem(SAVED_CALC_KEY);
+    return raw ? (JSON.parse(raw) as SavedCalcState) : {};
+  } catch {
+    return {};
+  }
+}
+
 export function PunishmentCalculatorTab({ me }: { me?: MutinyMe }) {
+  const initial = useMemo(() => readSavedCalc(), []);
   const [search, setSearch] = useState('');
-  const [selectedRuleId, setSelectedRuleId] = useState<string>('rdm');
-  const [priorWarnings, setPriorWarnings] = useState<number>(0);
-  const [stackCount, setStackCount] = useState<number>(1);
-  const [isLtap, setIsLtap] = useState<boolean>(false);
-  const [queuedOffences, setQueuedOffences] = useState<QueuedOffence[]>([]);
+  const [selectedRuleId, setSelectedRuleId] = useState<string>(initial.selectedRuleId || 'rdm');
+  const [priorWarnings, setPriorWarnings] = useState<number>(initial.priorWarnings ?? 0);
+  const [stackCount, setStackCount] = useState<number>(initial.stackCount ?? 1);
+  const [isLtap, setIsLtap] = useState<boolean>(Boolean(initial.isLtap));
+  const [queuedOffences, setQueuedOffences] = useState<QueuedOffence[]>(() => {
+    if (!Array.isArray(initial.queuedOffences)) return [];
+    const list: QueuedOffence[] = [];
+    for (const item of initial.queuedOffences) {
+      const rule = PUNISHMENT_RULES.find(r => r.id === item.ruleId);
+      if (rule) {
+        list.push({
+          rule,
+          priorWarnings: item.priorWarnings ?? 0,
+          stackCount: rule.stackable ? Math.max(1, item.stackCount ?? 1) : 1,
+        });
+      }
+    }
+    return list;
+  });
 
   // Target Player Steam Lookup & In-Game Name State
-  const [steamInput, setSteamInput] = useState<string>('');
-  const [playerName, setPlayerName] = useState<string>('');
+  const [steamInput, setSteamInput] = useState<string>(initial.steamInput || '');
+  const [playerName, setPlayerName] = useState<string>(initial.playerName || '');
   const [lookupLoading, setLookupLoading] = useState<boolean>(false);
   const [lookupError, setLookupError] = useState<string | null>(null);
-  const [resolvedPlayer, setResolvedPlayer] = useState<ResolvedSteamPlayer | null>(null);
+  const [resolvedPlayer, setResolvedPlayer] = useState<ResolvedSteamPlayer | null>(initial.resolvedPlayer || null);
+
+  useEffect(() => {
+    try {
+      const payload: SavedCalcState = {
+        selectedRuleId,
+        priorWarnings,
+        stackCount,
+        isLtap,
+        queuedOffences: queuedOffences.map(q => ({
+          ruleId: q.rule.id,
+          priorWarnings: q.priorWarnings,
+          stackCount: q.stackCount,
+        })),
+        steamInput,
+        playerName,
+        resolvedPlayer,
+      };
+      localStorage.setItem(SAVED_CALC_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [selectedRuleId, priorWarnings, stackCount, isLtap, queuedOffences, steamInput, playerName, resolvedPlayer]);
 
   const steamValidation = useMemo(() => validateSteamInput(steamInput), [steamInput]);
 

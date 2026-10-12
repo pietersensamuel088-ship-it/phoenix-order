@@ -22,6 +22,7 @@ export const TRAINING_SECTIONS_3: TrainingSection[] = [
         id: 'fb-keypadtool',
         title: 'Show the trainee the Admin Keypad Tool BEFORE starting (Important!)',
         detail: 'Explain how to inspect linked fading doors, hold lengths (5s minimum), and keypad placement.',
+        example: 'Equip the Admin Keypad Tool from your Q-menu first and look at the doors — it highlights which keypad controls which fading door and shows if the hold timer is at least 5 seconds.',
         badge: 'Do First',
         badgeColor: 'orange',
       },
@@ -32,8 +33,8 @@ export const TRAINING_SECTIONS_3: TrainingSection[] = [
         badge: '2 Fails',
         color: 'orange',
         items: [
-          { id: 'fb-out-1', title: 'KOS sign is invalid' },
-          { id: 'fb-out-2', title: 'Camera is covered' },
+          { id: 'fb-out-1', title: 'KOS sign is invalid', example: 'Point out why the KOS text/line is invalid (e.g. vague "KOS near base" instead of valid raid/entry conditions).' },
+          { id: 'fb-out-2', title: 'Camera is covered', example: 'Show where the security camera is hidden/covered by a prop.' },
         ],
       },
       {
@@ -41,9 +42,9 @@ export const TRAINING_SECTIONS_3: TrainingSection[] = [
         badge: '3 Fails',
         color: 'blue',
         items: [
-          { id: 'fb-door-1', title: 'Keypads placed too low' },
-          { id: 'fb-door-2', title: 'Doors are invisible' },
-          { id: 'fb-door-3', title: 'One of the doors is a tiny prop' },
+          { id: 'fb-door-1', title: 'Keypads placed too low', example: 'Keypads must be at normal chest/eye height, not hidden down by the floor.' },
+          { id: 'fb-door-2', title: 'Doors are invisible', example: 'Fading doors must be clearly visible textures, never invisible material.' },
+          { id: 'fb-door-3', title: 'One of the doors is a tiny prop', example: 'Show the tiny prop being used as a door.' },
         ],
       },
       {
@@ -51,9 +52,9 @@ export const TRAINING_SECTIONS_3: TrainingSection[] = [
         badge: '3 Fails',
         color: 'teal',
         items: [
-          { id: 'fb-ent-1', title: 'Zig-Zag structure' },
-          { id: 'fb-ent-2', title: 'Disorientating materials used' },
-          { id: 'fb-ent-3', title: 'Entrance is 1 player wide' },
+          { id: 'fb-ent-1', title: 'Zig-Zag structure', example: 'Raiders cannot be forced through tight zig-zagging corridors.' },
+          { id: 'fb-ent-2', title: 'Disorientating materials used', example: 'Flashing/confusing textures that hide geometry or ramps are not allowed.' },
+          { id: 'fb-ent-3', title: 'Entrance is 1 player wide', example: 'Entrances must be wide enough to walk through normally without squeezing 1-player-wide.' },
         ],
       },
       {
@@ -61,10 +62,10 @@ export const TRAINING_SECTIONS_3: TrainingSection[] = [
         badge: '4 Fails',
         color: 'red',
         items: [
-          { id: 'fb-peek-1', title: 'No-collided props + head-glitch peek' },
-          { id: 'fb-peek-2', title: 'Funneling with ramp at the end of the zig-zags' },
-          { id: 'fb-peek-3', title: 'Crouch peeks with too many buttons' },
-          { id: 'fb-peek-4', title: 'Top-down one-way peek' },
+          { id: 'fb-peek-1', title: 'No-collided props + head-glitch peek', example: 'Show where the defender can walk/shoot through a no-collided prop or head-glitch over a ledge.' },
+          { id: 'fb-peek-2', title: 'Funneling with ramp at the end of the zig-zags', example: 'Show how the ramp forces raiders up into a pre-aimed kill funnel.' },
+          { id: 'fb-peek-3', title: 'Crouch peeks with too many buttons', example: 'Defenders cannot use crouch peeks or multiple button-activated shooter windows.' },
+          { id: 'fb-peek-4', title: 'Top-down one-way peek', example: 'Show the steep top-down angle where defenders can shoot raiders’ feet/heads without being seen.' },
         ],
       },
       {
@@ -72,7 +73,7 @@ export const TRAINING_SECTIONS_3: TrainingSection[] = [
         badge: '1 Fail',
         color: 'red',
         items: [
-          { id: 'fb-common-1', title: 'Whole base is a Blackout base' },
+          { id: 'fb-common-1', title: 'Whole base is a Blackout base', example: 'The entire interior is made pitch-black so raiders cannot distinguish walls, ramps, or defenders.' },
         ],
       },
     ],
@@ -100,17 +101,20 @@ export const TRAINING_SECTIONS_3: TrainingSection[] = [
         id: 'sit-sod',
         title: 'Explain Staff on Duty — Discourage using it!',
         detail: 'Do NOT use Staff on Duty without a specific purpose (never to noclip around or be seen).',
+        example: 'Stay off Staff on Duty unless you have a specific administrative reason — never switch to SOD just to fly around in noclip or hang out.',
         badge: 'Discourage SOD',
         badgeColor: 'red',
       },
       {
         id: 'sit-spectate',
         title: 'Show !spectate and encourage it as the better alternative',
+        example: 'Instead of flying around in noclip, use "!spectate <player>" (out of 3rd person) to watch suspicious players invisibly without interrupting RP.',
       },
       {
         id: 'sit-f11',
         title: 'Show F11 Menu — Sits are ALWAYS taken from the BOTTOM',
         detail: 'Bottom-most sit is the oldest waiting player.',
+        example: 'Press F11 to open the sit queue — always take the sit at the very BOTTOM of the list first because they have been waiting the longest.',
         badge: 'Bottom Up',
         badgeColor: 'orange',
       },
@@ -118,19 +122,23 @@ export const TRAINING_SECTIONS_3: TrainingSection[] = [
         id: 'sit-f11-ids',
         title: 'Show how to grab SteamID & SteamID64 from F11 menu',
         detail: 'SteamID is right beneath their name; SteamID64 is copied from the link when clicking their avatar picture.',
+        example: 'In F11, click the SteamID right underneath their name to copy their SteamID32, or click their avatar picture link to grab their 17-digit SteamID64.',
       },
       {
         id: 'sit-workflow',
         title: 'Show how to Claim, Goto, Bring & use the Sit Box',
+        example: 'Claim the sit first, bring the reporter to a quiet roof or sit box, check if the reported player is in an active raid/RP before bringing them, and always !return both players when done.',
       },
       {
         id: 'sit-glitch',
         title: 'Show how to fix sit-glitched players',
+        example: 'If a player is stuck/frozen when brought into a sit, unfreeze or return and re-bring them (or respawn if needed) so their movement resets.',
       },
       {
         id: 'sit-leniency',
         title: 'Thoroughly explain Leniency + Rule 1.7 (Non-Negotiable)',
         detail: 'De-escalate, educate, and resolve amicably whenever possible rather than hunting for warns.',
+        example: 'Mutiny is built around leniency (Rule 1.7). If someone made an honest mistake, apologizes, and both players are happy to resolve it with a refund or verbal warning, let them off with a verbal — we are here to help players enjoy the server, not farm warns.',
         badge: 'Rule 1.7',
         badgeColor: 'teal',
       },
@@ -138,6 +146,7 @@ export const TRAINING_SECTIONS_3: TrainingSection[] = [
         id: 'sit-prep',
         title: 'Explain how to greet & structure a sit BEFORE Sit #1',
         detail: 'Many trainees panic on their first sit — walk them through greeting the reporter, checking logs, then bringing the reported player.',
+        example: 'Don’t be nervous on your first sit! Just follow this simple 4-step rhythm: 1) Claim the bottom F11 sit & bring the reporter, 2) Say "Hey! How can I help you today?", 3) Check !blogs with their SteamID, 4) Bring the other player, hear their side, and wrap up with leniency.',
       },
     ],
     subGroups: [
@@ -188,6 +197,7 @@ export const TRAINING_SECTIONS_3: TrainingSection[] = [
         id: 'post-tickets',
         title: 'Explain T-Mod Ticket Restriction',
         detail: 'They are a T-Mod and are NOT allowed to get involved with Discord tickets unless specifically requested. (Do not over-explain tickets; they are trained on tickets upon promotion to Mod).',
+        example: 'One quick rule for Discord: as a Trial Moderator, do not claim or reply to Discord tickets unless a higher-up specifically asks you to — you’ll get trained on tickets when you promote to Moderator.',
         badge: 'No Tickets Yet',
         badgeColor: 'orange',
       },
@@ -195,10 +205,12 @@ export const TRAINING_SECTIONS_3: TrainingSection[] = [
         id: 'post-leniency',
         title: 'Repeat Leniency + Rule 1.7 one final time',
         detail: 'Reinforce that Mutiny is built around leniency and positive player experiences.',
+        example: 'Remember our golden rule: always lead with leniency (Rule 1.7), stay calm in sits, and ask in staff chat anytime you’re unsure!',
       },
       {
         id: 'post-roster',
         title: 'Show Sit-Count, Staff Roster & explain Staff Rewards',
+        example: 'Here is where you can see your weekly sit count, check the staff roster, and see the rewards for hitting your weekly sit goals.',
       },
       {
         id: 'post-farewell',

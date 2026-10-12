@@ -72,4 +72,5 @@
 .index-2 { border-radius: 20px !important; background: rgba(20, 22, 28, 0.85) !important; border: 1px solid rgba(248, 113, 113, 0.35) !important; }
 .index-3 { background: rgba(11, 12, 15, 0.95) !important; border-bottom: 1px solid rgba(255, 104, 38, 0.2) !important; backdrop-filter: blur(12px) !important; }
 .index-4 { letter-spacing: 1px !important; color: #fff !important; }
-.index-5 { background: rgba(14, 15, 19, 0.98) !important; border-right: 1px solid rgba(255, 255, 255, 0.07) !important; }
+.index-5 { background: rgba(14, 15, 19, 98%) !important; border-right: 1px solid rgba(255, 255, 255, 0.07) !important; }
+.staff-training-example { border-radius: 10px !important; background: rgba(255, 104, 38, 0.08) !important; border-left: 3px solid #ff6826 !important; border-top: 1px solid rgba(255, 104, 38, 0.2) !important; border-right: 1px solid rgba(255, 104, 38, 0.2) !important; border-bottom: 1px solid rgba(255, 104, 38, 0.2) !important; }

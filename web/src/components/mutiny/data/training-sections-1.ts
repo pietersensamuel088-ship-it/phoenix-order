@@ -35,6 +35,7 @@ export const TRAINING_SECTIONS_1: TrainingSection[] = [
         id: 'prep-smalltalk',
         title: 'Start with friendly small-talk & explain the format',
         detail: 'Ask how their day is going, explain what the interview is, and let them know you will ask a few quick scenario and rule questions.',
+        example: 'Hey! How is your day going? Don’t stress at all — this interview is just a relaxed chat where I’ll ask you a few basic server rule and staff scenario questions in your own words.',
       },
       {
         id: 'prep-search',
@@ -50,7 +51,7 @@ export const TRAINING_SECTIONS_1: TrainingSection[] = [
     smodTips: [
       'Break the ice for 30–60 seconds before jumping into Question 1 — a calm candidate gives much more accurate answers.',
       'Remind them to answer in their own words and that they should not have the server rules open during the quiz.',
-      'Keep the matching Interview Cheat Sheet open in the sub-sidebar below so you can grade 1 / 0.5 / 0 smoothly as they speak.',
+      'Keep the matching Interview Cheat Sheet open in the sub-sidebar below so you can reference the answers as they speak.',
     ],
   },
   {
@@ -118,6 +119,7 @@ export const TRAINING_SECTIONS_1: TrainingSection[] = [
             id: 'fail-letdown',
             title: 'Let them down easy & encourage reapplying in 2 days',
             detail: 'Suggest giving the server rules a thorough read before reapplying in 2 days.',
+            example: 'Unfortunately you didn’t quite hit the passing score today, so we can’t move forward just yet. Give the server rules a good read through and feel free to reapply in 2 days — we’d love to see you try again!',
           },
           {
             id: 'fail-noanswers',
@@ -154,11 +156,13 @@ export const TRAINING_SECTIONS_1: TrainingSection[] = [
             id: 'pass-congrats',
             title: 'Congratulate them & let them know the quiz is finished',
             detail: 'Tell them they passed and will receive no more quiz questions!',
+            example: 'Awesome job, you passed the interview! That’s all the quiz questions done — congrats! Are you free to do your Trial Moderator training right now, or would you like to schedule a time?',
           },
           {
             id: 'pass-review',
             title: 'Briefly explain any questions/rules they got wrong',
-            detail: 'Since they passed, clarify any 0 or 0.5 point answers now so they start training with 100% clarity.',
+            detail: 'Since they passed, clarify any missed or partial answers now so they start training with 100% clarity.',
+            example: 'Before we start training, let’s quickly go over the question you missed: for a Legal Megabase, remember it requires BOTH 6+ players in the same party when created AND approval from a Moderator+.',
           },
           {
             id: 'pass-schedule',
@@ -205,21 +209,25 @@ export const TRAINING_SECTIONS_1: TrainingSection[] = [
         id: 'hb-access',
         title: 'Show how to access the Staff Site + Staff Handbook',
         detail: 'Do NOT waste time showing tabs they won’t need as a Trial Moderator.',
+        example: 'Here is our Staff Hub and Handbook — as a T-Mod, you’ll mainly use the Punishment Calculator, Staff Handbook, and Server Rules tabs during sits.',
       },
       {
         id: 'hb-points',
         title: 'Cover every relevant T-Mod point in the Staff Handbook',
         detail: 'Keep your tone conversational and skip higher-rank responsibilities or in-game command lists.',
+        example: 'As a Trial Moderator, your main focus is taking F11 sits in-game, being fair and lenient, and asking a Senior Moderator+ whenever a punishment requires a server ban.',
       },
       {
         id: 'hb-offenses',
         title: 'Punishment Table: Explain Offenses (with examples)',
         detail: 'Show how each rule maps to its escalation ladder and penalty points.',
+        example: 'If a player commits RDM with 0 active RDM warns, that’s a [1st] Offence (1 Point — Verbal/Warning). If they RDM again while that warn is still active, it moves to [2nd] Offence (30m Dmgban/Weapon Blacklist), and [3rd] is 1h Dmgban/Weapon Blacklist.',
       },
       {
         id: 'hb-expiration',
         title: 'Punishment Table: Explain Warning Expiration clearly',
         detail: 'Emphasize that warnings ONLY start to expire AFTER the punishment has been fully served.',
+        example: 'Say a player gets a 3-day ban for an offence with a 1-month expiration: that 1-month timer does NOT start ticking until AFTER their 3-day ban is completely finished.',
         badge: 'Crucial Detail',
         badgeColor: 'orange',
       },
@@ -227,11 +235,13 @@ export const TRAINING_SECTIONS_1: TrainingSection[] = [
         id: 'hb-stacking',
         title: 'Punishment Table: Explain Stacking (with examples)',
         detail: 'Only RDM, ARDM, and RDA stack (up to 4 counts = 1 single warn escalated by count; 5+ = Mass).',
+        example: 'Only RDM, ARDM, and RDA stack. If someone has 0 active RDM warns and kills 3 players in one sit (RDM x3), you do NOT give 3 separate warns — you issue 1 single warn escalated to the 3rd step: "RDM x3 | (3rd) Offence | 1h Dmgban/Weapon Blacklist". If they hit 5+ kills, it becomes MRDM.',
       },
       {
         id: 'hb-ltap',
         title: 'Punishment Table: Explain LTAP (+1 Offence & Jail Conversion)',
         detail: 'Show how disconnecting to avoid punishment adds + LTAP, escalates by +1 offence, and converts the punishment to a Jail.',
+        example: 'If a player has an active RDM 1st warn, commits 1 new RDM (which would be 2nd — 30m Dmgban), and disconnects to avoid the sit, LTAP bumps it +1 offence to [3rd] AND converts the punishment to a Jail: "RDM + LTAP | (3rd) Offence | 2h Jail".',
       },
     ],
     smodTips: [

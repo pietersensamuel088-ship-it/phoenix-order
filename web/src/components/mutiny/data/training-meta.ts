@@ -4,6 +4,7 @@ export interface TrainingChecklistItem {
   id: string;
   title: string;
   detail?: string;
+  example?: string;
   badge?: string;
   badgeColor?: string;
   copyText?: string;

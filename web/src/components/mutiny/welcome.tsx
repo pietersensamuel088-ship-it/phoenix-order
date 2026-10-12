@@ -3,18 +3,14 @@ import {
   Avatar, Badge, Box, Button, CopyButton, Container, Group, Loader, Paper, SimpleGrid, Stack, Text, TextInput, ThemeIcon, Title,
 } from '@mantine/core';
 import {
-  LuCalculator, LuCheck, LuChevronRight, LuCopy, LuGamepad2,
+  LuAward, LuCalculator, LuCheck, LuChevronRight, LuCopy, LuGamepad2,
   LuMinus, LuPlus, LuRotateCcw, LuScrollText, LuShieldCheck, LuTerminal,
 } from 'react-icons/lu';
 import { api } from '../../lib/api';
 import { MutinyMe } from './shared';
+import { SitCreditsPayload } from './sit-credits';
 import { BRAND_GRADIENT } from '../../app/theme';
 import '../../styles/mutiny.css';
-
-interface GameStatsResponse {
-  sits: number;
-  sits_since: string;
-}
 
 const QUICK_STAFF_BINDS = [
   { label: '!blogs', cmd: 'bind b "say !blogs"' },
@@ -27,15 +23,19 @@ export function WelcomeTab({ me, onNavigate }: { me: MutinyMe; onNavigate: (slug
   const steamConnected = Boolean(me.steam?.steam_id64);
 
   const [sits, setSits] = useState<number>(0);
+  const [ticketCredits, setTicketCredits] = useState<number>(0);
+  const [combinedSits, setCombinedSits] = useState<number>(0);
   const [sitsSince, setSitsSince] = useState<string | null>(null);
   const [sitsLoading, setSitsLoading] = useState<boolean>(true);
   const [sitsBusy, setSitsBusy] = useState<boolean>(false);
-  const [sitBindKey, setSitBindKey] = useState<string>('p');
+  const [sitBindKey, setSitBindKey] = useState<string>('f9');
 
   const loadGameStats = useCallback(async () => {
     try {
-      const res: GameStatsResponse = await api('/member/game-stats');
-      setSits(typeof res.sits === 'number' ? res.sits : 0);
+      const res: SitCreditsPayload = await api('/mutiny/sit-credits');
+      setSits(res.in_game_sits);
+      setTicketCredits(res.ticket_credits);
+      setCombinedSits(res.combined_sits);
       setSitsSince(res.sits_since || null);
     } catch {
       // Ignore if not available in offline dev preview
@@ -52,12 +52,11 @@ export function WelcomeTab({ me, onNavigate }: { me: MutinyMe; onNavigate: (slug
     if (sitsBusy) return;
     setSitsBusy(true);
     try {
-      const res: GameStatsResponse = await api('/member/sits/adjust', {
+      await api('/member/sits/adjust', {
         method: 'POST',
         body: JSON.stringify({ delta }),
       });
-      setSits(typeof res.sits === 'number' ? res.sits : 0);
-      setSitsSince(res.sits_since || sitsSince);
+      await loadGameStats();
     } finally {
       setSitsBusy(false);
     }
@@ -78,7 +77,7 @@ export function WelcomeTab({ me, onNavigate }: { me: MutinyMe; onNavigate: (slug
     ? new Date(sitsSince).toLocaleDateString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
     : 'This Week';
 
-  const cleanBindKey = (sitBindKey.trim() || 'p').replace(/"/g, '');
+  const cleanBindKey = (sitBindKey.trim() || 'f9').replace(/"/g, '');
   const sitBindCommand = `bind ${cleanBindKey} "echo PO_SIT_TAKEN"`;
 
   return (
@@ -111,29 +110,40 @@ export function WelcomeTab({ me, onNavigate }: { me: MutinyMe; onNavigate: (slug
               </Box>
             </Group>
 
-            <Button
-              variant="gradient"
-              gradient={BRAND_GRADIENT}
-              radius="xl"
-              size="md"
-              leftSection={<LuCalculator size={18} />}
-              onClick={() => onNavigate('calculator')}
-            >
-              Open Punishment Calculator
-            </Button>
+            <Group gap="xs">
+              <Button
+                variant="default"
+                radius="xl"
+                size="md"
+                leftSection={<LuAward size={18} />}
+                onClick={() => onNavigate('sits')}
+              >
+                Sits &amp; Credits
+              </Button>
+              <Button
+                variant="gradient"
+                gradient={BRAND_GRADIENT}
+                radius="xl"
+                size="md"
+                leftSection={<LuCalculator size={18} />}
+                onClick={() => onNavigate('calculator')}
+              >
+                Open Punishment Calculator
+              </Button>
+            </Group>
           </Group>
         </Paper>
 
         {/* Personal Weekly Sit Counter & Quick Keybind Tracker (T-Mod+) */}
         <Paper p={{ base: 'lg', sm: 'xl' }} className="welcome-sit-card">
           <SimpleGrid cols={{ base: 1, md: 2 }} spacing="xl">
-            {/* Left: Personal Sit Counter */}
+            {/* Left: Personal Sit Counter + Ticket Credits + Combined Total */}
             <Stack justify="space-between" gap="md">
               <Box>
-                <Group justify="space-between" align="center" mb={6}>
+                <Group justify="space-between" align="center" mb={10}>
                   <Group gap="xs">
                     <Badge color="orange" variant="filled" size="sm" radius="xl">
-                      Weekly Sit Tracker
+                      Weekly Sit &amp; Credit Tracker
                     </Badge>
                     <Badge color="gray" variant="light" size="xs" radius="xl">
                       Since {formattedSince}
@@ -142,19 +152,32 @@ export function WelcomeTab({ me, onNavigate }: { me: MutinyMe; onNavigate: (slug
                   {sitsLoading && <Loader size="xs" color="orange" />}
                 </Group>
 
-                <Group align="baseline" gap="md" my="xs">
-                  <Text className="welcome-sit-number" c="white">
-                    {sits}
-                  </Text>
-                  <Box>
-                    <Text fw={700} size="sm" c="white">
-                      Sits Taken This Week
+                <SimpleGrid cols={3} spacing="sm" my="xs">
+                  <Box p="sm" className="welcome-sit-mini-stat">
+                    <Text size="11px" c="dimmed" fw={700} tt="uppercase">
+                      In-Game Sits
                     </Text>
-                    <Text size="xs" c="dimmed">
-                      Tracks automatically from GMod console bind or manual +/- buttons below.
+                    <Text fw={900} size="xl" c="white">
+                      {sits}
                     </Text>
                   </Box>
-                </Group>
+                  <Box p="sm" className="welcome-sit-mini-stat">
+                    <Text size="11px" c="dimmed" fw={700} tt="uppercase">
+                      Ticket Credits
+                    </Text>
+                    <Text fw={900} size="xl" c="orange.3">
+                      +{ticketCredits}
+                    </Text>
+                  </Box>
+                  <Box p="sm" className="welcome-sit-mini-combined">
+                    <Text size="11px" c="orange.2" fw={800} tt="uppercase">
+                      Final Sit Count
+                    </Text>
+                    <Text fw={900} size="xl" c="white">
+                      {combinedSits}
+                    </Text>
+                  </Box>
+                </SimpleGrid>
               </Box>
 
               <Group gap="xs" wrap="wrap">
@@ -167,7 +190,7 @@ export function WelcomeTab({ me, onNavigate }: { me: MutinyMe; onNavigate: (slug
                   loading={sitsBusy}
                   onClick={() => handleAdjustSit(1)}
                 >
-                  +1 Sit Taken
+                  +1 Sit
                 </Button>
                 <Button
                   size="sm"
@@ -177,7 +200,17 @@ export function WelcomeTab({ me, onNavigate }: { me: MutinyMe; onNavigate: (slug
                   disabled={sits <= 0 || sitsBusy}
                   onClick={() => handleAdjustSit(-1)}
                 >
-                  -1 Sit
+                  -1
+                </Button>
+                <Button
+                  size="sm"
+                  radius="xl"
+                  color="orange"
+                  variant="light"
+                  leftSection={<LuAward size={15} />}
+                  onClick={() => onNavigate('sits')}
+                >
+                  Claim Ticket Credits
                 </Button>
                 <Button
                   size="sm"
@@ -188,7 +221,7 @@ export function WelcomeTab({ me, onNavigate }: { me: MutinyMe; onNavigate: (slug
                   disabled={sitsBusy}
                   onClick={handleResetSits}
                 >
-                  Reset Counter
+                  Reset
                 </Button>
               </Group>
             </Stack>

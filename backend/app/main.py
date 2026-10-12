@@ -2054,4 +2054,129 @@ async def update_mutiny_settings(data: dict, user: dict = Depends(require("admin
     await db.commit()
     return {"ok": True}
 
+MUTINY_CREDIT_TASKS: dict[str, dict] = {
+    "general_support": {"label": "General Support", "credits": 2, "min_level": 1},
+    "compensation_req": {"label": "Compensation Request", "credits": 3, "min_level": 1},
+    "player_report": {"label": "Player Report", "credits": 4, "min_level": 1},
+    "staff_report": {"label": "Staff Report", "credits": 5, "min_level": 1},
+    "warn_ban_appeal": {"label": "Warn / Ban Appeal", "credits": 4, "min_level": 1},
+    "staff_interview": {"label": "Staff Interview", "credits": 3, "min_level": 1},
+    "staff_training": {"label": "Staff Training", "credits": 12, "min_level": 1},
+    "interview_overview": {"label": "Interview Overview (Admin+)", "credits": 1, "min_level": 4},
+    "training_overview": {"label": "Training Overview (Admin+)", "credits": 5, "min_level": 4},
+    "event": {"label": "Event", "credits": None, "min_level": 1},
+    "admin_tasks": {"label": "Admin Tasks", "credits": None, "min_level": 1},
+}
+
+class MutinyCreditClaimCreate(BaseModel):
+    task_key: str = Field(min_length=1, max_length=64)
+    custom_credits: int | None = Field(default=None, ge=1, le=200)
+    reference: str = Field(min_length=1, max_length=250)
+    submitting_as: str | None = Field(default=None, max_length=120)
+    steam_id64: str | None = Field(default=None, max_length=32)
+
+async def build_mutiny_sit_credits_payload(user: dict, db: AsyncSession) -> dict:
+    uid = user["id"]
+    sits_since, _ = await counters_since(db, f"sit_reset:{uid}")
+    if sits_since.tzinfo is None:
+        sits_since = sits_since.replace(tzinfo=timezone.utc)
+    in_game_sits = await db.scalar(
+        select(func.count())
+        .select_from(GameAlert)
+        .where(GameAlert.kind == "sit", GameAlert.reporter_id == uid, GameAlert.created_at >= sits_since)
+    ) or 0
+    row = await db.get(Setting, f"mutiny_credits:{uid}")
+    all_claims = list((row.value or {}).get("claims", [])) if row else []
+    active_claims = []
+    for c in all_claims:
+        try:
+            dt = datetime.fromisoformat(c["created_at"])
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            if dt >= sits_since:
+                active_claims.append(c)
+        except Exception:
+            active_claims.append(c)
+    active_claims.sort(key=lambda c: c.get("created_at", ""), reverse=True)
+    ticket_credits = sum(int(c.get("credits", 0)) for c in active_claims)
+    return {
+        "in_game_sits": int(in_game_sits),
+        "ticket_credits": int(ticket_credits),
+        "combined_sits": int(in_game_sits) + int(ticket_credits),
+        "sits_since": sits_since.isoformat(),
+        "claims": active_claims,
+    }
+
+@app.get("/api/mutiny/sit-credits")
+async def get_mutiny_sit_credits(user: dict = Depends(mutiny_staff_user), db: AsyncSession = Depends(get_session)):
+    return await build_mutiny_sit_credits_payload(user, db)
+
+@app.post("/api/mutiny/sit-credits")
+@limiter.limit("30/minute")
+async def create_mutiny_sit_credit(
+    request: Request,
+    data: MutinyCreditClaimCreate,
+    user: dict = Depends(mutiny_staff_user),
+    db: AsyncSession = Depends(get_session),
+):
+    task = MUTINY_CREDIT_TASKS.get(data.task_key)
+    if not task:
+        raise HTTPException(422, "Unknown task type selected.")
+    staff_level = int((user.get("mutiny_role") or {}).get("level") or 1)
+    if staff_level < int(task["min_level"]):
+        raise HTTPException(403, f"{task['label']} requires Admin+ clearance.")
+    if task["credits"] is None:
+        if not data.custom_credits or data.custom_credits < 1:
+            raise HTTPException(422, "Please enter how many credits were given for Event / Admin Tasks.")
+        credits = int(data.custom_credits)
+    else:
+        credits = int(task["credits"])
+
+    ref = data.reference.strip()
+    if not ref:
+        raise HTTPException(422, "Ticket number or member trained is required.")
+
+    member: Member = user["member"]
+    uid = user["id"]
+    key = f"mutiny_credits:{uid}"
+    row = await db.get(Setting, key)
+    claims = list((row.value or {}).get("claims", [])) if row else []
+    claim = {
+        "id": secrets.token_hex(8),
+        "task_key": data.task_key,
+        "task_label": task["label"],
+        "credits": credits,
+        "reference": ref,
+        "submitting_as": (data.submitting_as or member.display_name or member.username or "Staff").strip(),
+        "steam_id64": (data.steam_id64 or member.steam_id64 or "").strip() or None,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    claims.append(claim)
+    # Keep last 200 claims per staff member so the JSON stays compact
+    claims = claims[-200:]
+    if row is None:
+        db.add(Setting(key=key, value={"claims": claims}))
+    else:
+        row.value = {"claims": claims}
+    await db.commit()
+    return await build_mutiny_sit_credits_payload(user, db)
+
+@app.delete("/api/mutiny/sit-credits/{claim_id}")
+@limiter.limit("30/minute")
+async def delete_mutiny_sit_credit(
+    request: Request,
+    claim_id: str,
+    user: dict = Depends(mutiny_staff_user),
+    db: AsyncSession = Depends(get_session),
+):
+    uid = user["id"]
+    key = f"mutiny_credits:{uid}"
+    row = await db.get(Setting, key)
+    if row and row.value:
+        claims = [c for c in row.value.get("claims", []) if c.get("id") != claim_id]
+        row.value = {"claims": claims}
+        await db.commit()
+    return await build_mutiny_sit_credits_payload(user, db)
+
+
 

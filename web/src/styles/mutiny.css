@@ -79,4 +79,12 @@
 .welcome-sit-card { border-radius: 20px !important; background: linear-gradient(145deg, rgba(22, 24, 31, 0.94), rgba(15, 16, 22, 0.97)) !important; border: 1px solid rgba(255, 104, 38, 0.28) !important; }
 .welcome-sit-number { font-size: 2.8rem !important; font-weight: 900 !important; line-height: 1 !important; letter-spacing: -1px !important; }
 .welcome-sit-bind-box { border-radius: 14px !important; background: rgba(0, 0, 0, 0.32) !important; border: 1px solid rgba(255, 255, 255, 0.08) !important; }
+.welcome-sit-mini-stat { border-radius: 12px !important; background: rgba(255, 255, 255, 0.03) !important; border: 1px solid rgba(255, 255, 255, 0.08) !important; }
+.welcome-sit-mini-combined { border-radius: 12px !important; background: linear-gradient(135deg, rgba(255, 104, 38, 0.22), rgba(240, 68, 24, 0.08)) !important; border: 1px solid rgba(255, 104, 38, 0.45) !important; }
+.sit-credits-stat-card { border-radius: 18px !important; background: rgba(20, 22, 28, 0.85) !important; border: 1px solid rgba(255, 255, 255, 0.08) !important; }
+.sit-credits-combined-card { border-radius: 18px !important; background: linear-gradient(145deg, rgba(35, 22, 18, 0.92), rgba(16, 17, 22, 0.96)) !important; border: 1.5px solid rgba(255, 104, 38, 0.5) !important; box-shadow: 0 8px 28px rgba(255, 104, 38, 0.14) !important; }
+.sit-credits-form-card { border-radius: 18px !important; background: rgba(20, 22, 28, 0.82) !important; border: 1px solid rgba(255, 255, 255, 0.08) !important; }
+.sit-credits-identity-box { border-radius: 14px !important; background: rgba(0, 0, 0, 0.35) !important; border: 1px solid rgba(255, 104, 38, 0.25) !important; }
+.sit-credits-step-box { border-radius: 12px !important; background: rgba(0, 0, 0, 0.32) !important; border: 1px solid rgba(255, 255, 255, 0.07) !important; }
+
 

@@ -1,6 +1,6 @@
 import React from 'react';
 import {
-  LuBookOpen, LuCalculator, LuGraduationCap, LuLayoutDashboard,
+  LuAward, LuBookOpen, LuCalculator, LuGraduationCap, LuLayoutDashboard,
   LuScrollText, LuUserRound,
 } from 'react-icons/lu';
 
@@ -86,6 +86,13 @@ export const MUTINY_NAV_ITEMS: MutinyNavItem[] = [
     slug: 'welcome',
     label: 'Welcome',
     icon: <LuLayoutDashboard />,
+    category: 'core',
+    minLevel: 1,
+  },
+  {
+    slug: 'sits',
+    label: 'Sits & Credits',
+    icon: <LuAward />,
     category: 'core',
     minLevel: 1,
   },

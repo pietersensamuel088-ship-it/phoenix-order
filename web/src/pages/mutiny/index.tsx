@@ -13,6 +13,7 @@ import { startDiscordLogin } from '../../lib/session';
 import { BRAND_GRADIENT } from '../../app/theme';
 import { MUTINY_NAV_ITEMS, MUTINY_PATH, MutinyMe, MutinyNavItem } from '../../components/mutiny/shared';
 import { WelcomeTab } from '../../components/mutiny/welcome';
+import { SitCreditsTab } from '../../components/mutiny/sit-credits';
 import { DetailsTab } from '../../components/mutiny/details';
 import { PunishmentCalculatorTab } from '../../components/mutiny/punishment-calculator';
 import { StaffHandbookTab } from '../../components/mutiny/staff-handbook';
@@ -313,6 +314,9 @@ export function MutinyStaffHub({ path }: { path: string }) {
           <>
             {activeItem.slug === 'welcome' && (
               <WelcomeTab me={me} onNavigate={handleNav} />
+            )}
+            {activeItem.slug === 'sits' && (
+              <SitCreditsTab me={me} />
             )}
             {activeItem.slug === 'details' && (
               <DetailsTab me={me} onReload={loadData} />

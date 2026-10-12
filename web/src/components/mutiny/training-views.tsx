@@ -64,6 +64,16 @@ function ChecklistRow({
                 {item.detail}
               </Text>
             )}
+            {item.example && (
+              <Box px="sm" py={6} mt={8} className="staff-training-example">
+                <Text size="11px" fw={700} c="orange.3" mb={2}>
+                  Example to tell / show trainee:
+                </Text>
+                <Text size="xs" c="gray.2" className="u-line-height-1-5">
+                  &ldquo;{item.example}&rdquo;
+                </Text>
+              </Box>
+            )}
           </Box>
         </Group>
 

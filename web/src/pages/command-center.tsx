@@ -23,6 +23,7 @@ import { AnnouncementsPage } from './announcements';
 import { AuditLogsPage } from './audit';
 import { SettingsPage } from './settings';
 import { GameAlertsPage } from './game-alerts';
+import { HallOfFamePage } from './member/hall-of-fame';
 
 /** Same rule as the backend's `require()`: admin implies everything, loa.manage implies loa.read. */
 export const hasPermission = (permissions: string[] | undefined, permission: string) =>
@@ -120,6 +121,7 @@ export function CommandCenter({ path }: { path: string }) {
     Your rank does not include the <Code>{navPermission[page]}</Code> permission needed for {page}.
   </EmptyState>;
   else if (page === 'Dashboard') content = <>{sourceError('stats')}<Dashboard stats={data.stats || {}} /></>;
+  else if (page === 'Hall of Fame') content = <HallOfFamePage currentDiscordId={me?.discord_id} />;
   else if (page === 'Members') content = <>{sourceError('members')}<MembersPage rows={data.members || []} ranks={data.ranks || []} onProfile={id => navigate(`${CC}/members/${id}`)} /></>;
   else if (page === 'Tickets') content = <>{sourceError('tickets')}<TicketsPage rows={data.tickets || []} canAdmin={can('admin')} reload={reload} /></>;
   else if (page === 'Blacklist') content = <>{sourceError('blacklists')}<BlacklistPage rows={data.blacklists || []} members={data.members || []} reload={reloadAfterQueue} /></>;

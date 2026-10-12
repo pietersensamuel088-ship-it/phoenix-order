@@ -365,6 +365,180 @@ async def member_roster(q: str="", user: dict=Depends(member_user), db: AsyncSes
     activity={"online":0,"idle":1,"dnd":2}
     return sorted(result,key=lambda r:(-(r["rank"]["position"] if r["rank"] else -1),activity.get(r["status"],3),(r["display_name"] or "").casefold()))
 
+def _format_tenure(days: int) -> str:
+    if days >= 365:
+        y, rem = divmod(days, 365)
+        m = rem // 30
+        return f"{y}y {m}m" if m else f"{y}y"
+    if days >= 30:
+        m, d = divmod(days, 30)
+        return f"{m}m {d}d" if d else f"{m}m"
+    return f"{days}d"
+
+def _veteran_badge(days: int) -> dict:
+    if days >= 365: return {"label": "1Y+ Order Legend", "color": "red"}
+    if days >= 180: return {"label": "6M+ Elder Phoenix", "color": "orange"}
+    if days >= 90: return {"label": "3M+ Vanguard Veteran", "color": "yellow"}
+    if days >= 30: return {"label": "1M+ Sworn Member", "color": "teal"}
+    return {"label": "Initiate", "color": "gray"}
+
+@app.get("/api/member/hall-of-fame")
+async def member_hall_of_fame(user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
+    now = datetime.now(timezone.utc)
+    rows = (await db.scalars(select(Member).where(Member.left_at.is_(None)).order_by(Member.display_name).limit(300))).all()
+    ranks = (await db.scalars(select(Rank).where(Rank.active.is_(True)))).all()
+    discord_roles = {r.discord_role_id: r for r in (await db.scalars(select(DiscordRole))).all()}
+    loa_ids = set((await db.scalars(select(Loa.member_id).where(Loa.active.is_(True)))).all())
+
+    # Weekly & 90-day game alerts (excluding staff sits)
+    since, _ = await counters_since(db)
+    if since.tzinfo is None:
+        since = since.replace(tzinfo=timezone.utc)
+    alert_rows = (await db.scalars(
+        select(GameAlert).where(
+            GameAlert.kind != "sit",
+            GameAlert.created_at >= now - timedelta(days=90),
+        )
+    )).all()
+
+    stats_by_member: dict[int, dict] = {}
+    for a in alert_rows:
+        created = a.created_at if a.created_at.tzinfo else a.created_at.replace(tzinfo=timezone.utc)
+        is_this_week = created >= since
+        for rep_id in (a.reporters or []):
+            st = stats_by_member.setdefault(int(rep_id), {
+                "turf": 0, "defense": 0, "kills": 0, "payouts": 0, "weekly_reports": 0, "total_reports": 0,
+            })
+            if a.kind in ("territory", "turfwar", "turf_won"):
+                st["turf"] += 1
+            elif a.kind in ("scanner", "raid"):
+                st["defense"] += 1
+            elif a.kind == "kill":
+                st["kills"] += 1
+            elif a.kind == "payout":
+                st["payouts"] += 1
+            if a.kind in game_alerts.COUNTED:
+                st["total_reports"] += 1
+                if is_this_week:
+                    st["weekly_reports"] += 1
+
+    # Meeting attendance counts
+    meeting_rows = (await db.execute(
+        select(MeetingForm.member_id, func.count())
+        .where(MeetingForm.attendance == "yes")
+        .group_by(MeetingForm.member_id)
+    )).all()
+    meetings_by_member = {int(mid): int(cnt) for mid, cnt in meeting_rows}
+
+    entries = []
+    for m in rows:
+        m_role_ids = [int(x) for x in (m.discord_roles or []) if str(x).isdigit()]
+        held_ranks = [r for r in ranks if r.discord_role_id in m_role_ids]
+        current = max(held_ranks, key=lambda r: r.position, default=None)
+        held_discord_roles = [
+            {"id": str(rid), "name": discord_roles[rid].name, "color": discord_roles[rid].color}
+            for rid in m_role_ids if rid in discord_roles and discord_roles[rid].name != "@everyone"
+        ]
+        has_gang_role = bool(current is not None or len(held_discord_roles) > 0)
+        has_official_rank = current is not None
+        role_tier = 2 if has_official_rank else (1 if has_gang_role else 0)
+
+        joined_dt = None
+        days_in_gang = 0
+        if m.joined_at:
+            joined_dt = m.joined_at if m.joined_at.tzinfo else m.joined_at.replace(tzinfo=timezone.utc)
+            days_in_gang = max(0, (now - joined_dt).days)
+
+        st = stats_by_member.get(m.discord_id, {
+            "turf": 0, "defense": 0, "kills": 0, "payouts": 0, "weekly_reports": 0, "total_reports": 0,
+        })
+        meetings_attended = meetings_by_member.get(m.discord_id, 0)
+        rank_pos = current.position if current else 0
+
+        # Prestige score prioritizes Gang Role holders, Time in Gang, Rank Authority, Combat/Turf/Defense, and Meetings
+        prestige_score = (
+            (300 if has_official_rank else (120 if has_gang_role else 0))
+            + (rank_pos * 6)
+            + (days_in_gang * 2)
+            + (st["turf"] * 25)
+            + (st["defense"] * 20)
+            + (st["kills"] * 10)
+            + (st["payouts"] * 15)
+            + (meetings_attended * 40)
+        )
+        weekly_score = (
+            (150 if has_official_rank else (60 if has_gang_role else 0))
+            + (rank_pos * 2)
+            + (st["weekly_reports"] * 30)
+            + (st["turf"] * 10)
+            + (st["defense"] * 10)
+            + (meetings_attended * 20)
+            + min(days_in_gang, 90)
+        )
+
+        entries.append({
+            "discord_id": str(m.discord_id),
+            "display_name": m.display_name,
+            "username": m.username,
+            "game_name": m.game_name,
+            "avatar_url": m.avatar_url,
+            "status": m.status or ("online" if m.is_online else "offline"),
+            "on_loa": m.discord_id in loa_ids,
+            "joined_at": joined_dt.isoformat() if joined_dt else None,
+            "days_in_gang": days_in_gang,
+            "tenure_label": _format_tenure(days_in_gang),
+            "veteran_badge": _veteran_badge(days_in_gang),
+            "has_gang_role": has_gang_role,
+            "has_official_rank": has_official_rank,
+            "role_tier": role_tier,
+            "rank": {
+                "name": current.name,
+                "position": current.position,
+                "role_id": str(current.discord_role_id),
+                "staff_access": bool(current.staff_access),
+            } if current else None,
+            "discord_roles": held_discord_roles[:4],
+            "stats": {
+                "turf": st["turf"],
+                "defense": st["defense"],
+                "kills": st["kills"],
+                "payouts": st["payouts"],
+                "weekly_reports": st["weekly_reports"],
+                "total_reports": st["total_reports"],
+                "combat_total": st["turf"] + st["defense"] + st["kills"],
+                "meetings_attended": meetings_attended,
+            },
+            "prestige_score": prestige_score,
+            "weekly_score": weekly_score,
+        })
+
+    # Always prioritize members with gang roles first (role_tier desc), then by Prestige Score
+    entries.sort(key=lambda x: (-x["role_tier"], -x["prestige_score"], -x["days_in_gang"], (x["display_name"] or "").casefold()))
+    for idx, item in enumerate(entries, start=1):
+        item["overall_rank"] = idx
+
+    # Pool of members with gang roles for MVP Spotlight Podium (fallback to all entries if none)
+    gang_pool = [e for e in entries if e["has_gang_role"]] or entries
+
+    mvp_overall = max(gang_pool, key=lambda x: (x["role_tier"], x["prestige_score"], x["days_in_gang"]), default=None)
+    mvp_veteran = max(gang_pool, key=lambda x: (x["role_tier"], x["days_in_gang"], x["prestige_score"]), default=None)
+    mvp_warlord = max(gang_pool, key=lambda x: (x["role_tier"], x["stats"]["combat_total"], x["stats"]["weekly_reports"], x["prestige_score"]), default=None)
+    mvp_command = max(gang_pool, key=lambda x: (x["role_tier"], (x["rank"]["position"] if x["rank"] else 0), x["stats"]["meetings_attended"], x["days_in_gang"]), default=None)
+
+    return {
+        "generated_at": now.isoformat(),
+        "weekly_since": since.isoformat(),
+        "total_members": len(entries),
+        "gang_role_members": len([e for e in entries if e["has_gang_role"]]),
+        "spotlights": {
+            "overall_mvp": mvp_overall,
+            "longest_veteran": mvp_veteran,
+            "combat_champion": mvp_warlord,
+            "command_prestige": mvp_command,
+        },
+        "members": entries,
+    }
+
 @app.get("/api/member/loa")
 async def member_loa_history(user: dict=Depends(member_user), db: AsyncSession=Depends(get_session)):
     rows=(await db.scalars(select(Loa).where(Loa.member_id==user["id"]).order_by(Loa.created_at.desc()))).all()

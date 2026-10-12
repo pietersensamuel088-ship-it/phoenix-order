@@ -5,7 +5,7 @@ import {
 import { useDisclosure } from '@mantine/hooks';
 import {
   LuArrowLeft, LuBellRing, LuCalendarClock, LuCalendarPlus, LuClipboardPen, LuCrown, LuGamepad2, LuHistory, LuInbox, LuLogIn,
-  LuMegaphone, LuNotebookText, LuUserRound, LuUsers,
+  LuMegaphone, LuNotebookText, LuTrophy, LuUserRound, LuUsers,
 } from 'react-icons/lu';
 import { api, Row } from '../../lib/api';
 import { presenceLabels, presenceOf } from '../../lib/format';
@@ -21,6 +21,7 @@ import { MeetingFormPage } from './meeting-form';
 import { FormsPage } from './tickets';
 import { MyLoaPage, SubmitLoaPage } from './loa';
 import { AnnouncementsPage, HistoryPage, MeetingsPage, RanksPage, RosterPage } from './info';
+import { HallOfFamePage } from './hall-of-fame';
 import { AlertsHeaderActions, AlertsPage } from './alerts';
 
 const navItems = [
@@ -30,6 +31,7 @@ const navItems = [
   { slug: 'forms', label: 'Forms & Tickets', icon: <LuInbox /> },
   { slug: 'my-loa', label: 'My LOA', icon: <LuCalendarClock /> },
   { slug: 'history', label: 'My Activity', icon: <LuHistory /> },
+  { slug: 'hall-of-fame', label: 'Hall of Fame', icon: <LuTrophy /> },
   { slug: 'roster', label: 'Roster', icon: <LuUsers /> },
   { slug: 'ranks', label: 'Rank Hierarchy', icon: <LuCrown /> },
   { slug: 'announcements', label: 'Announcements', icon: <LuMegaphone /> },
@@ -40,7 +42,7 @@ const navItems = [
 const navGroups = [
   { label: 'My Account', slugs: ['profile', 'steam', 'my-loa', 'history'] },
   { label: 'In Game', slugs: ['alerts'] },
-  { label: 'The Order', slugs: ['roster', 'ranks'] },
+  { label: 'The Order', slugs: ['hall-of-fame', 'roster', 'ranks'] },
   { label: 'Updates', slugs: ['announcements', 'meetings'] },
   { label: 'Actions', slugs: ['meeting-form', 'forms', 'submit-loa'] },
 ];
@@ -114,6 +116,7 @@ export function MemberPanel({ path }: { path: string }) {
   else if (slug === 'my-loa') content = <MyLoaPage />;
   else if (slug === 'history') content = <HistoryPage />;
   else if (slug === 'submit-loa') content = <SubmitLoaPage me={me} onSubmitted={loadMe} />;
+  else if (slug === 'hall-of-fame') content = <HallOfFamePage currentDiscordId={me.discord_id} />;
   else if (slug === 'roster') content = <RosterPage />;
   else if (slug === 'ranks') content = <RanksPage currentRoleId={me.rank?.role_id} />;
   else if (slug === 'announcements') content = <AnnouncementsPage />;

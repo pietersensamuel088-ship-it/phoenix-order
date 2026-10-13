@@ -3,9 +3,18 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from sqlalchemy import func, select, text, update
 from .db import SessionLocal
+from .discord_tickets import (
+    ALL_PRIORITIES,
+    CLOSE_DELAY_MAP,
+    format_ticket_channel_name,
+    make_history_event,
+    resolve_ticket_settings,
+    serialize_ticket_detail,
+    serialize_ticket_summary,
+)
 from .game_alerts import CHANNEL_FIELDS, GAME_ALERT_MAX_AGE
 from .permissions import granted_by_discord, rank_number, rank_position
-from .models import Announcement, ActionStatus, AuditLog, Blacklist, CustomMeeting, DiscordRole, GameAlert, Loa, ManagedAction, Member, PayoutPayment, PayoutRound, Rank, Setting, TempPartyGrant, Wheel
+from .models import Announcement, ActionStatus, AuditLog, Blacklist, CustomMeeting, DiscordRole, DiscordTicket, GameAlert, Loa, ManagedAction, Member, PayoutPayment, PayoutRound, Rank, Setting, TempPartyGrant, Wheel
 
 
 def member_payload(member) -> dict:
@@ -382,14 +391,22 @@ async def channel_overrides() -> dict:
 
 
 async def publish_channel_state(defaults: dict, guild) -> None:
-    """Tell the website the bot's built-in channel defaults and the server's text channels."""
+    """Tell the website the bot's built-in channel defaults, text channels, and categories."""
     channels = [
         {"id": str(c.id), "name": c.name, "category": c.category.name if c.category else None, "position": c.position}
         for c in sorted(guild.text_channels, key=lambda c: (c.category.position if c.category else -1, c.position))
     ] if guild else []
+    categories = [
+        {"id": str(cat.id), "name": cat.name, "position": cat.position}
+        for cat in sorted(getattr(guild, "categories", []), key=lambda c: c.position)
+    ] if guild else []
+    now_iso = datetime.now(timezone.utc).isoformat()
     async with SessionLocal() as db:
-        for key, value in (("channel_defaults", {k: str(v) if v else None for k, v in defaults.items()}),
-                           ("guild_text_channels", {"channels": channels, "updated_at": datetime.now(timezone.utc).isoformat()})):
+        for key, value in (
+            ("channel_defaults", {k: str(v) if v else None for k, v in defaults.items()}),
+            ("guild_text_channels", {"channels": channels, "updated_at": now_iso}),
+            ("guild_categories", {"categories": categories, "updated_at": now_iso}),
+        ):
             setting = await db.get(Setting, key)
             if setting is None:
                 db.add(Setting(key=key, value=value))
@@ -472,3 +489,540 @@ async def finish_game_alert(alert_id: int, channel_id: int | None = None, messag
             if not error:
                 row.posted_at, row.channel_id, row.message_id = datetime.now(timezone.utc), channel_id, message_id
         await db.commit()
+
+
+# ---------------------------------------------------------------------------
+# Discord Ticket System (persistence & lifecycle)
+# ---------------------------------------------------------------------------
+async def get_ticket_settings(session_factory=None) -> dict:
+    """Return resolved Discord ticket settings from the database (falling back to defaults)."""
+    session_factory = session_factory or SessionLocal
+    async with session_factory() as db:
+        setting = await db.get(Setting, "discord_ticket_settings")
+        return resolve_ticket_settings(setting.value if setting else None)
+
+
+async def save_ticket_panel_message(channel_id: int, message_id: int, session_factory=None) -> None:
+    """Record the last posted /ticket panel message ID and channel ID."""
+    session_factory = session_factory or SessionLocal
+    async with session_factory() as db:
+        setting = await db.get(Setting, "discord_ticket_settings")
+        current = resolve_ticket_settings(setting.value if setting else None)
+        current["panel_channel_id"] = str(channel_id)
+        current["panel_message_id"] = str(message_id)
+        if setting is None:
+            db.add(Setting(key="discord_ticket_settings", value=current))
+        else:
+            setting.value = current
+        await db.commit()
+
+
+async def allocate_discord_ticket_number(session_factory=None) -> int:
+    """Reserve a unique sequential ticket number that survives bot restarts."""
+    session_factory = session_factory or SessionLocal
+    async with session_factory() as db:
+        bind = db.get_bind()
+        if bind and bind.dialect.name == "postgresql":
+            await db.execute(text("SELECT pg_advisory_xact_lock(1516016499)"))
+        setting = await db.get(Setting, "discord_ticket_sequence")
+        highest = await db.scalar(select(func.max(DiscordTicket.ticket_number))) or 0
+        configured = int((setting.value or {}).get("next_number", 1)) if setting else 1
+        current = max(configured, int(highest) + 1)
+        if setting is None:
+            db.add(Setting(key="discord_ticket_sequence", value={"next_number": current + 1}))
+        else:
+            setting.value = {"next_number": current + 1}
+        await db.commit()
+        return current
+
+
+async def create_discord_ticket(
+    *,
+    ticket_number: int,
+    ticket_code: str,
+    type_key: str,
+    type_name: str,
+    category_id: int,
+    channel_id: int,
+    channel_name: str,
+    creator_id: int,
+    creator_name: str,
+    creator_avatar: str | None,
+    priority: str,
+    control_message_id: int | None = None,
+    notes_thread_id: int | None = None,
+    session_factory=None,
+) -> dict:
+    session_factory = session_factory or SessionLocal
+    now = datetime.now(timezone.utc)
+    initial_history = [
+        make_history_event(
+            "created",
+            creator_id,
+            creator_name,
+            {
+                "type_key": type_key,
+                "type_name": type_name,
+                "priority": priority,
+                "channel_id": str(channel_id),
+                "channel_name": channel_name,
+            },
+            now=now,
+        )
+    ]
+    async with session_factory() as db:
+        row = DiscordTicket(
+            ticket_number=ticket_number,
+            ticket_code=ticket_code,
+            type_key=type_key,
+            type_name=type_name,
+            category_id=category_id,
+            channel_id=channel_id,
+            channel_name=channel_name,
+            control_message_id=control_message_id,
+            creator_id=creator_id,
+            creator_name=creator_name,
+            creator_avatar=creator_avatar,
+            priority=priority,
+            status="open",
+            notes_thread_id=notes_thread_id,
+            added_members=[],
+            history=initial_history,
+            messages=[],
+            staff_notes_messages=[],
+            transcript_saved=False,
+            created_at=now,
+            updated_at=now,
+        )
+        db.add(row)
+        db.add(
+            AuditLog(
+                action="discord_ticket_created",
+                actor_id=creator_id,
+                target_id=creator_id,
+                old_value=None,
+                new_value={"ticket_code": ticket_code, "type_name": type_name, "channel_id": str(channel_id)},
+                reason=f"Opened Discord ticket {ticket_code} ({type_name})",
+            )
+        )
+        await db.commit()
+        await db.refresh(row)
+        return serialize_ticket_detail(row)
+
+
+async def get_ticket_by_channel(channel_id: int, session_factory=None) -> dict | None:
+    session_factory = session_factory or SessionLocal
+    async with session_factory() as db:
+        row = await db.scalar(select(DiscordTicket).where(DiscordTicket.channel_id == channel_id))
+        return serialize_ticket_detail(row) if row else None
+
+
+async def set_ticket_control_message(ticket_id: int, message_id: int, session_factory=None) -> None:
+    session_factory = session_factory or SessionLocal
+    async with session_factory() as db:
+        row = await db.get(DiscordTicket, ticket_id)
+        if row:
+            row.control_message_id = message_id
+            await db.commit()
+
+
+async def claim_discord_ticket(
+    channel_id: int,
+    actor_id: int,
+    actor_name: str,
+    session_factory=None,
+) -> tuple[bool, str, dict | None]:
+    session_factory = session_factory or SessionLocal
+    now = datetime.now(timezone.utc)
+    async with session_factory() as db:
+        row = await db.scalar(select(DiscordTicket).where(DiscordTicket.channel_id == channel_id))
+        if not row:
+            return False, "This channel is not an active Phoenix Order ticket.", None
+        if row.status == "closed":
+            return False, "This ticket is already closed and cannot be modified.", serialize_ticket_detail(row)
+        if row.claimed_by_id is not None:
+            if int(row.claimed_by_id) == int(actor_id):
+                return False, "You have already claimed this ticket.", serialize_ticket_detail(row)
+            return (
+                False,
+                f"This ticket is already claimed by <@{row.claimed_by_id}> (`{row.claimed_by_name}`). Only one staff member can claim a ticket at a time, though you can still assist.",
+                serialize_ticket_detail(row),
+            )
+        row.claimed_by_id = actor_id
+        row.claimed_by_name = actor_name
+        row.claimed_at = now
+        row.updated_at = now
+        row.history = [*list(row.history or []), make_history_event("claimed", actor_id, actor_name, now=now)]
+        await db.commit()
+        await db.refresh(row)
+        return True, f"Ticket claimed by <@{actor_id}>.", serialize_ticket_detail(row)
+
+
+async def release_discord_ticket_claim(
+    channel_id: int,
+    actor_id: int,
+    actor_name: str,
+    is_admin: bool = False,
+    session_factory=None,
+) -> tuple[bool, str, dict | None]:
+    session_factory = session_factory or SessionLocal
+    now = datetime.now(timezone.utc)
+    async with session_factory() as db:
+        row = await db.scalar(select(DiscordTicket).where(DiscordTicket.channel_id == channel_id))
+        if not row:
+            return False, "This channel is not an active Phoenix Order ticket.", None
+        if row.status == "closed":
+            return False, "This ticket is already closed.", serialize_ticket_detail(row)
+        if row.claimed_by_id is None:
+            return False, "This ticket is not currently claimed by anyone.", serialize_ticket_detail(row)
+        if int(row.claimed_by_id) != int(actor_id) and not is_admin:
+            return (
+                False,
+                f"Only the current claimer (<@{row.claimed_by_id}>) or an Administrator can release this claim.",
+                serialize_ticket_detail(row),
+            )
+        prev_id, prev_name = row.claimed_by_id, row.claimed_by_name
+        row.claimed_by_id = None
+        row.claimed_by_name = None
+        row.claimed_at = None
+        row.updated_at = now
+        row.history = [
+            *list(row.history or []),
+            make_history_event(
+                "claim_released",
+                actor_id,
+                actor_name,
+                {"previous_claimer_id": str(prev_id), "previous_claimer_name": prev_name},
+                now=now,
+            ),
+        ]
+        await db.commit()
+        await db.refresh(row)
+        return True, "Ticket claim released.", serialize_ticket_detail(row)
+
+
+async def record_ticket_member_added(
+    channel_id: int,
+    actor_id: int,
+    actor_name: str,
+    member_id: int,
+    member_name: str,
+    session_factory=None,
+) -> tuple[bool, str, dict | None]:
+    session_factory = session_factory or SessionLocal
+    now = datetime.now(timezone.utc)
+    async with session_factory() as db:
+        row = await db.scalar(select(DiscordTicket).where(DiscordTicket.channel_id == channel_id))
+        if not row:
+            return False, "This channel is not an active Phoenix Order ticket.", None
+        if row.status == "closed":
+            return False, "This ticket is closed.", serialize_ticket_detail(row)
+        existing = [m for m in (row.added_members or []) if str(m.get("id")) != str(member_id)]
+        existing.append({"id": str(member_id), "name": member_name, "added_by": str(actor_id), "added_at": now.isoformat()})
+        row.added_members = existing
+        row.updated_at = now
+        row.history = [
+            *list(row.history or []),
+            make_history_event("member_added", actor_id, actor_name, {"member_id": str(member_id), "member_name": member_name}, now=now),
+        ]
+        await db.commit()
+        await db.refresh(row)
+        return True, f"Added <@{member_id}> to the ticket.", serialize_ticket_detail(row)
+
+
+async def record_ticket_member_removed(
+    channel_id: int,
+    actor_id: int,
+    actor_name: str,
+    member_id: int,
+    member_name: str,
+    session_factory=None,
+) -> tuple[bool, str, dict | None]:
+    session_factory = session_factory or SessionLocal
+    now = datetime.now(timezone.utc)
+    async with session_factory() as db:
+        row = await db.scalar(select(DiscordTicket).where(DiscordTicket.channel_id == channel_id))
+        if not row:
+            return False, "This channel is not an active Phoenix Order ticket.", None
+        if row.status == "closed":
+            return False, "This ticket is closed.", serialize_ticket_detail(row)
+        if int(member_id) == int(row.creator_id):
+            return False, "You cannot remove the ticket owner from their own ticket.", serialize_ticket_detail(row)
+        row.added_members = [m for m in (row.added_members or []) if str(m.get("id")) != str(member_id)]
+        row.updated_at = now
+        row.history = [
+            *list(row.history or []),
+            make_history_event("member_removed", actor_id, actor_name, {"member_id": str(member_id), "member_name": member_name}, now=now),
+        ]
+        await db.commit()
+        await db.refresh(row)
+        return True, f"Removed <@{member_id}> from the ticket.", serialize_ticket_detail(row)
+
+
+async def set_discord_ticket_priority(
+    channel_id: int,
+    actor_id: int,
+    actor_name: str,
+    priority: str,
+    session_factory=None,
+) -> tuple[bool, str, dict | None]:
+    session_factory = session_factory or SessionLocal
+    if priority not in ALL_PRIORITIES:
+        return False, f"Invalid priority '{priority}'. Must be one of: {', '.join(ALL_PRIORITIES)}.", None
+    now = datetime.now(timezone.utc)
+    async with session_factory() as db:
+        row = await db.scalar(select(DiscordTicket).where(DiscordTicket.channel_id == channel_id))
+        if not row:
+            return False, "This channel is not an active Phoenix Order ticket.", None
+        if row.status == "closed":
+            return False, "This ticket is closed.", serialize_ticket_detail(row)
+        if row.priority == priority:
+            return False, f"Ticket priority is already set to **{priority}**.", serialize_ticket_detail(row)
+        old_priority = row.priority
+        row.priority = priority
+        row.updated_at = now
+        row.history = [
+            *list(row.history or []),
+            make_history_event("priority_changed", actor_id, actor_name, {"from": old_priority, "to": priority}, now=now),
+        ]
+        await db.commit()
+        await db.refresh(row)
+        return True, f"Ticket priority updated from **{old_priority}** to **{priority}**.", serialize_ticket_detail(row)
+
+
+async def request_discord_ticket_close(
+    channel_id: int,
+    actor_id: int,
+    actor_name: str,
+    delay_key: str,
+    reason: str,
+    now: datetime | None = None,
+    session_factory=None,
+) -> tuple[bool, str, dict | None]:
+    session_factory = session_factory or SessionLocal
+    delay_info = CLOSE_DELAY_MAP.get(delay_key)
+    if not delay_info:
+        return False, "Invalid closure delay selected.", None
+    clean_reason = (reason or "").strip()
+    if len(clean_reason) < 3:
+        return False, "A closure reason of at least 3 characters is required.", None
+    now = now or datetime.now(timezone.utc)
+    close_at = now + timedelta(seconds=delay_info["seconds"])
+    async with session_factory() as db:
+        row = await db.scalar(select(DiscordTicket).where(DiscordTicket.channel_id == channel_id))
+        if not row:
+            return False, "This channel is not an active Phoenix Order ticket.", None
+        if row.status == "closed":
+            return False, "This ticket is already closed.", serialize_ticket_detail(row)
+        if row.status == "close_pending" and row.close_at:
+            unix = int(row.close_at.timestamp())
+            return (
+                False,
+                f"A closure request is already pending for <t:{unix}:F> (<t:{unix}:R>). Cancel it first if you wish to change the timer.",
+                serialize_ticket_detail(row),
+            )
+        row.status = "close_pending"
+        row.close_reason = clean_reason[:1000]
+        row.close_requested_by_id = actor_id
+        row.close_requested_by_name = actor_name
+        row.close_delay_key = delay_key
+        row.close_delay_seconds = delay_info["seconds"]
+        row.close_at = close_at
+        row.last_close_error = None
+        row.updated_at = now
+        row.history = [
+            *list(row.history or []),
+            make_history_event(
+                "close_requested",
+                actor_id,
+                actor_name,
+                {
+                    "delay_key": delay_key,
+                    "delay_label": delay_info["label"],
+                    "delay_seconds": delay_info["seconds"],
+                    "reason": clean_reason[:1000],
+                    "close_at": close_at.isoformat(),
+                },
+                now=now,
+            ),
+        ]
+        await db.commit()
+        await db.refresh(row)
+        return True, f"Closure scheduled in **{delay_info['label']}**.", serialize_ticket_detail(row)
+
+
+async def set_ticket_close_message(ticket_id: int, message_id: int | None, session_factory=None) -> None:
+    session_factory = session_factory or SessionLocal
+    async with session_factory() as db:
+        row = await db.get(DiscordTicket, ticket_id)
+        if row:
+            row.close_message_id = message_id
+            await db.commit()
+
+
+async def cancel_discord_ticket_close(
+    channel_id: int,
+    actor_id: int,
+    actor_name: str,
+    session_factory=None,
+) -> tuple[bool, str, dict | None]:
+    session_factory = session_factory or SessionLocal
+    now = datetime.now(timezone.utc)
+    async with session_factory() as db:
+        row = await db.scalar(select(DiscordTicket).where(DiscordTicket.channel_id == channel_id))
+        if not row:
+            return False, "This channel is not an active Phoenix Order ticket.", None
+        if row.status == "closed":
+            return False, "This ticket is already closed and cannot be reopened.", serialize_ticket_detail(row)
+        if row.status != "close_pending":
+            return False, "There is no pending closure request on this ticket.", serialize_ticket_detail(row)
+        prev_reason = row.close_reason
+        prev_requester = row.close_requested_by_name
+        row.status = "open"
+        row.close_reason = None
+        row.close_requested_by_id = None
+        row.close_requested_by_name = None
+        row.close_delay_key = None
+        row.close_delay_seconds = None
+        row.close_at = None
+        row.close_message_id = None
+        row.last_close_error = None
+        row.updated_at = now
+        row.history = [
+            *list(row.history or []),
+            make_history_event(
+                "close_cancelled",
+                actor_id,
+                actor_name,
+                {"previous_reason": prev_reason, "previous_requester": prev_requester},
+                now=now,
+            ),
+        ]
+        await db.commit()
+        await db.refresh(row)
+        return True, "Pending ticket closure has been cancelled.", serialize_ticket_detail(row)
+
+
+async def set_ticket_notes_thread(
+    channel_id: int,
+    thread_id: int,
+    actor_id: int,
+    actor_name: str,
+    session_factory=None,
+) -> dict | None:
+    session_factory = session_factory or SessionLocal
+    now = datetime.now(timezone.utc)
+    async with session_factory() as db:
+        row = await db.scalar(select(DiscordTicket).where(DiscordTicket.channel_id == channel_id))
+        if not row:
+            return None
+        row.notes_thread_id = thread_id
+        row.updated_at = now
+        row.history = [
+            *list(row.history or []),
+            make_history_event("notes_thread_created", actor_id, actor_name, {"thread_id": str(thread_id)}, now=now),
+        ]
+        await db.commit()
+        await db.refresh(row)
+        return serialize_ticket_detail(row)
+
+
+async def due_ticket_closures(now: datetime | None = None, session_factory=None) -> list[dict]:
+    """Return all tickets whose closure timer has expired and are awaiting transcript archive + channel deletion."""
+    session_factory = session_factory or SessionLocal
+    now = now or datetime.now(timezone.utc)
+    async with session_factory() as db:
+        rows = (
+            await db.scalars(
+                select(DiscordTicket)
+                .where(
+                    DiscordTicket.status == "close_pending",
+                    DiscordTicket.close_at.is_not(None),
+                    DiscordTicket.close_at <= now,
+                )
+                .order_by(DiscordTicket.close_at, DiscordTicket.id)
+            )
+        ).all()
+        return [serialize_ticket_detail(r) for r in rows]
+
+
+async def save_ticket_transcript_and_close(
+    ticket_id: int,
+    messages: list[dict],
+    staff_notes_messages: list[dict],
+    closed_by_id: int | None = None,
+    closed_by_name: str = "Closure Timer",
+    now: datetime | None = None,
+    session_factory=None,
+) -> bool:
+    """Persist the ticket transcript and mark the ticket closed.
+    Returns True ONLY after verifying in a post-commit read that transcript_saved is True.
+    Never delete a Discord ticket channel unless this function returns True.
+    """
+    session_factory = session_factory or SessionLocal
+    now = now or datetime.now(timezone.utc)
+    if not isinstance(messages, list) or not isinstance(staff_notes_messages, list):
+        return False
+    async with session_factory() as db:
+        row = await db.get(DiscordTicket, ticket_id)
+        if not row:
+            return False
+        close_actor_id = closed_by_id or row.close_requested_by_id
+        close_actor_name = closed_by_name or row.close_requested_by_name or "Closure Timer"
+        row.messages = messages
+        row.staff_notes_messages = staff_notes_messages
+        row.message_count = len(messages)
+        row.notes_count = len(staff_notes_messages)
+        row.transcript_saved = True
+        row.status = "closed"
+        row.closed_at = now
+        row.closed_by_id = close_actor_id
+        row.closed_by_name = close_actor_name
+        row.last_close_error = None
+        row.updated_at = now
+        row.history = [
+            *list(row.history or []),
+            make_history_event(
+                "closed",
+                close_actor_id,
+                close_actor_name,
+                {
+                    "reason": row.close_reason,
+                    "message_count": len(messages),
+                    "notes_count": len(staff_notes_messages),
+                },
+                now=now,
+            ),
+        ]
+        db.add(
+            AuditLog(
+                action="discord_ticket_closed",
+                actor_id=close_actor_id,
+                target_id=row.creator_id,
+                old_value={"status": "close_pending"},
+                new_value={
+                    "ticket_code": row.ticket_code,
+                    "type_name": row.type_name,
+                    "message_count": len(messages),
+                    "notes_count": len(staff_notes_messages),
+                },
+                reason=row.close_reason or f"Closed ticket {row.ticket_code}",
+            )
+        )
+        await db.commit()
+
+    # Post-commit verification in a fresh session to guarantee durability before channel deletion
+    async with session_factory() as verify_db:
+        verified = await verify_db.get(DiscordTicket, ticket_id)
+        return bool(verified is not None and verified.transcript_saved is True and verified.status == "closed")
+
+
+async def record_ticket_close_error(ticket_id: int, error: str, session_factory=None) -> None:
+    session_factory = session_factory or SessionLocal
+    async with session_factory() as db:
+        row = await db.get(DiscordTicket, ticket_id)
+        if row:
+            row.last_close_error = str(error)[:1000]
+            row.updated_at = datetime.now(timezone.utc)
+            await db.commit()
+

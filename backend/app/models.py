@@ -287,3 +287,47 @@ class PayoutPayment(Base):
     matched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     tax: Mapped[int] = mapped_column(Integer, default=0, server_default="0")  # the round's tax rate when matched
     kind: Mapped[str] = mapped_column(String(8), default="paid", server_default="paid")  # paid | partial | iou (iou is not money paid)
+
+
+class DiscordTicket(Base):
+    """A Discord channel ticket created from the /ticket panel dropdown."""
+    __tablename__ = "discord_tickets"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ticket_number: Mapped[int] = mapped_column(Integer, unique=True, index=True)
+    ticket_code: Mapped[str] = mapped_column(String(64), unique=True, index=True)  # e.g. ticket-0001
+    type_key: Mapped[str] = mapped_column(String(64), index=True)
+    type_name: Mapped[str] = mapped_column(String(100))
+    category_id: Mapped[int] = mapped_column(BigInteger)
+    channel_id: Mapped[int | None] = mapped_column(BigInteger, unique=True, index=True)
+    channel_name: Mapped[str] = mapped_column(String(120))
+    control_message_id: Mapped[int | None] = mapped_column(BigInteger)
+    close_message_id: Mapped[int | None] = mapped_column(BigInteger)
+    creator_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    creator_name: Mapped[str] = mapped_column(String(120))
+    creator_avatar: Mapped[str | None] = mapped_column(String(500))
+    claimed_by_id: Mapped[int | None] = mapped_column(BigInteger, index=True)
+    claimed_by_name: Mapped[str | None] = mapped_column(String(120))
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    priority: Mapped[str] = mapped_column(String(20), default="Medium", server_default="Medium", index=True)
+    status: Mapped[str] = mapped_column(String(20), default="open", server_default="open", index=True)  # open | close_pending | closed
+    close_reason: Mapped[str | None] = mapped_column(Text)
+    close_requested_by_id: Mapped[int | None] = mapped_column(BigInteger)
+    close_requested_by_name: Mapped[str | None] = mapped_column(String(120))
+    close_delay_key: Mapped[str | None] = mapped_column(String(16))
+    close_delay_seconds: Mapped[int | None] = mapped_column(Integer)
+    close_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    closed_by_id: Mapped[int | None] = mapped_column(BigInteger)
+    closed_by_name: Mapped[str | None] = mapped_column(String(120))
+    notes_thread_id: Mapped[int | None] = mapped_column(BigInteger)
+    added_members: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
+    history: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
+    messages: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
+    staff_notes_messages: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
+    message_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    notes_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    transcript_saved: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), index=True)
+    last_close_error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+

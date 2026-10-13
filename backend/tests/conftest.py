@@ -75,6 +75,7 @@ async def client(sessions):
 
 def login(http: httpx.AsyncClient, member_id: int, roles: list[int] | None = None) -> None:
     """Give the client a signed session cookie, exactly like the OAuth callback does."""
+    http.cookies.clear()
     http.cookies.set("phoenix_session", main.serializer.dumps({"id": member_id, "roles": roles or []}))
 
 

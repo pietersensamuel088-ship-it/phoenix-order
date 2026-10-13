@@ -31,7 +31,17 @@ from .permissions import granted_by_discord
 from . import game_alerts, meetings
 from .changelog import read_version
 from .channels import ANNOUNCEMENT_KEYS, CHANNEL_KEYS, CHANNEL_SETTINGS
-from .models import ActionStatus, Announcement, AuditLog, Blacklist, CustomMeeting, DiscordRole, EventLog, GameAlert, Loa, ManagedAction, Member, PayoutRound, PayoutWithdrawal, PayoutPayment, Rank, MeetingForm, Setting, TempPartyGrant, Ticket, Wheel
+from .discord_tickets import (
+    ALL_PRIORITIES,
+    CLOSE_DELAY_MAP,
+    DEFAULT_TICKET_SETTINGS,
+    is_valid_snowflake,
+    resolve_ticket_settings,
+    serialize_ticket_detail,
+    serialize_ticket_summary,
+    validate_ticket_settings,
+)
+from .models import ActionStatus, Announcement, AuditLog, Blacklist, CustomMeeting, DiscordRole, DiscordTicket, EventLog, GameAlert, Loa, ManagedAction, Member, PayoutRound, PayoutWithdrawal, PayoutPayment, Rank, MeetingForm, Setting, TempPartyGrant, Ticket, Wheel
 
 cfg = settings(); serializer = URLSafeTimedSerializer(cfg.session_secret, salt="phoenix-session")
 SESSION_MAX_AGE = 60 * 60 * 24 * 365  # 365 days (sliding persistent login)
@@ -2484,6 +2494,259 @@ async def log_mutiny_command_copy(
     )
     await db.commit()
     return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
+# Discord Ticket System — Admin Settings & Transcripts
+# ---------------------------------------------------------------------------
+class PostTicketPanelRequest(BaseModel):
+    channel_id: str | None = None
+
+
+@app.get("/api/ticket-settings")
+async def get_discord_ticket_settings(
+    user: dict = Depends(require("admin")),
+    db: AsyncSession = Depends(get_session),
+):
+    stored = await setting_value(db, "discord_ticket_settings")
+    resolved = resolve_ticket_settings(stored)
+    guild_channels = await setting_value(db, "guild_text_channels")
+    guild_categories = await setting_value(db, "guild_categories")
+    role_rows = (await db.scalars(select(DiscordRole).order_by(DiscordRole.position.desc()))).all()
+    roles = [
+        {"id": str(r.discord_role_id), "name": r.name, "color": r.color, "position": r.position}
+        for r in role_rows
+    ]
+    return {
+        "settings": resolved,
+        "defaults": DEFAULT_TICKET_SETTINGS,
+        "all_priorities": ALL_PRIORITIES,
+        "all_close_delays": list(CLOSE_DELAY_MAP.values()),
+        "channels": guild_channels.get("channels", []),
+        "categories": guild_categories.get("categories", []),
+        "roles": roles,
+    }
+
+
+@app.put("/api/ticket-settings")
+async def update_discord_ticket_settings(
+    data: dict,
+    user: dict = Depends(require("admin")),
+    db: AsyncSession = Depends(get_session),
+):
+    try:
+        validated = validate_ticket_settings(data)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    row = await db.get(Setting, "discord_ticket_settings")
+    old = resolve_ticket_settings(row.value if row else None)
+    if old.get("panel_message_id") and "panel_message_id" not in validated:
+        validated["panel_message_id"] = old["panel_message_id"]
+    if row is None:
+        db.add(Setting(key="discord_ticket_settings", value=validated))
+    else:
+        row.value = validated
+    await add_audit(
+        db,
+        "ticket_settings_updated",
+        user["id"],
+        None,
+        old={"panel_channel_id": old.get("panel_channel_id"), "types_count": len(old.get("ticket_types") or [])},
+        new={"panel_channel_id": validated.get("panel_channel_id"), "types_count": len(validated.get("ticket_types") or [])},
+        reason="Updated Discord Ticket System settings",
+    )
+    await db.commit()
+    return {"ok": True, "settings": validated}
+
+
+@app.post("/api/ticket-settings/post-panel")
+async def post_discord_ticket_panel(
+    data: PostTicketPanelRequest | None = None,
+    user: dict = Depends(require("admin")),
+    db: AsyncSession = Depends(get_session),
+):
+    stored = await setting_value(db, "discord_ticket_settings")
+    resolved = resolve_ticket_settings(stored)
+    channel_id = (data.channel_id if data and data.channel_id else resolved.get("panel_channel_id")) or ""
+    channel_id = str(channel_id).strip()
+    if not is_valid_snowflake(channel_id):
+        raise HTTPException(422, "Panel channel ID must be a valid 15-21 digit Discord channel ID.")
+    action = ManagedAction(
+        action="ticket_post_panel",
+        actor_id=user["id"],
+        target_id=None,
+        payload={"channel_id": channel_id},
+    )
+    db.add(action)
+    await add_audit(
+        db,
+        "ticket_post_panel",
+        user["id"],
+        None,
+        new={"channel_id": channel_id},
+        reason=f"Queued Discord ticket panel post to channel {channel_id}",
+    )
+    await db.commit()
+    return {"queued": True, "action_id": action.id, "channel_id": channel_id}
+
+
+@app.get("/api/discord-tickets/transcripts")
+async def list_discord_ticket_transcripts(
+    q: str | None = None,
+    ticket_id: str | None = None,
+    creator: str | None = None,
+    type_key: str | None = None,
+    priority: str | None = None,
+    status: str | None = None,
+    page: int = 1,
+    page_size: int = 20,
+    user: dict = Depends(require("admin")),
+    db: AsyncSession = Depends(get_session),
+):
+    page = max(1, int(page))
+    page_size = max(1, min(100, int(page_size)))
+
+    rows = (await db.scalars(select(DiscordTicket).order_by(DiscordTicket.created_at.desc(), DiscordTicket.id.desc()))).all()
+    stored_cfg = await setting_value(db, "discord_ticket_settings")
+    resolved_cfg = resolve_ticket_settings(stored_cfg)
+
+    total_tickets = len(rows)
+    open_count = sum(1 for r in rows if r.status == "open")
+    close_pending_count = sum(1 for r in rows if r.status == "close_pending")
+    closed_count = sum(1 for r in rows if r.status == "closed")
+    archived_count = sum(1 for r in rows if r.transcript_saved)
+
+    filtered = list(rows)
+    if status and status != "all":
+        filtered = [r for r in filtered if r.status == status]
+    if type_key and type_key != "all":
+        filtered = [r for r in filtered if r.type_key == type_key]
+    if priority and priority != "all":
+        filtered = [r for r in filtered if r.priority.lower() == priority.lower()]
+    if ticket_id and ticket_id.strip():
+        needle_id = ticket_id.strip().lower().lstrip("#")
+        filtered = [
+            r
+            for r in filtered
+            if needle_id in str(r.ticket_number).lower()
+            or needle_id in (r.ticket_code or "").lower()
+            or needle_id == str(r.id)
+        ]
+    if creator and creator.strip():
+        needle_creator = creator.strip().lower()
+        filtered = [
+            r
+            for r in filtered
+            if needle_creator in str(r.creator_id).lower() or needle_creator in (r.creator_name or "").lower()
+        ]
+    if q and q.strip():
+        needle = q.strip().lower()
+        matched_rows = []
+        for r in filtered:
+            haystack_parts = [
+                str(r.id),
+                str(r.ticket_number),
+                r.ticket_code or "",
+                r.type_name or "",
+                r.type_key or "",
+                str(r.creator_id),
+                r.creator_name or "",
+                str(r.claimed_by_id or ""),
+                r.claimed_by_name or "",
+                r.priority or "",
+                r.close_reason or "",
+            ]
+            if any(needle in part.lower() for part in haystack_parts):
+                matched_rows.append(r)
+                continue
+            # Also search message content and private staff notes (visible to website admins)
+            msg_hit = any(
+                needle in str(m.get("content") or "").lower() or needle in str(m.get("author_name") or "").lower()
+                for m in (r.messages or [])
+            )
+            notes_hit = any(
+                needle in str(m.get("content") or "").lower() or needle in str(m.get("author_name") or "").lower()
+                for m in (r.staff_notes_messages or [])
+            )
+            if msg_hit or notes_hit:
+                matched_rows.append(r)
+        filtered = matched_rows
+
+    total_filtered = len(filtered)
+    total_pages = max(1, (total_filtered + page_size - 1) // page_size)
+    if page > total_pages:
+        page = total_pages
+    start = (page - 1) * page_size
+    page_items = [serialize_ticket_summary(r) for r in filtered[start : start + page_size]]
+
+    return {
+        "items": page_items,
+        "total": total_filtered,
+        "page": page,
+        "page_size": page_size,
+        "total_pages": total_pages,
+        "stats": {
+            "total_tickets": total_tickets,
+            "open_count": open_count,
+            "close_pending_count": close_pending_count,
+            "closed_count": closed_count,
+            "archived_transcripts_count": archived_count,
+        },
+        "ticket_types": resolved_cfg.get("ticket_types", []),
+    }
+
+
+@app.get("/api/discord-tickets/transcripts/{ticket_identifier}")
+async def get_discord_ticket_transcript_detail(
+    ticket_identifier: str,
+    msg_search: str | None = None,
+    msg_page: int = 1,
+    msg_page_size: int = 50,
+    user: dict = Depends(require("admin")),
+    db: AsyncSession = Depends(get_session),
+):
+    ident = ticket_identifier.strip()
+    row = None
+    if ident.isdigit():
+        row = await db.get(DiscordTicket, int(ident))
+        if row is None:
+            row = await db.scalar(select(DiscordTicket).where(DiscordTicket.ticket_number == int(ident)))
+    if row is None:
+        row = await db.scalar(select(DiscordTicket).where(func.lower(DiscordTicket.ticket_code) == ident.lower()))
+    if row is None:
+        raise HTTPException(404, "Ticket transcript not found")
+
+    detail = serialize_ticket_detail(row)
+    all_messages = list(detail.get("messages") or [])
+    if msg_search and msg_search.strip():
+        needle = msg_search.strip().lower()
+        filtered_messages = [
+            m
+            for m in all_messages
+            if needle in str(m.get("content") or "").lower()
+            or needle in str(m.get("author_name") or "").lower()
+            or needle in str(m.get("author_display_name") or "").lower()
+            or any(needle in str(att.get("filename") or "").lower() for att in (m.get("attachments") or []))
+        ]
+    else:
+        filtered_messages = all_messages
+
+    msg_page = max(1, int(msg_page))
+    msg_page_size = max(1, min(200, int(msg_page_size)))
+    total_msgs = len(filtered_messages)
+    total_msg_pages = max(1, (total_msgs + msg_page_size - 1) // msg_page_size)
+    if msg_page > total_msg_pages:
+        msg_page = total_msg_pages
+    m_start = (msg_page - 1) * msg_page_size
+    detail["paginated_messages"] = {
+        "items": filtered_messages[m_start : m_start + msg_page_size],
+        "total": total_msgs,
+        "page": msg_page,
+        "page_size": msg_page_size,
+        "total_pages": total_msg_pages,
+    }
+    return detail
+
 
 
 

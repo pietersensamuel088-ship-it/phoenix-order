@@ -24,6 +24,8 @@ import { AuditLogsPage } from './audit';
 import { SettingsPage } from './settings';
 import { GameAlertsPage } from './game-alerts';
 import { HallOfFamePage } from './member/hall-of-fame';
+import { TicketSettingsPage } from './ticket-settings';
+import { TicketTranscriptsPage } from './ticket-transcripts';
 
 /** Same rule as the backend's `require()`: admin implies everything, loa.manage implies loa.read. */
 export const hasPermission = (permissions: string[] | undefined, permission: string) =>
@@ -124,6 +126,8 @@ export function CommandCenter({ path }: { path: string }) {
   else if (page === 'Hall of Fame') content = <HallOfFamePage currentDiscordId={me?.discord_id} />;
   else if (page === 'Members') content = <>{sourceError('members')}<MembersPage rows={data.members || []} ranks={data.ranks || []} onProfile={id => navigate(`${CC}/members/${id}`)} /></>;
   else if (page === 'Tickets') content = <>{sourceError('tickets')}<TicketsPage rows={data.tickets || []} canAdmin={can('admin')} reload={reload} /></>;
+  else if (page === 'Discord Ticket Transcripts') content = <TicketTranscriptsPage />;
+  else if (page === 'Ticket Settings') content = <TicketSettingsPage />;
   else if (page === 'Blacklist') content = <>{sourceError('blacklists')}<BlacklistPage rows={data.blacklists || []} members={data.members || []} reload={reloadAfterQueue} /></>;
   else if (page === 'Meetings') content = <MeetingFormsPage />;
   else if (page === 'Meeting History') content = <MeetingsHistoryPage />;

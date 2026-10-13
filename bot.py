@@ -21,8 +21,10 @@ from spin import spin_group
 # Docker it is installed and gives the website a durable, token-free Discord API.
 try:
     from backend.app import bot_sync
+    from backend.app import discord_tickets_bot
 except ImportError:  # pragma: no cover - legacy bot-only installation
     bot_sync = None
+    discord_tickets_bot = None
 
 
 load_dotenv()
@@ -150,7 +152,10 @@ intents.message_content = True
 bot = commands.Bot(command_prefix=config.command_prefix, intents=intents)
 COMMAND_GUILD = discord.Object(id=config.guild_id) if config.guild_id else None
 bot.tree.add_command(spin_group, guild=COMMAND_GUILD)
+if discord_tickets_bot is not None:
+    bot.tree.add_command(discord_tickets_bot.ticket_group, guild=COMMAND_GUILD)
 loa_view_registered = False
+ticket_views_registered = False
 
 
 @dataclass
@@ -1087,6 +1092,14 @@ async def process_platform_actions() -> None:
                 await handle_base_update(guild, actor, action)
                 await bot_sync.finish_action(action["id"])
                 continue
+            if action["action"] == "ticket_post_panel":
+                if not discord_tickets_bot:
+                    raise RuntimeError("Discord ticket module is not available")
+                ch_raw = (action.get("payload") or {}).get("channel_id")
+                target_ch_id = int(ch_raw) if ch_raw and str(ch_raw).isdigit() else None
+                ch, msg = await discord_tickets_bot.post_ticket_panel_to_channel(guild, target_ch_id)
+                await bot_sync.finish_action(action["id"], result={"channel_id": str(ch.id), "message_id": str(msg.id)})
+                continue
             target = guild.get_member(action["target_id"]) if action["target_id"] else None
             if action["action"] not in {"promote", "demote"} or not target:
                 raise RuntimeError("Unsupported action or member is no longer in the guild")
@@ -1696,6 +1709,24 @@ async def before_expire_temp_party_roles() -> None:
     await bot.wait_until_ready()
 
 
+@tasks.loop(seconds=15)
+async def process_ticket_closures() -> None:
+    if not bot_sync or not discord_tickets_bot or not config.guild_id:
+        return
+    guild = bot.get_guild(config.guild_id)
+    if guild is None:
+        return
+    try:
+        await discord_tickets_bot.process_due_ticket_closures(guild)
+    except Exception:
+        logger.exception("Could not process pending Discord ticket closures")
+
+
+@process_ticket_closures.before_loop
+async def before_process_ticket_closures() -> None:
+    await bot.wait_until_ready()
+
+
 changelog_announced = False
 
 
@@ -1717,15 +1748,26 @@ async def announce_changelog() -> None:
 
 @bot.event
 async def on_ready() -> None:
-    global loa_view_registered
+    global loa_view_registered, ticket_views_registered
     logger.info("Logged in as %s", bot.user)
     if not loa_view_registered:
         bot.add_view(LOARequestView())
         loa_view_registered = True
+    if not ticket_views_registered and discord_tickets_bot is not None:
+        try:
+            t_cfg = await bot_sync.get_ticket_settings() if bot_sync else None
+            bot.add_view(discord_tickets_bot.TicketPanelView(t_cfg))
+            bot.add_view(discord_tickets_bot.TicketControlView())
+            bot.add_view(discord_tickets_bot.TicketClosePendingView())
+            ticket_views_registered = True
+        except Exception:
+            logger.exception("Could not register persistent Discord ticket views")
     if not expire_loa_roles.is_running():
         expire_loa_roles.start()
     if not expire_temp_party_roles.is_running():
         expire_temp_party_roles.start()
+    if not process_ticket_closures.is_running():
+        process_ticket_closures.start()
     if not process_platform_actions.is_running():
         process_platform_actions.start()
     if not deliver_audit_logs.is_running():

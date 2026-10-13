@@ -87,6 +87,9 @@ DEFAULT_TICKET_SETTINGS: dict = {
     "transcript_include_attachments": True,
     "transcript_include_staff_notes": True,
     "transcript_log_channel_id": None,
+    "log_channel_opened_id": "1559560039486726194",
+    "log_channel_closed_id": "1559560097850458112",
+    "log_channel_notes_id": "1559560185813663905",
 }
 
 
@@ -136,6 +139,21 @@ def validate_ticket_settings(raw: dict) -> dict:
         merged["transcript_log_channel_id"] = log_ch_str
     else:
         merged["transcript_log_channel_id"] = None
+
+    # Validate activity log channel IDs
+    for log_field, label in (
+        ("log_channel_opened_id", "Tickets opened log channel ID"),
+        ("log_channel_closed_id", "Tickets closed log channel ID"),
+        ("log_channel_notes_id", "Ticket notes created log channel ID"),
+    ):
+        raw_val = raw.get(log_field, merged.get(log_field))
+        if raw_val is not None and str(raw_val).strip() != "":
+            raw_val_str = str(raw_val).strip()
+            if not is_valid_snowflake(raw_val_str):
+                raise ValueError(f"{label} must be a valid 15-21 digit Discord channel ID or empty.")
+            merged[log_field] = raw_val_str
+        elif log_field in raw:
+            merged[log_field] = None
 
     # Validate role ID lists
     for role_field, label in (

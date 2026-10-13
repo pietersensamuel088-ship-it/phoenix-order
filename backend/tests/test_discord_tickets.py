@@ -36,6 +36,9 @@ async def test_ticket_settings_admin_only_and_defaults(client, staff_setup):
     assert data["panel_channel_id"] == "1559425944886710393"
     assert data["moderator_role_ids"] == ["1516016434088640544"]
     assert data["admin_role_ids"] == ["1516016434151428186"]
+    assert data["log_channel_opened_id"] == "1559560039486726194"
+    assert data["log_channel_closed_id"] == "1559560097850458112"
+    assert data["log_channel_notes_id"] == "1559560185813663905"
 
     types_by_name = {t["name"]: t["category_id"] for t in data["ticket_types"]}
     assert types_by_name == {
@@ -433,3 +436,113 @@ async def test_transcripts_api_admin_only_and_search(client, staff_setup, sessio
     assert "CONFIDENTIAL STAFF NOTE" in detail["staff_notes_messages"][0]["content"]
     # Ensure private note is NOT in conversation messages
     assert all("CONFIDENTIAL STAFF NOTE" not in m["content"] for m in detail["messages"])
+
+
+@pytest.mark.asyncio
+async def test_ticket_activity_logging_and_close_now_button(client, staff_setup):
+    # 1. Check TicketClosePendingView has both Cancel Closure and Close Now buttons
+    view = discord_tickets_bot.TicketClosePendingView()
+    button_custom_ids = [item.custom_id for item in view.children if hasattr(item, "custom_id")]
+    assert "po_ticket:btn_cancel_close" in button_custom_ids
+    assert "po_ticket:btn_close_now" in button_custom_ids
+
+    # 2. Check format_ticket_duration helper
+    assert discord_tickets_bot.format_ticket_duration(45) == "45s"
+    assert discord_tickets_bot.format_ticket_duration(125) == "2m 5s"
+    assert discord_tickets_bot.format_ticket_duration(3665) == "1h 1m 5s"
+    assert discord_tickets_bot.format_ticket_duration(90061) == "1d 1h 1m 1s"
+
+    # 3. Test mock logging dispatch without crashing
+    sent_opened_embeds = []
+    sent_notes_embeds = []
+    sent_closed_embeds = []
+
+    class MockChannel:
+        def __init__(self, ch_id, store):
+            self.id = ch_id
+            self.name = f"channel-{ch_id}"
+            self.mention = f"<#{ch_id}>"
+            self.store = store
+
+        async def send(self, *args, **kwargs):
+            if "embed" in kwargs:
+                self.store.append(kwargs["embed"])
+            return SimpleNamespace(id=123)
+
+    opened_ch = MockChannel(1559560039486726194, sent_opened_embeds)
+    notes_ch = MockChannel(1559560185813663905, sent_notes_embeds)
+    closed_ch = MockChannel(1559560097850458112, sent_closed_embeds)
+
+    channels_map = {
+        1559560039486726194: opened_ch,
+        1559560185813663905: notes_ch,
+        1559560097850458112: closed_ch,
+    }
+
+    mock_guild = SimpleNamespace(
+        id=1000,
+        get_channel=lambda cid: channels_map.get(cid),
+        fetch_channel=lambda cid: channels_map.get(cid),
+    )
+
+    mock_user = SimpleNamespace(
+        id=7777,
+        name="testuser",
+        display_name="Test User",
+        mention="<@7777>",
+    )
+    mock_staff = SimpleNamespace(
+        id=9999,
+        name="staffmember",
+        display_name="Staff Member",
+        mention="<@9999>",
+    )
+    mock_thread = SimpleNamespace(
+        id=5555,
+        name="staff-notes-0001",
+        mention="<#5555>",
+    )
+    sample_ticket = {
+        "id": 1,
+        "ticket_number": 1,
+        "ticket_code": "ticket-0001",
+        "type_name": "Support",
+        "creator_id": 7777,
+        "creator_name": "Test User",
+        "claimed_by_discord_id": 9999,
+        "claimed_by_name": "Staff Member",
+        "priority": "High",
+        "created_at": (datetime.now(timezone.utc) - timedelta(hours=2, minutes=15)).isoformat(),
+        "close_reason": "Issue fully solved",
+        "added_members": [{"id": "8888", "name": "Helper"}],
+    }
+
+    # Dispatch opened log
+    await discord_tickets_bot.send_ticket_opened_log(
+        mock_guild, sample_ticket, mock_user, opened_ch, DEFAULT_TICKET_SETTINGS
+    )
+    assert len(sent_opened_embeds) == 1
+    assert "Ticket Opened — #1" in sent_opened_embeds[0].title
+
+    # Dispatch notes created log
+    await discord_tickets_bot.send_ticket_notes_created_log(
+        mock_guild, sample_ticket, mock_staff, mock_thread, opened_ch, DEFAULT_TICKET_SETTINGS
+    )
+    assert len(sent_notes_embeds) == 1
+    assert "Ticket Notes Created — #1" in sent_notes_embeds[0].title
+
+    # Dispatch closed log
+    await discord_tickets_bot.send_ticket_closed_log(
+        mock_guild, sample_ticket, 9999, "Staff Member", DEFAULT_TICKET_SETTINGS
+    )
+    assert len(sent_closed_embeds) == 1
+    assert "Ticket Closed — #1" in sent_closed_embeds[0].title
+    # Check that time open, participants, and closed by are in the fields
+    field_names = [f.name for f in sent_closed_embeds[0].fields]
+    assert "Time Open" in field_names
+    assert "Closed By" in field_names
+    assert "Ticket Owner" in field_names
+    assert "Claimed By" in field_names
+    assert "Additional Members" in field_names
+    assert "Closure Reason" in field_names
+

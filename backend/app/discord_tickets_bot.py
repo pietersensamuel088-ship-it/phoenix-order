@@ -288,12 +288,21 @@ class TicketClosePendingView(discord.ui.View):
 
     @discord.ui.button(
         label="Cancel Closure",
-        style=discord.ButtonStyle.success,
+        style=discord.ButtonStyle.secondary,
         emoji="↩️",
         custom_id="po_ticket:btn_cancel_close",
     )
     async def cancel_close_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await handle_cancel_close(interaction)
+
+    @discord.ui.button(
+        label="Close Now",
+        style=discord.ButtonStyle.danger,
+        emoji="🔒",
+        custom_id="po_ticket:btn_close_now",
+    )
+    async def close_now_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await handle_close_now(interaction)
 
 
 # ---------------------------------------------------------------------------
@@ -444,6 +453,18 @@ async def handle_create_ticket_interaction(interaction: discord.Interaction, typ
         except (discord.Forbidden, discord.HTTPException):
             logger.exception("Could not send initial control embed in ticket channel %s", channel.id)
 
+        # Send real-time ticket opened log to configured Discord log channel
+        try:
+            await send_ticket_opened_log(
+                guild=interaction.guild,
+                ticket=ticket_record,
+                creator=interaction.user,
+                channel=channel,
+                cfg=cfg,
+            )
+        except Exception:
+            logger.exception("Could not send ticket opened log for %s", ticket_code)
+
         # Auto-create private staff notes thread if configured
         if cfg.get("notes_thread_enabled", True) and cfg.get("notes_auto_create", False):
             try:
@@ -462,6 +483,17 @@ async def handle_create_ticket_interaction(interaction: discord.Interaction, typ
                 await notes_thread.send(
                     f"🔒 **Private Staff Notes — `{ticket_code}`**\nOnly authorized staff and administrators can view this thread."
                 )
+                try:
+                    await send_ticket_notes_created_log(
+                        guild=interaction.guild,
+                        ticket=ticket_record,
+                        staff_user=interaction.guild.me or interaction.user,
+                        thread=notes_thread,
+                        channel=channel,
+                        cfg=cfg,
+                    )
+                except Exception:
+                    logger.exception("Could not send auto notes created log for %s", ticket_code)
             except Exception:
                 logger.warning("Could not auto-create private notes thread for %s", ticket_code)
 
@@ -661,6 +693,57 @@ async def handle_cancel_close(interaction: discord.Interaction) -> None:
         _inflight_channels.discard(channel_id)
 
 
+async def handle_close_now(interaction: discord.Interaction) -> None:
+    """Immediately save the ticket transcript, log to Discord, and delete the ticket channel without waiting."""
+    if not interaction.guild or not interaction.channel:
+        await interaction.response.send_message("Use this inside a server ticket channel.", ephemeral=True)
+        return
+    channel_id = interaction.channel.id
+    if channel_id in _inflight_channels:
+        await interaction.response.send_message("Another action is currently processing on this ticket.", ephemeral=True)
+        return
+
+    _inflight_channels.add(channel_id)
+    try:
+        cfg = await bot_sync.get_ticket_settings()
+        ticket = await bot_sync.get_ticket_by_channel(channel_id)
+        if not ticket:
+            await interaction.response.send_message("This channel is not an active Phoenix Order ticket.", ephemeral=True)
+            return
+        if ticket.get("status") == "closed":
+            await interaction.response.send_message("This ticket is already closed.", ephemeral=True)
+            return
+
+        rids, is_admin = member_role_ids(interaction.user)
+        if not can_user_request_close(interaction.user.id, int(ticket["creator_id"]), rids, is_admin, cfg):
+            await interaction.response.send_message(
+                "You do not have permission to close this ticket.",
+                ephemeral=True,
+            )
+            return
+
+        try:
+            await interaction.response.send_message(
+                f"🔒 **Closing ticket immediately** requested by {interaction.user.mention}. Archiving transcript and deleting channel…",
+            )
+        except Exception:
+            pass
+    finally:
+        _inflight_channels.discard(channel_id)
+
+    ok = await archive_and_close_ticket(
+        guild=interaction.guild,
+        ticket=ticket,
+        cfg=cfg,
+        closed_by_user=interaction.user,
+    )
+    if not ok:
+        try:
+            await interaction.channel.send("⚠️ Failed to safely save ticket transcript. Channel was NOT deleted.")
+        except Exception:
+            pass
+
+
 async def handle_notes_thread(interaction: discord.Interaction) -> None:
     if not interaction.guild or not isinstance(interaction.channel, discord.TextChannel):
         await interaction.response.send_message("Use this command inside a ticket text channel.", ephemeral=True)
@@ -731,6 +814,17 @@ async def handle_notes_thread(interaction: discord.Interaction) -> None:
         interaction.user.id,
         interaction.user.display_name,
     )
+    try:
+        await send_ticket_notes_created_log(
+            guild=interaction.guild,
+            ticket=ticket,
+            staff_user=interaction.user,
+            thread=thread,
+            channel=channel,
+            cfg=cfg,
+        )
+    except Exception:
+        logger.exception("Could not send ticket notes created log for ticket %s", ticket["id"])
     try:
         await thread.add_user(interaction.user)
         await thread.send(
@@ -1001,6 +1095,12 @@ async def ticket_close_cancel_cmd(interaction: discord.Interaction) -> None:
     await handle_cancel_close(interaction)
 
 
+@ticket_group.command(name="close-now", description="Immediately archive and close this ticket without waiting for a delay.")
+@app_commands.guild_only()
+async def ticket_close_now_cmd(interaction: discord.Interaction) -> None:
+    await handle_close_now(interaction)
+
+
 @ticket_group.command(name="notes", description="Create or open the private staff-only notes thread for this ticket.")
 @app_commands.guild_only()
 async def ticket_notes_cmd(interaction: discord.Interaction) -> None:
@@ -1055,6 +1155,197 @@ def serialize_discord_message(msg: discord.Message, staff_ids_or_roles: set[int]
     }
 
 
+def format_ticket_duration(delta_seconds: float | int) -> str:
+    total_sec = max(0, int(delta_seconds))
+    days, rem = divmod(total_sec, 86400)
+    hours, rem = divmod(rem, 3600)
+    minutes, seconds = divmod(rem, 60)
+    parts: list[str] = []
+    if days > 0:
+        parts.append(f"{days}d")
+    if hours > 0 or days > 0:
+        parts.append(f"{hours}h")
+    if minutes > 0 or hours > 0 or days > 0:
+        parts.append(f"{minutes}m")
+    parts.append(f"{seconds}s")
+    return " ".join(parts)
+
+
+def parse_ticket_datetime(val: object) -> datetime:
+    if isinstance(val, datetime):
+        return val if val.tzinfo is not None else val.replace(tzinfo=timezone.utc)
+    if isinstance(val, str):
+        try:
+            dt = datetime.fromisoformat(val.replace("Z", "+00:00"))
+            return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+        except Exception:
+            pass
+    return datetime.now(timezone.utc)
+
+
+async def send_ticket_opened_log(
+    guild: discord.Guild,
+    ticket: dict,
+    creator: discord.Member | discord.User,
+    channel: discord.TextChannel,
+    cfg: dict,
+) -> None:
+    log_ch_id = cfg.get("log_channel_opened_id")
+    if not log_ch_id or not str(log_ch_id).isdigit():
+        return
+    log_ch = guild.get_channel(int(log_ch_id))
+    if log_ch is None:
+        try:
+            fetched = await guild.fetch_channel(int(log_ch_id))
+            if hasattr(fetched, "send"):
+                log_ch = fetched
+        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+            return
+    if not hasattr(log_ch, "send"):
+        return
+
+    created_dt = parse_ticket_datetime(ticket.get("created_at"))
+    unix = int(created_dt.timestamp())
+    embed = discord.Embed(
+        title=f"🎫 Ticket Opened — #{ticket.get('ticket_number')}",
+        description=f"A new ticket has been opened by {creator.mention}.",
+        color=discord.Color.from_rgb(34, 197, 94),
+        timestamp=created_dt,
+    )
+    embed.add_field(name="Ticket", value=f"`#{ticket.get('ticket_number')}` ({ticket.get('ticket_code')})", inline=True)
+    embed.add_field(name="Category", value=str(ticket.get("type_name") or "Ticket"), inline=True)
+    embed.add_field(name="Priority", value=str(ticket.get("priority") or "Medium"), inline=True)
+    embed.add_field(name="Opened By", value=f"{creator.mention} (`{creator.display_name}` • ID: `{creator.id}`)", inline=True)
+    embed.add_field(name="Ticket Channel", value=f"{channel.mention} (`#{channel.name}`)", inline=True)
+    embed.add_field(name="Opened At", value=f"<t:{unix}:F> (<t:{unix}:R>)", inline=True)
+    embed.set_footer(text="Phoenix Order Ticket System")
+    try:
+        await log_ch.send(embed=embed)
+    except Exception:
+        logger.exception("Failed to send ticket opened embed to channel %s", log_ch_id)
+
+
+async def send_ticket_notes_created_log(
+    guild: discord.Guild,
+    ticket: dict,
+    staff_user: discord.Member | discord.User,
+    thread: discord.Thread,
+    channel: discord.TextChannel | None,
+    cfg: dict,
+) -> None:
+    log_ch_id = cfg.get("log_channel_notes_id")
+    if not log_ch_id or not str(log_ch_id).isdigit():
+        return
+    log_ch = guild.get_channel(int(log_ch_id))
+    if log_ch is None:
+        try:
+            fetched = await guild.fetch_channel(int(log_ch_id))
+            if hasattr(fetched, "send"):
+                log_ch = fetched
+        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+            return
+    if not hasattr(log_ch, "send"):
+        return
+
+    now = datetime.now(timezone.utc)
+    unix = int(now.timestamp())
+    channel_mention = channel.mention if channel else f"`#{ticket.get('channel_name')}`"
+    embed = discord.Embed(
+        title=f"📝 Ticket Notes Created — #{ticket.get('ticket_number')}",
+        description=f"A private staff notes thread was opened for ticket **{ticket.get('ticket_code')}**.",
+        color=discord.Color.from_rgb(245, 158, 11),
+        timestamp=now,
+    )
+    embed.add_field(name="Ticket", value=f"`#{ticket.get('ticket_number')}` ({ticket.get('ticket_code')})", inline=True)
+    embed.add_field(name="Category", value=str(ticket.get("type_name") or "Ticket"), inline=True)
+    embed.add_field(name="Created By", value=f"{staff_user.mention} (`{staff_user.display_name}` • ID: `{staff_user.id}`)", inline=True)
+    embed.add_field(name="Ticket Channel", value=channel_mention, inline=True)
+    embed.add_field(name="Notes Thread", value=f"{thread.mention} (`#{thread.name}`)", inline=True)
+    embed.add_field(name="Created At", value=f"<t:{unix}:F> (<t:{unix}:R>)", inline=True)
+    embed.set_footer(text="Phoenix Order Staff Notes • Thread created (messages inside are private)")
+    try:
+        await log_ch.send(embed=embed)
+    except Exception:
+        logger.exception("Failed to send ticket notes created embed to channel %s", log_ch_id)
+
+
+async def send_ticket_closed_log(
+    guild: discord.Guild,
+    ticket: dict,
+    closed_by_id: int | None,
+    closed_by_name: str | None,
+    cfg: dict,
+) -> None:
+    log_ch_id = cfg.get("log_channel_closed_id") or cfg.get("transcript_log_channel_id")
+    if not log_ch_id or not str(log_ch_id).isdigit():
+        return
+    log_ch = guild.get_channel(int(log_ch_id))
+    if log_ch is None:
+        try:
+            fetched = await guild.fetch_channel(int(log_ch_id))
+            if hasattr(fetched, "send"):
+                log_ch = fetched
+        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+            return
+    if not hasattr(log_ch, "send"):
+        return
+
+    now = datetime.now(timezone.utc)
+    created_dt = parse_ticket_datetime(ticket.get("created_at"))
+    duration_sec = (now - created_dt).total_seconds()
+    duration_str = format_ticket_duration(duration_sec)
+
+    created_unix = int(created_dt.timestamp())
+    closed_unix = int(now.timestamp())
+
+    creator_id = ticket.get("creator_id")
+    creator_name = ticket.get("creator_name") or "Member"
+    owner_str = f"<@{creator_id}> (`{creator_name}`)" if creator_id else f"`{creator_name}`"
+
+    claim_id = ticket.get("claimed_by_discord_id") or ticket.get("claimed_by_id")
+    claim_name = ticket.get("claimed_by_name")
+    if claim_id:
+        claimed_str = f"<@{claim_id}> (`{claim_name}`)"
+    else:
+        claimed_str = "*Unclaimed*"
+
+    added_members = ticket.get("added_members") or []
+    if added_members and isinstance(added_members, list):
+        added_parts = [f"<@{m.get('id')}> (`{m.get('name') or m.get('id')}`)" for m in added_members if isinstance(m, dict) and m.get("id")]
+        added_str = ", ".join(added_parts) if added_parts else "None"
+    else:
+        added_str = "None"
+
+    if closed_by_id:
+        closed_by_str = f"<@{closed_by_id}> (`{closed_by_name or closed_by_id}`)"
+    else:
+        closed_by_str = f"`{closed_by_name or 'Closure Timer'}`"
+
+    reason_str = str(ticket.get("close_reason") or "Closed via staff request / timer expired")
+
+    embed = discord.Embed(
+        title=f"🔒 Ticket Closed — #{ticket.get('ticket_number')}",
+        description=f"Ticket **{ticket.get('ticket_code')}** has been closed and archived.",
+        color=discord.Color.from_rgb(239, 68, 68),
+        timestamp=now,
+    )
+    embed.add_field(name="Ticket", value=f"`#{ticket.get('ticket_number')}` ({ticket.get('ticket_code')})", inline=True)
+    embed.add_field(name="Category", value=str(ticket.get("type_name") or "Ticket"), inline=True)
+    embed.add_field(name="Time Open", value=f"⏱️ `{duration_str}`", inline=True)
+    embed.add_field(name="Closed By", value=closed_by_str, inline=True)
+    embed.add_field(name="Ticket Owner", value=owner_str, inline=True)
+    embed.add_field(name="Claimed By", value=claimed_str, inline=True)
+    embed.add_field(name="Additional Members", value=added_str, inline=False)
+    embed.add_field(name="Closure Reason", value=reason_str[:1000], inline=False)
+    embed.add_field(name="Opened At", value=f"<t:{created_unix}:F>", inline=True)
+    embed.add_field(name="Closed At", value=f"<t:{closed_unix}:F>", inline=True)
+    embed.set_footer(text="Phoenix Order Ticket System • Transcript archived to database")
+    try:
+        await log_ch.send(embed=embed)
+    except Exception:
+        logger.exception("Failed to send ticket closed embed to channel %s", log_ch_id)
+
+
 async def collect_channel_transcript(
     guild: discord.Guild,
     channel: discord.TextChannel | None,
@@ -1092,8 +1383,13 @@ async def collect_channel_transcript(
     return messages, staff_notes
 
 
-async def archive_and_close_ticket(guild: discord.Guild, ticket: dict, cfg: dict | None = None) -> bool:
-    """Save the full transcript to the database, verify it is committed, and ONLY THEN delete the Discord channel."""
+async def archive_and_close_ticket(
+    guild: discord.Guild,
+    ticket: dict,
+    cfg: dict | None = None,
+    closed_by_user: discord.Member | discord.User | None = None,
+) -> bool:
+    """Save the full transcript to the database, verify it is committed, send Discord log, and ONLY THEN delete the Discord channel."""
     ticket_id = int(ticket["id"])
     raw_channel_id = ticket.get("channel_id")
     channel_id = int(raw_channel_id) if raw_channel_id and str(raw_channel_id).isdigit() else None
@@ -1120,12 +1416,19 @@ async def archive_and_close_ticket(guild: discord.Guild, ticket: dict, cfg: dict
         messages, staff_notes = await collect_channel_transcript(guild, channel, ticket, cfg)
 
         # Step 2: Persist transcript to DB and verify commit BEFORE touching the Discord channel
+        if closed_by_user is not None:
+            close_actor_id = int(closed_by_user.id)
+            close_actor_name = getattr(closed_by_user, "display_name", str(closed_by_user))
+        else:
+            close_actor_id = int(ticket["close_requested_by_id"]) if ticket.get("close_requested_by_id") else None
+            close_actor_name = ticket.get("close_requested_by_name") or "Closure Timer"
+
         saved = await bot_sync.save_ticket_transcript_and_close(
             ticket_id=ticket_id,
             messages=messages,
             staff_notes_messages=staff_notes,
-            closed_by_id=int(ticket["close_requested_by_id"]) if ticket.get("close_requested_by_id") else None,
-            closed_by_name=ticket.get("close_requested_by_name") or "Closure Timer",
+            closed_by_id=close_actor_id,
+            closed_by_name=close_actor_name,
         )
         if not saved:
             await bot_sync.record_ticket_close_error(
@@ -1134,10 +1437,22 @@ async def archive_and_close_ticket(guild: discord.Guild, ticket: dict, cfg: dict
             )
             return False
 
-        # Step 3: Only after transcript_saved == True is verified in DB, delete the Discord channel
+        # Step 3: Send ticket closed log to configured Discord channel
+        try:
+            await send_ticket_closed_log(
+                guild=guild,
+                ticket=ticket,
+                closed_by_id=close_actor_id,
+                closed_by_name=close_actor_name,
+                cfg=cfg,
+            )
+        except Exception:
+            logger.exception("Could not post closed ticket log to Discord for ticket %s", ticket_id)
+
+        # Step 4: Only after transcript_saved == True is verified in DB, delete the Discord channel
         if channel is not None:
             await channel.delete(
-                reason=f"Ticket {ticket.get('ticket_code')} closed ({ticket.get('close_reason') or 'Timer expired'}) — transcript saved ({len(messages)} messages)"
+                reason=f"Ticket {ticket.get('ticket_code')} closed by {close_actor_name} — transcript saved ({len(messages)} messages)"
             )
         return True
     except Exception as exc:

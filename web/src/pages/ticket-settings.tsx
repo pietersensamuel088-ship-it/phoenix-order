@@ -84,6 +84,9 @@ interface TicketSettingsData {
   transcript_include_attachments: boolean;
   transcript_include_staff_notes: boolean;
   transcript_log_channel_id: string | null;
+  log_channel_opened_id?: string | null;
+  log_channel_closed_id?: string | null;
+  log_channel_notes_id?: string | null;
 }
 
 function isSnowflake(val: string | null | undefined): boolean {
@@ -148,6 +151,15 @@ export function TicketSettingsPage() {
     }
     if (cfg.transcript_log_channel_id && !isSnowflake(cfg.transcript_log_channel_id)) {
       return 'Transcript log channel ID must be a valid 15–21 digit Discord channel ID or left empty.';
+    }
+    if (cfg.log_channel_opened_id && !isSnowflake(cfg.log_channel_opened_id)) {
+      return 'Tickets Opened log channel ID must be a valid 15–21 digit Discord channel ID or left empty.';
+    }
+    if (cfg.log_channel_closed_id && !isSnowflake(cfg.log_channel_closed_id)) {
+      return 'Tickets Closed log channel ID must be a valid 15–21 digit Discord channel ID or left empty.';
+    }
+    if (cfg.log_channel_notes_id && !isSnowflake(cfg.log_channel_notes_id)) {
+      return 'Ticket Notes Created log channel ID must be a valid 15–21 digit Discord channel ID or left empty.';
     }
     if (!cfg.moderator_role_ids.length && !cfg.admin_role_ids.length) {
       return 'At least one Moderator or Admin Discord role ID must be configured.';
@@ -963,6 +975,9 @@ export function TicketSettingsPage() {
                     ))}
                   </SimpleGrid>
                 </Checkbox.Group>
+                <Text size="xs" c="dimmed" mt={4}>
+                  When closure is requested, members and staff can click <b>Cancel Closure</b> or <b>Close Now</b> (or run <code>/ticket close-now</code>) to immediately archive and delete the channel.
+                </Text>
               </Box>
             </Stack>
           </Paper>
@@ -1002,6 +1017,137 @@ export function TicketSettingsPage() {
             </Stack>
           </Paper>
         </SimpleGrid>
+
+        {/* Section 8: Discord Ticket Activity & Audit Logging Channels */}
+        <Paper p="lg" radius="md">
+          <Stack gap="md">
+            <Box>
+              <Eyebrow>8. Discord Ticket Activity & Audit Logging Channels</Eyebrow>
+              <Text size="sm" c="dimmed">
+                Configure dedicated Discord channels where ticket activity events are logged in real-time. Changes are applied by the bot immediately without redeployment.
+              </Text>
+            </Box>
+
+            <SimpleGrid cols={{ base: 1, md: 3 }} spacing="lg">
+              {/* Channel 1: Tickets Opened */}
+              <Paper p="md" radius="sm" withBorder>
+                <Stack gap="xs">
+                  <Group justify="space-between" align="center">
+                    <Text size="sm" fw={600}>
+                      🎫 Tickets Opened Channel
+                    </Text>
+                    <Badge size="xs" color="green" variant="light">
+                      Default: 1559560039486726194
+                    </Badge>
+                  </Group>
+                  <Text size="xs" c="dimmed">
+                    Logged when a member opens a ticket: ID, member, priority, category, channel link, and timestamp.
+                  </Text>
+                  {channels.length > 0 && (
+                    <Select
+                      size="xs"
+                      label="Select Channel"
+                      placeholder="Search channels…"
+                      searchable
+                      clearable
+                      data={channels.map(c => ({
+                        value: c.id,
+                        label: `#${c.name}${c.category ? ` (${c.category})` : ''}`,
+                      }))}
+                      value={channels.some(c => c.id === settings.log_channel_opened_id) ? settings.log_channel_opened_id : null}
+                      onChange={val => setSettings({ ...settings, log_channel_opened_id: val || null })}
+                    />
+                  )}
+                  <TextInput
+                    size="xs"
+                    label="Channel ID"
+                    placeholder="1559560039486726194"
+                    value={settings.log_channel_opened_id || ''}
+                    onChange={e => setSettings({ ...settings, log_channel_opened_id: e.currentTarget.value.trim() || null })}
+                  />
+                </Stack>
+              </Paper>
+
+              {/* Channel 2: Tickets Closed */}
+              <Paper p="md" radius="sm" withBorder>
+                <Stack gap="xs">
+                  <Group justify="space-between" align="center">
+                    <Text size="sm" fw={600}>
+                      🔒 Tickets Closed Channel
+                    </Text>
+                    <Badge size="xs" color="red" variant="light">
+                      Default: 1559560097850458112
+                    </Badge>
+                  </Group>
+                  <Text size="xs" c="dimmed">
+                    Logged when a ticket is closed: ID, who closed it, who was in it (owner, claimant, members), duration open, and reason.
+                  </Text>
+                  {channels.length > 0 && (
+                    <Select
+                      size="xs"
+                      label="Select Channel"
+                      placeholder="Search channels…"
+                      searchable
+                      clearable
+                      data={channels.map(c => ({
+                        value: c.id,
+                        label: `#${c.name}${c.category ? ` (${c.category})` : ''}`,
+                      }))}
+                      value={channels.some(c => c.id === settings.log_channel_closed_id) ? settings.log_channel_closed_id : null}
+                      onChange={val => setSettings({ ...settings, log_channel_closed_id: val || null })}
+                    />
+                  )}
+                  <TextInput
+                    size="xs"
+                    label="Channel ID"
+                    placeholder="1559560097850458112"
+                    value={settings.log_channel_closed_id || ''}
+                    onChange={e => setSettings({ ...settings, log_channel_closed_id: e.currentTarget.value.trim() || null })}
+                  />
+                </Stack>
+              </Paper>
+
+              {/* Channel 3: Ticket Notes Created */}
+              <Paper p="md" radius="sm" withBorder>
+                <Stack gap="xs">
+                  <Group justify="space-between" align="center">
+                    <Text size="sm" fw={600}>
+                      📝 Ticket Notes Created Channel
+                    </Text>
+                    <Badge size="xs" color="yellow" variant="light">
+                      Default: 1559560185813663905
+                    </Badge>
+                  </Group>
+                  <Text size="xs" c="dimmed">
+                    Logged when private staff notes are created: ticket ID, staff member who opened them, and timestamp. Messages sent inside remain private.
+                  </Text>
+                  {channels.length > 0 && (
+                    <Select
+                      size="xs"
+                      label="Select Channel"
+                      placeholder="Search channels…"
+                      searchable
+                      clearable
+                      data={channels.map(c => ({
+                        value: c.id,
+                        label: `#${c.name}${c.category ? ` (${c.category})` : ''}`,
+                      }))}
+                      value={channels.some(c => c.id === settings.log_channel_notes_id) ? settings.log_channel_notes_id : null}
+                      onChange={val => setSettings({ ...settings, log_channel_notes_id: val || null })}
+                    />
+                  )}
+                  <TextInput
+                    size="xs"
+                    label="Channel ID"
+                    placeholder="1559560185813663905"
+                    value={settings.log_channel_notes_id || ''}
+                    onChange={e => setSettings({ ...settings, log_channel_notes_id: e.currentTarget.value.trim() || null })}
+                  />
+                </Stack>
+              </Paper>
+            </SimpleGrid>
+          </Stack>
+        </Paper>
       </Stack>
     </>
   );

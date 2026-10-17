@@ -268,3 +268,53 @@ async def test_search_filter_and_delete_checks(client, staff_setup):
     # Verify c1 is gone
     get_c1 = await client.get(f"/api/base-checks/{c1['id']}")
     assert get_c1.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_daily_restart_active_past_modes(client, staff_setup, db):
+    from datetime import datetime, timedelta, timezone
+    from backend.app.models import BaseCheck
+    from backend.app.base_checklist_rules import get_daily_restart_window
+
+    login(client, staff_setup["officer"], [500])
+
+    cycle_start, cycle_end = get_daily_restart_window()
+
+    # Create check created right now -> active
+    c_active = (await client.post("/api/base-checks", json={"base_type": "normal", "owner_name": "ActivePlayer"})).json()
+    assert c_active["is_active_reset"] is True
+
+    # Manually create a check with created_at 2 days ago -> past
+    past_time = cycle_start - timedelta(days=2)
+    past_check = BaseCheck(
+        base_type="normal",
+        owner_name="PastPlayer",
+        created_by_id=staff_setup["officer"],
+        created_by_name="Officer",
+        status="passed",
+        items=[],
+        created_at=past_time,
+    )
+    db.add(past_check)
+    await db.commit()
+    await db.refresh(past_check)
+
+    # Filter period_mode=active
+    res_active = await client.get("/api/base-checks?period_mode=active")
+    assert res_active.status_code == 200
+    active_ids = [c["id"] for c in res_active.json()["checks"]]
+    assert c_active["id"] in active_ids
+    assert past_check.id not in active_ids
+
+    # Filter period_mode=past
+    res_past = await client.get("/api/base-checks?period_mode=past")
+    assert res_past.status_code == 200
+    past_ids = [c["id"] for c in res_past.json()["checks"]]
+    assert past_check.id in past_ids
+    assert c_active["id"] not in past_ids
+
+    # Check stats contain active_count and past_count
+    stats = res_active.json()["stats"]
+    assert stats["active_count"] >= 1
+    assert stats["past_count"] >= 1
+

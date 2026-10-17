@@ -368,3 +368,96 @@ class BaseCheckImage(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
 
 
+class Player(Base):
+    """Permanent player record indexed by in-game name observed in console logs."""
+    __tablename__ = "player_records"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), index=True)
+    normalized_name: Mapped[str] = mapped_column(String(120), unique=True, index=True)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+    join_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    leave_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    timeout_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    kill_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    death_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    suicide_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    job_change_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    last_job: Mapped[str | None] = mapped_column(String(100))
+    last_session_status: Mapped[str] = mapped_column(String(20), default="unknown", server_default="unknown")  # 'online' | 'offline' | 'unknown'
+    is_watchlisted: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), index=True)
+    notes: Mapped[str | None] = mapped_column(Text)
+    steam_id64: Mapped[str | None] = mapped_column(String(17), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class PlayerNameHistory(Base):
+    """Explicitly confirmed RPName changes observed in console logs."""
+    __tablename__ = "player_name_history"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    player_id: Mapped[int] = mapped_column(Integer, ForeignKey("player_records.id", ondelete="CASCADE"), index=True)
+    old_name: Mapped[str] = mapped_column(String(120), index=True)
+    new_name: Mapped[str] = mapped_column(String(120), index=True)
+    change_type: Mapped[str] = mapped_column(String(50), default="rpname_change", server_default="rpname_change")
+    confidence: Mapped[str] = mapped_column(String(50), default="confirmed_by_log", server_default="confirmed_by_log")
+    raw_line: Mapped[str] = mapped_column(Text)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+
+
+class PlayerEvent(Base):
+    """Raw evidence of in-game player events extracted from console logs."""
+    __tablename__ = "player_events"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    player_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("player_records.id", ondelete="SET NULL"), index=True)
+    event_type: Mapped[str] = mapped_column(String(40), index=True)
+    player_name: Mapped[str] = mapped_column(String(120), index=True)
+    target_name: Mapped[str | None] = mapped_column(String(120), index=True)
+    weapon: Mapped[str | None] = mapped_column(String(100))
+    details: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
+    raw_line: Mapped[str] = mapped_column(Text)
+    fingerprint: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    event_timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    reporter_id: Mapped[int | None] = mapped_column(BigInteger, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+
+
+class PlayerRelationship(Base):
+    """Proposed, confirmed, or rejected identity links / aliases between player records."""
+    __tablename__ = "player_relationships"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    player_a_id: Mapped[int] = mapped_column(Integer, ForeignKey("player_records.id", ondelete="CASCADE"), index=True)
+    player_b_id: Mapped[int] = mapped_column(Integer, ForeignKey("player_records.id", ondelete="CASCADE"), index=True)
+    relationship_type: Mapped[str] = mapped_column(String(30), default="alias", server_default="alias")
+    status: Mapped[str] = mapped_column(String(20), default="proposed", server_default="proposed", index=True)  # 'proposed' | 'confirmed' | 'rejected'
+    confidence_score: Mapped[int] = mapped_column(Integer, default=50, server_default="50")
+    evidence_notes: Mapped[str | None] = mapped_column(Text)
+    created_by_id: Mapped[int] = mapped_column(BigInteger)
+    created_by_name: Mapped[str] = mapped_column(String(120))
+    reviewed_by_id: Mapped[int | None] = mapped_column(BigInteger)
+    reviewed_by_name: Mapped[str | None] = mapped_column(String(120))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class ConsoleImportLog(Base):
+    """Audit log of historical console log imports."""
+    __tablename__ = "console_imports"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    filename: Mapped[str] = mapped_column(String(255))
+    byte_size: Mapped[int] = mapped_column(Integer)
+    lines_total: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    lines_processed: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    events_created: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    players_created: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    players_updated: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    duplicates_skipped: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    status: Mapped[str] = mapped_column(String(20), default="completed", server_default="completed", index=True)
+    error_message: Mapped[str | None] = mapped_column(Text)
+    imported_by_id: Mapped[int] = mapped_column(BigInteger)
+    imported_by_name: Mapped[str] = mapped_column(String(120))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+
+
+

@@ -30,8 +30,14 @@ CHANNEL_FIELDS = {"scanner": "scanner_alert_channel_id", "territory": "territory
                   "raid": "raid_alert_channel_id"}
 
 # Substrings the tray app prefilters console.log lines with (case-sensitive); change them and RULES_VERSION changes.
-CONSOLE_RULES = ["was tripped by", "Your gang territory", "TURF WAR", "won the turf battle", " killed ", "PO_SIT_TAKEN", "[Printer]", "[DarkRP] +", "Successfully transferred", "[DarkRP] You gave", "[DarkRP] You have donated",
-                 "joined the event", "left the event", "Event joins are now", "Thanks for playing", " is on! Type"]
+CONSOLE_RULES = [
+    "was tripped by", "Your gang territory", "TURF WAR", "won the turf battle", " killed ", "PO_SIT_TAKEN",
+    "[Printer]", "[DarkRP] +", "Successfully transferred", "[DarkRP] You gave", "[DarkRP] You have donated",
+    "joined the event", "left the event", "Event joins are now", "Thanks for playing", " is on! Type",
+    " has joined the game", " left the game", " was killed by ", " suicided!", " has been made a ",
+    " changed their RPName to: ", " has been arrested by ", " has been released from jail!", "[Cuffs] ",
+    "has started robbing the bank",
+]
 RULES_VERSION = hashlib.sha256("|".join(CONSOLE_RULES).encode()).hexdigest()[:12]
 
 # Event lines: `{blue MUTINY Events |} {yellow Name} joined the event!` (colour codes optional). Only this prefix counts, so chat can't spoof them.

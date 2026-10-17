@@ -1,10 +1,39 @@
+import React, { useEffect, useState } from 'react';
 import { ActionIcon, Anchor, Avatar, Badge, Box, Button, CopyButton, Group, Loader, Paper, SimpleGrid, Stack, Text, TextInput } from '@mantine/core';
-import { LuCheck, LuClock, LuCopy, LuExternalLink, LuGamepad2, LuSearch, LuX } from 'react-icons/lu';
+import { LuCheck, LuClock, LuCopy, LuDatabase, LuExternalLink, LuGamepad2, LuSearch, LuStar, LuX } from 'react-icons/lu';
 import { logMutinyCommandCopy } from './shared';
 import '../../styles/mutiny.css';
 import type { CalculatorCtx } from './calculator-core';
+import { api } from '../../lib/api';
 
 export function PlayerLookupCard({ steamInput, setSteamInput, playerName, setPlayerName, lookupLoading, lookupError, setLookupError, resolvedPlayer, setResolvedPlayer, steamValidation, calc }: Pick<CalculatorCtx, 'steamInput' | 'setSteamInput' | 'playerName' | 'setPlayerName' | 'lookupLoading' | 'lookupError' | 'setLookupError' | 'resolvedPlayer' | 'setResolvedPlayer' | 'steamValidation' | 'calc'>) {
+  const [dbSuggestions, setDbSuggestions] = useState<any[]>([]);
+  const [dbLoading, setDbLoading] = useState(false);
+  const [activePlayerDbRecord, setActivePlayerDbRecord] = useState<any | null>(null);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+
+  useEffect(() => {
+    if (!playerName || playerName.trim().length < 2) {
+      setDbSuggestions([]);
+      setActivePlayerDbRecord(null);
+      return;
+    }
+    const timer = setTimeout(async () => {
+      setDbLoading(true);
+      try {
+        const matches = await api(`/player-db/search?q=${encodeURIComponent(playerName.trim())}&limit=5`);
+        setDbSuggestions(matches || []);
+        const exact = (matches || []).find((m: any) => m.name.toLowerCase() === playerName.trim().toLowerCase());
+        setActivePlayerDbRecord(exact || null);
+      } catch {
+        // silent fallback if unauthorized or offline
+      } finally {
+        setDbLoading(false);
+      }
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [playerName]);
+
   return (
     <>
       {/* STEP 1: Player Lookup (SteamID Search) + In-Game Name for Command */}
@@ -36,27 +65,125 @@ export function PlayerLookupCard({ steamInput, setSteamInput, playerName, setPla
           </Group>
 
           <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
-            <TextInput
-              label="Player Name (Used in !warn, !dmgban, !jail, !mute, !gag)"
-              placeholder="e.g. TTVRecod or Loader"
-              value={playerName}
-              onChange={e => setPlayerName(e.currentTarget.value)}
-              rightSection={
-                playerName ? (
-                  <ActionIcon
+            <Box style={{ position: 'relative' }}>
+              <TextInput
+                label="Player Name (Used in !warn, !dmgban, !jail, !mute, !gag)"
+                placeholder="e.g. TTVRecod or Loader"
+                value={playerName}
+                onFocus={() => setShowSuggestions(true)}
+                onBlur={() => setTimeout(() => setShowSuggestions(false), 200)}
+                onChange={e => {
+                  setPlayerName(e.currentTarget.value);
+                  setShowSuggestions(true);
+                }}
+                rightSection={
+                  dbLoading ? (
+                    <Loader size="xs" color="orange" />
+                  ) : playerName ? (
+                    <ActionIcon
+                      size="xs"
+                      variant="subtle"
+                      color="gray"
+                      onClick={() => {
+                        setPlayerName('');
+                        setActivePlayerDbRecord(null);
+                      }}
+                      aria-label="Clear Player Name"
+                    >
+                      <LuX size={14} />
+                    </ActionIcon>
+                  ) : undefined
+                }
+                radius="xl"
+                size="md"
+              />
+
+              {/* Player Database Suggestions Dropdown */}
+              {showSuggestions && dbSuggestions.length > 0 && (
+                <Paper
+                  p="xs"
+                  radius="md"
+                  withBorder
+                  style={{
+                    position: 'absolute',
+                    top: '100%',
+                    left: 0,
+                    right: 0,
+                    zIndex: 100,
+                    backgroundColor: '#1b1716',
+                    marginTop: 4,
+                    boxShadow: '0 8px 24px rgba(0,0,0,0.5)',
+                  }}
+                >
+                  <Text fz={10} c="dimmed" fw={600} mb={4} px={6} tt="uppercase">
+                    Observed in Console Logs (Player DB)
+                  </Text>
+                  <Stack gap={2}>
+                    {dbSuggestions.map(match => (
+                      <Paper
+                        key={match.id}
+                        p={6}
+                        radius="xs"
+                        style={{ cursor: 'pointer', backgroundColor: 'transparent' }}
+                        className="hover-bg"
+                        onClick={() => {
+                          setPlayerName(match.name);
+                          setActivePlayerDbRecord(match);
+                          setShowSuggestions(false);
+                          if (match.steam_id64 && !steamInput) {
+                            setSteamInput(match.steam_id64);
+                          }
+                        }}
+                      >
+                        <Group justify="space-between" align="center">
+                          <Group gap="xs">
+                            <Text fw={600} fz="xs" c="#f4e9e2">
+                              {match.name}
+                            </Text>
+                            {match.is_watchlisted && (
+                              <Badge size="xs" color="yellow" variant="filled">
+                                Watchlist
+                              </Badge>
+                            )}
+                            {match.last_job && (
+                              <Badge size="xs" color="cyan" variant="light">
+                                {match.last_job}
+                              </Badge>
+                            )}
+                          </Group>
+                          <Text fz={10} c="dimmed">
+                            {match.join_count} joins • {match.kill_count} kills
+                          </Text>
+                        </Group>
+                      </Paper>
+                    ))}
+                  </Stack>
+                </Paper>
+              )}
+
+              {/* Player Database Badge if active record found */}
+              {activePlayerDbRecord && (
+                <Group gap="xs" mt={6} align="center">
+                  <Badge size="xs" color="teal" variant="light" leftSection={<LuDatabase size={11} />}>
+                    Tracked Player: {activePlayerDbRecord.join_count} joins • {activePlayerDbRecord.kill_count} kills
+                  </Badge>
+                  {activePlayerDbRecord.is_watchlisted && (
+                    <Badge size="xs" color="yellow" variant="filled" leftSection={<LuStar size={11} />}>
+                      Watchlisted
+                    </Badge>
+                  )}
+                  <Anchor
+                    href={`/command-center/player-database`}
+                    target="_blank"
                     size="xs"
-                    variant="subtle"
-                    color="gray"
-                    onClick={() => setPlayerName('')}
-                    aria-label="Clear Player Name"
+                    c="ember"
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
                   >
-                    <LuX size={14} />
-                  </ActionIcon>
-                ) : undefined
-              }
-              radius="xl"
-              size="md"
-            />
+                    View Dossier <LuExternalLink size={11} />
+                  </Anchor>
+                </Group>
+              )}
+            </Box>
 
             <TextInput
               label="Search SteamID32 / SteamID64 (Auto-Fetches Profile & !jailid)"

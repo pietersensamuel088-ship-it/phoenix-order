@@ -6,6 +6,7 @@ import {
   Box,
   Button,
   Card,
+  Center,
   CopyButton,
   Divider,
   Drawer,
@@ -30,6 +31,7 @@ import {
   Tooltip,
 } from '@mantine/core';
 import {
+  LuArchive,
   LuClipboardCheck,
   LuTriangleAlert,
   LuCamera,
@@ -119,6 +121,9 @@ export interface BaseCheckSummary {
   last_checked_at?: string | null;
   created_at: string;
   updated_at: string;
+  is_active_reset?: boolean;
+  reset_cycle_start?: string;
+  reset_cycle_end?: string;
 }
 
 export interface BaseCheckDetail extends BaseCheckSummary {
@@ -129,10 +134,14 @@ export interface BaseCheckDetail extends BaseCheckSummary {
 
 export interface BaseCheckStats {
   total: number;
+  active_count?: number;
+  past_count?: number;
   in_progress: number;
   issues_found: number;
   awaiting_recheck: number;
   passed: number;
+  reset_cycle_start?: string;
+  reset_cycle_end?: string;
 }
 
 const STATUS_CONFIG: Record<
@@ -216,6 +225,26 @@ export function BaseChecklistsPage({ me, canAdmin }: { me?: Row; canAdmin: boole
   const [statusFilter, setStatusFilter] = useState('all');
   const [typeFilter, setTypeFilter] = useState('all');
   const [resetFilter, setResetFilter] = useState('all');
+  const [periodMode, setPeriodMode] = useState<'active' | 'past' | 'all'>('active');
+
+  const [nowUtc, setNowUtc] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNowUtc(Date.now()), 60000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const resetCountdownText = useMemo(() => {
+    // 7:00 AM GMT+2 is 05:00 UTC
+    const now = new Date(nowUtc);
+    const target = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 5, 0, 0, 0));
+    if (now.getTime() >= target.getTime()) {
+      target.setUTCDate(target.getUTCDate() + 1);
+    }
+    const diffMs = target.getTime() - now.getTime();
+    const diffHrs = Math.floor(diffMs / (1000 * 60 * 60));
+    const diffMins = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
+    return `Next restart in ${diffHrs}h ${diffMins}m (7:00 AM GMT+2)`;
+  }, [nowUtc]);
 
   // Modals & Drawers
   const [createModalOpen, setCreateModalOpen] = useState(false);
@@ -229,7 +258,7 @@ export function BaseChecklistsPage({ me, canAdmin }: { me?: Row; canAdmin: boole
   const [newBaseType, setNewBaseType] = useState<'normal' | 'megabase'>('normal');
   const [newOwnerName, setNewOwnerName] = useState('');
   const [newSteamId, setNewSteamId] = useState('');
-  const [newResetPeriod, setNewResetPeriod] = useState('Current Reset');
+  const [newResetPeriod, setNewResetPeriod] = useState('Active Reset');
   const [newNotes, setNewNotes] = useState('');
   const [newImages, setNewImages] = useState<File[]>([]);
   const [creating, setCreating] = useState(false);
@@ -261,6 +290,7 @@ export function BaseChecklistsPage({ me, canAdmin }: { me?: Row; canAdmin: boole
       if (statusFilter !== 'all') params.set('status', statusFilter);
       if (typeFilter !== 'all') params.set('base_type', typeFilter);
       if (resetFilter !== 'all') params.set('reset_period', resetFilter);
+      if (periodMode !== 'all') params.set('period_mode', periodMode);
 
       const query = params.toString() ? `?${params.toString()}` : '';
       const res = await api(`/base-checks${query}`);
@@ -268,6 +298,8 @@ export function BaseChecklistsPage({ me, canAdmin }: { me?: Row; canAdmin: boole
       setStats(
         res.stats || {
           total: 0,
+          active_count: 0,
+          past_count: 0,
           in_progress: 0,
           issues_found: 0,
           awaiting_recheck: 0,
@@ -279,7 +311,7 @@ export function BaseChecklistsPage({ me, canAdmin }: { me?: Row; canAdmin: boole
     } finally {
       setLoading(false);
     }
-  }, [search, statusFilter, typeFilter, resetFilter]);
+  }, [search, statusFilter, typeFilter, resetFilter, periodMode]);
 
   useEffect(() => {
     loadChecks();
@@ -778,6 +810,62 @@ export function BaseChecklistsPage({ me, canAdmin }: { me?: Row; canAdmin: boole
         </SimpleGrid>
       </Paper>
 
+      {/* Daily Reset Mode Switcher & Countdown */}
+      <Paper p="sm" radius="md" mb="md" withBorder className="po-glass-panel">
+        <Group justify="space-between" align="center" wrap="wrap" gap="sm">
+          <SegmentedControl
+            value={periodMode}
+            onChange={val => setPeriodMode(val as 'active' | 'past' | 'all')}
+            size="sm"
+            data={[
+              {
+                value: 'active',
+                label: (
+                  <Center style={{ gap: 8 }}>
+                    <LuClock size={15} />
+                    <span>Active Reset (Today)</span>
+                    <Badge size="xs" color="teal" variant="filled">
+                      {stats.active_count ?? 0}
+                    </Badge>
+                  </Center>
+                ),
+              },
+              {
+                value: 'past',
+                label: (
+                  <Center style={{ gap: 8 }}>
+                    <LuArchive size={15} />
+                    <span>Past Resets (Archived)</span>
+                    <Badge size="xs" color="gray" variant="filled">
+                      {stats.past_count ?? 0}
+                    </Badge>
+                  </Center>
+                ),
+              },
+              {
+                value: 'all',
+                label: (
+                  <Center style={{ gap: 8 }}>
+                    <span>All Checks</span>
+                    <Badge size="xs" color="dark" variant="filled">
+                      {stats.total}
+                    </Badge>
+                  </Center>
+                ),
+              },
+            ]}
+          />
+          <Group gap="xs">
+            <Badge color="blue" variant="dot" size="lg">
+              Daily Reset 7:00 AM GMT+2
+            </Badge>
+            <Text fz="xs" c="dimmed">
+              {resetCountdownText}
+            </Text>
+          </Group>
+        </Group>
+      </Paper>
+
       {/* Filter Bar */}
       <Paper p="md" radius="md" mb="md" withBorder>
         <Grid gap="sm" align="center">
@@ -915,6 +1003,15 @@ export function BaseChecklistsPage({ me, canAdmin }: { me?: Row; canAdmin: boole
                       {c.reset_period && (
                         <Badge color="gray" variant="outline" size="sm">
                           {c.reset_period}
+                        </Badge>
+                      )}
+                      {c.is_active_reset ? (
+                        <Badge color="teal" variant="light" size="sm">
+                          Active Reset
+                        </Badge>
+                      ) : (
+                        <Badge color="gray" variant="outline" size="sm">
+                          Past Reset
                         </Badge>
                       )}
                     </Group>

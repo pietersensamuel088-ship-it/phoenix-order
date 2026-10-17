@@ -42,7 +42,12 @@ from .discord_tickets import (
     serialize_ticket_summary,
     validate_ticket_settings,
 )
-from .models import ActionStatus, Announcement, AuditLog, BaseCheck, BaseCheckImage, Blacklist, CustomMeeting, DiscordRole, DiscordTicket, EventLog, GameAlert, Loa, ManagedAction, Member, PayoutRound, PayoutWithdrawal, PayoutPayment, Rank, MeetingForm, Setting, TempPartyGrant, Ticket, Wheel
+from .models import (
+    ActionStatus, Announcement, AuditLog, BaseCheck, BaseCheckImage, Blacklist, ConsoleImportLog,
+    CustomMeeting, DiscordRole, DiscordTicket, EventLog, GameAlert, Loa, ManagedAction, Member,
+    PayoutRound, PayoutWithdrawal, PayoutPayment, Player, PlayerEvent, PlayerNameHistory,
+    PlayerRelationship, Rank, MeetingForm, Setting, TempPartyGrant, Ticket, Wheel,
+)
 from .base_checklist_rules import (
     NORMAL_BASE_RULES,
     MEGABASE_RULES,
@@ -50,8 +55,18 @@ from .base_checklist_rules import (
     VALID_STATUSES,
     compute_derived_status,
     generate_initial_items,
+    get_daily_restart_window,
     get_rules_for_type,
+    is_active_reset,
     summarize_items,
+)
+from .player_parser import (
+    clean_player_name,
+    generate_event_fingerprint,
+    get_or_create_player,
+    ingest_player_event,
+    normalize_name,
+    parse_player_line,
 )
 
 cfg = settings(); serializer = URLSafeTimedSerializer(cfg.session_secret, salt="phoenix-session")
@@ -901,6 +916,15 @@ async def ingest_lines(db: AsyncSession, member: Member, sent_at: int, lines: li
     """
     now=datetime.now(timezone.utc); saved=dup=ignored=0; by_kind: dict[str,dict]={}; events: list[dict]=[]
     for line in lines:
+        if store:
+            p_ev = parse_player_line(line.text)
+            if p_ev:
+                age = sent_at - line.at if line.at is not None else 0
+                ev_at = now - timedelta(seconds=age) if age > CONSOLE_LIVE_AGE else now
+                try:
+                    await ingest_player_event(db, p_ev, reporter_id=member.discord_id, at=ev_at)
+                except Exception:
+                    pass
         ev=game_alerts.parse_line(line.text)
         if not ev: ignored+=1; continue
         kind,info=ev["kind"],ev["info"]; k=by_kind.setdefault(kind,{"saved":0,"dup":0,"old":0,"ignored":0})
@@ -2799,6 +2823,8 @@ class BaseCheckRecheck(BaseModel):
 def serialize_base_check_summary(row: BaseCheck, image_count: int = 0) -> dict[str, Any]:
     items = list(row.items or [])
     summary = summarize_items(items)
+    cycle_start, cycle_end = get_daily_restart_window()
+    active = is_active_reset(row.created_at)
     return {
         "id": row.id,
         "base_type": row.base_type,
@@ -2813,6 +2839,9 @@ def serialize_base_check_summary(row: BaseCheck, image_count: int = 0) -> dict[s
         "pending_count": summary["pending_count"],
         "outstanding_issues": summary["outstanding_issues"],
         "image_count": image_count,
+        "is_active_reset": active,
+        "reset_cycle_start": cycle_start.isoformat(),
+        "reset_cycle_end": cycle_end.isoformat(),
         "created_by_id": row.created_by_id,
         "created_by_name": row.created_by_name,
         "last_checked_by_id": row.last_checked_by_id,
@@ -2857,12 +2886,18 @@ async def list_base_checks(
     status: str | None = None,
     base_type: str | None = None,
     reset_period: str | None = None,
+    period_mode: str | None = None,  # 'active' | 'past' | 'all'
     page: int = 1,
     page_size: int = 50,
     user: dict = Depends(require("members.read")),
     db: AsyncSession = Depends(get_session),
 ):
+    cycle_start, cycle_end = get_daily_restart_window()
     query = select(BaseCheck)
+    if period_mode == "active":
+        query = query.where(BaseCheck.created_at >= cycle_start)
+    elif period_mode == "past":
+        query = query.where(BaseCheck.created_at < cycle_start)
     if status and status.strip() and status != "all":
         query = query.where(BaseCheck.status == status.strip())
     if base_type and base_type.strip() and base_type != "all":
@@ -2881,12 +2916,18 @@ async def list_base_checks(
         )
 
     all_rows = (await db.scalars(select(BaseCheck))).all()
+    active_count = sum(1 for r in all_rows if is_active_reset(r.created_at))
+    past_count = len(all_rows) - active_count
     stats = {
         "total": len(all_rows),
+        "active_count": active_count,
+        "past_count": past_count,
         "in_progress": sum(1 for r in all_rows if r.status == "in_progress"),
         "issues_found": sum(1 for r in all_rows if r.status == "issues_found"),
         "awaiting_recheck": sum(1 for r in all_rows if r.status == "awaiting_recheck"),
         "passed": sum(1 for r in all_rows if r.status == "passed"),
+        "reset_cycle_start": cycle_start.isoformat(),
+        "reset_cycle_end": cycle_end.isoformat(),
     }
 
     matching = (await db.scalars(query.order_by(BaseCheck.created_at.desc()))).all()
@@ -3302,6 +3343,727 @@ async def delete_base_check(
     await db.delete(check)
     await db.commit()
     return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
+# Mutiny DarkRP — Permanent Player Database & Staff Tools
+# ---------------------------------------------------------------------------
+
+class PlayerUpdateSchema(BaseModel):
+    is_watchlisted: bool | None = None
+    notes: str | None = None
+    steam_id64: str | None = None
+
+
+class PlayerRelationshipCreateSchema(BaseModel):
+    player_a_id: int
+    player_b_id: int
+    relationship_type: str = "alias"
+    confidence_score: int = 50
+    evidence_notes: str | None = None
+
+
+class PlayerRelationshipReviewSchema(BaseModel):
+    status: str  # 'confirmed' | 'rejected' | 'proposed'
+    evidence_notes: str | None = None
+
+
+def serialize_player_summary(p: Player) -> dict[str, Any]:
+    return {
+        "id": p.id,
+        "name": p.name,
+        "normalized_name": p.normalized_name,
+        "first_seen_at": p.first_seen_at.isoformat() if p.first_seen_at else None,
+        "last_seen_at": p.last_seen_at.isoformat() if p.last_seen_at else None,
+        "join_count": p.join_count,
+        "leave_count": p.leave_count,
+        "timeout_count": p.timeout_count,
+        "kill_count": p.kill_count,
+        "death_count": p.death_count,
+        "suicide_count": p.suicide_count,
+        "job_change_count": p.job_change_count,
+        "last_job": p.last_job,
+        "last_session_status": p.last_session_status,
+        "is_watchlisted": p.is_watchlisted,
+        "notes": p.notes,
+        "steam_id64": p.steam_id64,
+        "created_at": p.created_at.isoformat() if p.created_at else None,
+        "updated_at": p.updated_at.isoformat() if p.updated_at else None,
+    }
+
+
+def serialize_player_event(e: PlayerEvent) -> dict[str, Any]:
+    return {
+        "id": e.id,
+        "player_id": e.player_id,
+        "event_type": e.event_type,
+        "player_name": e.player_name,
+        "target_name": e.target_name,
+        "weapon": e.weapon,
+        "details": e.details or {},
+        "raw_line": e.raw_line,
+        "fingerprint": e.fingerprint,
+        "event_timestamp": e.event_timestamp.isoformat() if e.event_timestamp else None,
+        "reporter_id": e.reporter_id,
+        "created_at": e.created_at.isoformat() if e.created_at else None,
+    }
+
+
+@app.get("/api/player-db/overview")
+async def get_player_db_overview(
+    user: dict = Depends(require("members.read")),
+    db: AsyncSession = Depends(get_session),
+):
+    """Global overview statistics for the player database."""
+    now = datetime.now(timezone.utc)
+    cycle_start, _ = get_daily_restart_window(now)
+
+    total_players = await db.scalar(select(func.count(Player.id))) or 0
+    total_events = await db.scalar(select(func.count(PlayerEvent.id))) or 0
+    name_changes = await db.scalar(select(func.count(PlayerNameHistory.id))) or 0
+    watchlisted = await db.scalar(select(func.count(Player.id)).where(Player.is_watchlisted.is_(True))) or 0
+    active_today = await db.scalar(select(func.count(Player.id)).where(Player.last_seen_at >= cycle_start)) or 0
+    
+    online_window = now - timedelta(minutes=15)
+    online_now = await db.scalar(
+        select(func.count(Player.id)).where(
+            Player.last_session_status == "online",
+            Player.last_seen_at >= online_window,
+        )
+    ) or 0
+
+    total_kills = await db.scalar(select(func.sum(Player.kill_count))) or 0
+    total_jobs = await db.scalar(select(func.sum(Player.job_change_count))) or 0
+
+    collector_window = now - timedelta(seconds=90)
+    active_collectors = await db.scalar(
+        select(func.count(Member.discord_id)).where(
+            Member.last_seen_at >= collector_window,
+            Member.last_state == "connected",
+        )
+    ) or 0
+
+    return {
+        "total_players": total_players,
+        "total_events": total_events,
+        "active_today": active_today,
+        "name_changes_count": name_changes,
+        "watchlisted_count": watchlisted,
+        "online_now": online_now,
+        "total_kills": int(total_kills),
+        "total_job_changes": int(total_jobs),
+        "active_collectors": active_collectors,
+    }
+
+
+@app.get("/api/player-db")
+async def list_players(
+    search: str | None = None,
+    status: str | None = None,
+    watchlisted: bool | None = None,
+    sort: str = "last_seen",
+    direction: str = "desc",
+    page: int = 1,
+    page_size: int = 50,
+    user: dict = Depends(require("members.read")),
+    db: AsyncSession = Depends(get_session),
+):
+    """List & search player records."""
+    page = max(page, 1)
+    page_size = min(max(page_size, 1), 100)
+
+    query = select(Player)
+
+    if search and search.strip():
+        term = f"%{search.strip().lower()}%"
+        query = query.where(
+            or_(
+                Player.normalized_name.like(term),
+                Player.name.ilike(term),
+                Player.steam_id64.like(term),
+                Player.last_job.ilike(term),
+                Player.notes.ilike(term),
+            )
+        )
+
+    if status and status.strip() and status != "all":
+        query = query.where(Player.last_session_status == status.strip())
+
+    if watchlisted is not None:
+        query = query.where(Player.is_watchlisted.is_(watchlisted))
+
+    # Count matching
+    count_q = select(func.count()).select_from(query.subquery())
+    total = await db.scalar(count_q) or 0
+
+    # Sorting
+    sort_col = Player.last_seen_at
+    if sort == "first_seen":
+        sort_col = Player.first_seen_at
+    elif sort == "kills":
+        sort_col = Player.kill_count
+    elif sort == "joins":
+        sort_col = Player.join_count
+    elif sort == "name":
+        sort_col = Player.name
+
+    if direction == "asc":
+        query = query.order_by(sort_col.asc())
+    else:
+        query = query.order_by(sort_col.desc())
+
+    query = query.offset((page - 1) * page_size).limit(page_size)
+    rows = (await db.scalars(query)).all()
+
+    return {
+        "players": [serialize_player_summary(p) for p in rows],
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+    }
+
+
+@app.get("/api/player-db/search")
+async def search_player_autocomplete(
+    q: str = "",
+    limit: int = 10,
+    user: dict = Depends(require("members.read")),
+    db: AsyncSession = Depends(get_session),
+):
+    """Fast autocomplete endpoint for player name search."""
+    clean = q.strip().lower()
+    limit = min(max(limit, 1), 25)
+    if not clean:
+        rows = (await db.scalars(select(Player).order_by(Player.last_seen_at.desc()).limit(limit))).all()
+    else:
+        term = f"%{clean}%"
+        rows = (
+            await db.scalars(
+                select(Player)
+                .where(or_(Player.normalized_name.like(term), Player.name.ilike(term)))
+                .order_by(Player.last_seen_at.desc())
+                .limit(limit)
+            )
+        ).all()
+
+    return [
+        {
+            "id": p.id,
+            "name": p.name,
+            "last_job": p.last_job,
+            "first_seen_at": p.first_seen_at.isoformat() if p.first_seen_at else None,
+            "last_seen_at": p.last_seen_at.isoformat() if p.last_seen_at else None,
+            "join_count": p.join_count,
+            "kill_count": p.kill_count,
+            "death_count": p.death_count,
+            "is_watchlisted": p.is_watchlisted,
+            "last_session_status": p.last_session_status,
+        }
+        for p in rows
+    ]
+
+
+
+
+
+@app.get("/api/player-db/events/recent")
+async def get_recent_player_events(
+    event_type: str | None = None,
+    search: str | None = None,
+    limit: int = 50,
+    user: dict = Depends(require("members.read")),
+    db: AsyncSession = Depends(get_session),
+):
+    """Global stream of recent player events across the entire server."""
+    limit = min(max(limit, 1), 100)
+    query = select(PlayerEvent)
+
+    if event_type and event_type.strip() and event_type != "all":
+        query = query.where(PlayerEvent.event_type == event_type.strip())
+
+    if search and search.strip():
+        term = f"%{search.strip().lower()}%"
+        query = query.where(
+            or_(
+                func.lower(PlayerEvent.player_name).like(term),
+                func.lower(PlayerEvent.target_name).like(term),
+                PlayerEvent.raw_line.ilike(term),
+            )
+        )
+
+    rows = (await db.scalars(query.order_by(PlayerEvent.event_timestamp.desc()).limit(limit))).all()
+    return [serialize_player_event(e) for e in rows]
+
+
+@app.get("/api/player-db/name-history")
+async def list_all_name_history(
+    search: str | None = None,
+    page: int = 1,
+    page_size: int = 50,
+    user: dict = Depends(require("members.read")),
+    db: AsyncSession = Depends(get_session),
+):
+    """Global log of all observed RPName changes."""
+    page = max(page, 1)
+    page_size = min(max(page_size, 1), 100)
+
+    query = select(PlayerNameHistory)
+    if search and search.strip():
+        term = f"%{search.strip().lower()}%"
+        query = query.where(
+            or_(
+                func.lower(PlayerNameHistory.old_name).like(term),
+                func.lower(PlayerNameHistory.new_name).like(term),
+                PlayerNameHistory.raw_line.ilike(term),
+            )
+        )
+
+    total = await db.scalar(select(func.count()).select_from(query.subquery())) or 0
+    rows = (
+        await db.scalars(
+            query.order_by(PlayerNameHistory.recorded_at.desc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+    ).all()
+
+    return {
+        "history": [
+            {
+                "id": h.id,
+                "player_id": h.player_id,
+                "old_name": h.old_name,
+                "new_name": h.new_name,
+                "change_type": h.change_type,
+                "confidence": h.confidence,
+                "raw_line": h.raw_line,
+                "recorded_at": h.recorded_at.isoformat() if h.recorded_at else None,
+            }
+            for h in rows
+        ],
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Player Relationships & Identity Linking
+# ---------------------------------------------------------------------------
+
+@app.get("/api/player-db/relationships")
+async def list_player_relationships(
+    status: str | None = None,
+    user: dict = Depends(require("members.read")),
+    db: AsyncSession = Depends(get_session),
+):
+    """List proposed, confirmed, or rejected player aliases / relationships."""
+    query = select(PlayerRelationship)
+    if status and status.strip() and status != "all":
+        query = query.where(PlayerRelationship.status == status.strip())
+
+    rows = (await db.scalars(query.order_by(PlayerRelationship.created_at.desc()))).all()
+    results = []
+    for r in rows:
+        pa = await db.get(Player, r.player_a_id)
+        pb = await db.get(Player, r.player_b_id)
+        results.append({
+            "id": r.id,
+            "player_a_id": r.player_a_id,
+            "player_a_name": pa.name if pa else "Unknown",
+            "player_b_id": r.player_b_id,
+            "player_b_name": pb.name if pb else "Unknown",
+            "relationship_type": r.relationship_type,
+            "status": r.status,
+            "confidence_score": r.confidence_score,
+            "evidence_notes": r.evidence_notes,
+            "created_by_id": r.created_by_id,
+            "created_by_name": r.created_by_name,
+            "reviewed_by_id": r.reviewed_by_id,
+            "reviewed_by_name": r.reviewed_by_name,
+            "reviewed_at": r.reviewed_at.isoformat() if r.reviewed_at else None,
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+        })
+    return results
+
+
+@app.post("/api/player-db/relationships")
+async def create_player_relationship(
+    data: PlayerRelationshipCreateSchema,
+    user: dict = Depends(require("members.read")),
+    db: AsyncSession = Depends(get_session),
+):
+    """Propose an identity link / alias between two player records."""
+    if data.player_a_id == data.player_b_id:
+        raise HTTPException(400, "Cannot link a player to themselves")
+
+    pa = await db.get(Player, data.player_a_id)
+    pb = await db.get(Player, data.player_b_id)
+    if not pa or not pb:
+        raise HTTPException(404, "One or both players not found")
+
+    member = await db.get(Member, user["id"])
+    creator_name = member.display_name if member else (user.get("username") or str(user["id"]))
+
+    rel = PlayerRelationship(
+        player_a_id=data.player_a_id,
+        player_b_id=data.player_b_id,
+        relationship_type=data.relationship_type or "alias",
+        status="proposed",
+        confidence_score=max(1, min(100, data.confidence_score)),
+        evidence_notes=data.evidence_notes.strip() if data.evidence_notes else None,
+        created_by_id=user["id"],
+        created_by_name=creator_name,
+    )
+    db.add(rel)
+    await db.commit()
+    await db.refresh(rel)
+    return {"ok": True, "id": rel.id}
+
+
+@app.patch("/api/player-db/relationships/{rel_id}")
+async def review_player_relationship(
+    rel_id: int,
+    data: PlayerRelationshipReviewSchema,
+    user: dict = Depends(require("members.read")),
+    db: AsyncSession = Depends(get_session),
+):
+    """Confirm or reject a proposed player identity link."""
+    rel = await db.get(PlayerRelationship, rel_id)
+    if not rel:
+        raise HTTPException(404, "Relationship not found")
+
+    if data.status not in ("confirmed", "rejected", "proposed"):
+        raise HTTPException(400, "Invalid status. Must be confirmed, rejected, or proposed")
+
+    member = await db.get(Member, user["id"])
+    reviewer_name = member.display_name if member else (user.get("username") or str(user["id"]))
+
+    rel.status = data.status
+    rel.reviewed_by_id = user["id"]
+    rel.reviewed_by_name = reviewer_name
+    rel.reviewed_at = datetime.now(timezone.utc)
+    if data.evidence_notes:
+        rel.evidence_notes = (rel.evidence_notes or "") + f"\nReview Note: {data.evidence_notes}"
+
+    await db.commit()
+    return {"ok": True, "status": rel.status}
+
+
+@app.delete("/api/player-db/relationships/{rel_id}")
+async def delete_player_relationship(
+    rel_id: int,
+    user: dict = Depends(require("members.read")),
+    db: AsyncSession = Depends(get_session),
+):
+    """Delete a player relationship."""
+    rel = await db.get(PlayerRelationship, rel_id)
+    if not rel:
+        raise HTTPException(404, "Relationship not found")
+    await db.delete(rel)
+    await db.commit()
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
+# Historical Log Import & Collector Health
+# ---------------------------------------------------------------------------
+
+@app.post("/api/player-db/import")
+@limiter.limit("10/minute")
+async def import_historical_console_log(
+    request: Request,
+    file: UploadFile = File(...),
+    user: dict = Depends(require("members.read")),
+    db: AsyncSession = Depends(get_session),
+):
+    """Upload and parse a historical Garry's Mod console log file."""
+    content = await file.read()
+    if len(content) > 25 * 1024 * 1024:
+        raise HTTPException(413, "Log file exceeds 25 MB limit")
+
+    try:
+        text = content.decode("utf-8")
+    except UnicodeDecodeError:
+        text = content.decode("latin-1", errors="replace")
+
+    raw_lines = text.splitlines()
+    lines_total = len(raw_lines)
+    lines_processed = 0
+    events_created = 0
+    players_created = 0
+    duplicates_skipped = 0
+
+    member = await db.get(Member, user["id"])
+    importer_name = member.display_name if member else (user.get("username") or str(user["id"]))
+
+    now = datetime.now(timezone.utc)
+    # Estimate reasonable spacing across lines if importing historical file without timestamps
+    file_start_time = now - timedelta(hours=min(24, max(1, lines_total // 200)))
+
+    for idx, raw in enumerate(raw_lines):
+        line = raw.strip()
+        if not line:
+            continue
+        p_ev = parse_player_line(line)
+        if not p_ev:
+            continue
+
+        lines_processed += 1
+        # Interpolate timestamp through the historical file
+        progress_frac = idx / max(1, lines_total)
+        event_time = file_start_time + timedelta(seconds=progress_frac * 86400)
+
+        try:
+            res = await ingest_player_event(db, p_ev, reporter_id=user["id"], at=event_time)
+            if res.get("duplicate"):
+                duplicates_skipped += 1
+            elif res.get("saved"):
+                events_created += 1
+                if res.get("created_player"):
+                    players_created += 1
+        except Exception:
+            continue
+
+    import_log = ConsoleImportLog(
+        filename=file.filename or "console.log",
+        byte_size=len(content),
+        lines_total=lines_total,
+        lines_processed=lines_processed,
+        events_created=events_created,
+        players_created=players_created,
+        players_updated=0,
+        duplicates_skipped=duplicates_skipped,
+        status="completed",
+        imported_by_id=user["id"],
+        imported_by_name=importer_name,
+        created_at=now,
+    )
+    db.add(import_log)
+    await db.commit()
+
+    return {
+        "ok": True,
+        "import_id": import_log.id,
+        "filename": import_log.filename,
+        "lines_total": lines_total,
+        "lines_processed": lines_processed,
+        "events_created": events_created,
+        "players_created": players_created,
+        "duplicates_skipped": duplicates_skipped,
+    }
+
+
+@app.get("/api/player-db/collectors")
+async def get_collector_health(
+    user: dict = Depends(require("members.read")),
+    db: AsyncSession = Depends(get_session),
+):
+    """Status and health of all staff tray app console collectors."""
+    now = datetime.now(timezone.utc)
+    q = (
+        select(Member)
+        .where(or_(Member.console_token_hash.isnot(None), Member.last_seen_at.isnot(None)))
+        .order_by(Member.last_seen_at.desc().nullslast())
+    )
+    members = (await db.scalars(q)).all()
+
+    collectors = []
+    for m in members:
+        seen = m.last_seen_at
+        if seen and seen.tzinfo is None:
+            seen = seen.replace(tzinfo=timezone.utc)
+
+        is_live = False
+        if seen and (now - seen < timedelta(seconds=90)) and m.last_state == "connected":
+            is_live = True
+
+        ingest_seen = m.last_ingest_at
+        if ingest_seen and ingest_seen.tzinfo is None:
+            ingest_seen = ingest_seen.replace(tzinfo=timezone.utc)
+
+        collectors.append({
+            "discord_id": m.discord_id,
+            "username": m.username,
+            "display_name": m.display_name,
+            "avatar_url": m.avatar_url,
+            "game_name": m.game_name,
+            "last_state": m.last_state,
+            "gmod_running": m.gmod_running,
+            "app_version": m.app_version,
+            "last_seen_at": seen.isoformat() if seen else None,
+            "last_ingest_at": ingest_seen.isoformat() if ingest_seen else None,
+            "is_live": is_live,
+        })
+
+    return collectors
+
+
+@app.get("/api/player-db/{player_id}")
+async def get_player_profile(
+    player_id: int,
+    user: dict = Depends(require("members.read")),
+    db: AsyncSession = Depends(get_session),
+):
+    """Fetch complete profile for a single player."""
+    player = await db.get(Player, player_id)
+    if not player:
+        raise HTTPException(404, "Player not found")
+
+    # Name history
+    name_hist = (
+        await db.scalars(
+            select(PlayerNameHistory)
+            .where(
+                or_(
+                    PlayerNameHistory.player_id == player.id,
+                    func.lower(PlayerNameHistory.old_name) == player.normalized_name,
+                    func.lower(PlayerNameHistory.new_name) == player.normalized_name,
+                )
+            )
+            .order_by(PlayerNameHistory.recorded_at.desc())
+        )
+    ).all()
+
+    # Relationships / aliases
+    rel_rows = (
+        await db.scalars(
+            select(PlayerRelationship)
+            .where(
+                or_(
+                    PlayerRelationship.player_a_id == player.id,
+                    PlayerRelationship.player_b_id == player.id,
+                )
+            )
+            .order_by(PlayerRelationship.created_at.desc())
+        )
+    ).all()
+
+    relationships = []
+    for r in rel_rows:
+        other_id = r.player_b_id if r.player_a_id == player.id else r.player_a_id
+        other_p = await db.get(Player, other_id)
+        relationships.append({
+            "id": r.id,
+            "other_player_id": other_id,
+            "other_player_name": other_p.name if other_p else "Unknown",
+            "relationship_type": r.relationship_type,
+            "status": r.status,
+            "confidence_score": r.confidence_score,
+            "evidence_notes": r.evidence_notes,
+            "created_by_name": r.created_by_name,
+            "reviewed_by_name": r.reviewed_by_name,
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+        })
+
+    # Recent events
+    events = (
+        await db.scalars(
+            select(PlayerEvent)
+            .where(
+                or_(
+                    PlayerEvent.player_id == player.id,
+                    func.lower(PlayerEvent.player_name) == player.normalized_name,
+                    func.lower(PlayerEvent.target_name) == player.normalized_name,
+                )
+            )
+            .order_by(PlayerEvent.event_timestamp.desc())
+            .limit(30)
+        )
+    ).all()
+
+    return {
+        "player": serialize_player_summary(player),
+        "name_history": [
+            {
+                "id": h.id,
+                "old_name": h.old_name,
+                "new_name": h.new_name,
+                "change_type": h.change_type,
+                "confidence": h.confidence,
+                "raw_line": h.raw_line,
+                "recorded_at": h.recorded_at.isoformat() if h.recorded_at else None,
+            }
+            for h in name_hist
+        ],
+        "relationships": relationships,
+        "recent_events": [serialize_player_event(e) for e in events],
+    }
+
+
+@app.patch("/api/player-db/{player_id}")
+async def update_player_profile(
+    player_id: int,
+    data: PlayerUpdateSchema,
+    user: dict = Depends(require("members.read")),
+    db: AsyncSession = Depends(get_session),
+):
+    """Update notes, watchlist status, or optional steam_id64."""
+    player = await db.get(Player, player_id)
+    if not player:
+        raise HTTPException(404, "Player not found")
+
+    if data.is_watchlisted is not None:
+        player.is_watchlisted = data.is_watchlisted
+    if data.notes is not None:
+        player.notes = data.notes.strip() if data.notes.strip() else None
+    if data.steam_id64 is not None:
+        sid = data.steam_id64.strip()
+        if sid and not re.match(r"^\d{17}$", sid):
+            raise HTTPException(400, "SteamID64 must be a 17-digit numeric string")
+        player.steam_id64 = sid if sid else None
+
+    player.updated_at = datetime.now(timezone.utc)
+    await db.commit()
+    await db.refresh(player)
+    return serialize_player_summary(player)
+
+
+@app.get("/api/player-db/{player_id}/events")
+async def get_player_events_paginated(
+    player_id: int,
+    event_type: str | None = None,
+    page: int = 1,
+    page_size: int = 50,
+    user: dict = Depends(require("members.read")),
+    db: AsyncSession = Depends(get_session),
+):
+    """Paginated event log for a specific player."""
+    player = await db.get(Player, player_id)
+    if not player:
+        raise HTTPException(404, "Player not found")
+
+    page = max(page, 1)
+    page_size = min(max(page_size, 1), 100)
+
+    query = select(PlayerEvent).where(
+        or_(
+            PlayerEvent.player_id == player.id,
+            func.lower(PlayerEvent.player_name) == player.normalized_name,
+            func.lower(PlayerEvent.target_name) == player.normalized_name,
+        )
+    )
+
+    if event_type and event_type.strip() and event_type != "all":
+        query = query.where(PlayerEvent.event_type == event_type.strip())
+
+    total = await db.scalar(select(func.count()).select_from(query.subquery())) or 0
+    rows = (
+        await db.scalars(
+            query.order_by(PlayerEvent.event_timestamp.desc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+    ).all()
+
+    return {
+        "events": [serialize_player_event(e) for e in rows],
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+    }
+
+
 
 
 

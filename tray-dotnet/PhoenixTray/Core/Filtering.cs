@@ -9,6 +9,9 @@ public static class Filtering
         "was tripped by", "Your gang territory", "TURF WAR", "won the turf battle", " killed ", "PO_SIT_TAKEN",
         "[Printer]", "[DarkRP] +", "Successfully transferred", "[DarkRP] You gave", "[DarkRP] You have donated",
         "joined the event", "left the event", "Event joins are now", "Thanks for playing", " is on! Type",
+        " has joined the game", " left the game", " was killed by ", " suicided!", " has been made a ",
+        " changed their RPName to: ", " has been arrested by ", " has been released from jail!", "[Cuffs] ",
+        "has started robbing the bank",
     };
 
     public static bool Matches(string line, Rules? rules)

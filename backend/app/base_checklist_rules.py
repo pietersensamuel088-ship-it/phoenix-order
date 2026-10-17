@@ -382,3 +382,36 @@ def compute_derived_status(items: list[dict[str, Any]], current_status: str | No
     if current_status == "awaiting_recheck":
         return "awaiting_recheck"
     return "in_progress"
+
+
+def get_daily_restart_window(now: datetime | None = None) -> tuple[datetime, datetime]:
+    """Calculate the 24-hour DarkRP server reset window based on the daily 7:00 AM GMT+2 (05:00 UTC) restart.
+    
+    Returns (cycle_start_utc, cycle_end_utc).
+    """
+    from datetime import datetime, timedelta, timezone
+    if now is None:
+        now = datetime.now(timezone.utc)
+    elif now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    
+    today_restart = now.replace(hour=5, minute=0, second=0, microsecond=0)
+    if now >= today_restart:
+        start = today_restart
+        end = today_restart + timedelta(days=1)
+    else:
+        start = today_restart - timedelta(days=1)
+        end = today_restart
+    return start, end
+
+
+def is_active_reset(dt: datetime | None, now: datetime | None = None) -> bool:
+    """Return True if the datetime falls within the active daily reset window (since most recent 7:00 AM GMT+2)."""
+    if not dt:
+        return False
+    from datetime import timezone
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    start, _ = get_daily_restart_window(now)
+    return dt >= start
+

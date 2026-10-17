@@ -190,7 +190,7 @@ function HeroAuthCard({ session }: { session?: Row }) {
           </Group>
 
           <Stack gap="xs" mt="xs">
-            {isOwner && (
+            {(isOwner || session.can_player_db) && (
               <Button
                 component="a"
                 href="/command-center/player-database"
@@ -200,7 +200,7 @@ function HeroAuthCard({ session }: { session?: Row }) {
                 leftSection={<LuDatabase size={18} />}
                 fullWidth
               >
-                In-Game Player Database (Owner Only) →
+                In-Game Player Database {isOwner ? '(Owner)' : ''} →
               </Button>
             )}
             {session.is_mutiny_staff && (

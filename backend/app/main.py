@@ -361,6 +361,136 @@ def resolve_mutiny_tier(member_roles: list[int], all_perms: set[str]) -> dict | 
         return {"key": "tmod", "name": "Mutiny Staff", "short": "Staff", "level": 1, "can_ban": False, "can_train": False, "color": "teal"}
     return None
 
+async def player_db_user(request: Request, db: AsyncSession = Depends(get_session)) -> dict:
+    """Authorize Owner (1162838607220965377), or authorized staff by Discord ID, Steam ID, or setting toggles."""
+    raw = request.cookies.get("phoenix_session")
+    try:
+        user = serializer.loads(raw, max_age=SESSION_MAX_AGE) if raw else None
+    except BadSignature:
+        user = None
+    if not user:
+        raise HTTPException(401, "Login required")
+
+    uid = user.get("id")
+    is_owner = bool(uid in OWNER_DISCORD_IDS)
+    member = await db.get(Member, uid)
+    if member:
+        if member.username and member.username.lower() in {n.lower() for n in OWNER_DISCORD_NAMES}:
+            is_owner = True
+        if member.display_name and member.display_name.lower() in {n.lower() for n in OWNER_DISCORD_NAMES}:
+            is_owner = True
+
+    if is_owner:
+        return {
+            **user,
+            "id": uid,
+            "display_name": member.display_name if member else "TTVRecod",
+            "is_owner": True,
+            "is_admin": True,
+            "permissions": {"admin", "members.read", "player_db.manage"},
+        }
+
+    if not member or member.left_at is not None:
+        raise HTTPException(403, "Active community membership required")
+
+    # Check delegated access
+    pdb_access = await setting_value(db, "player_db_access")
+    allowed_dids = {str(x) for x in pdb_access.get("allowed_discord_ids", [])}
+    allowed_sids = {str(x) for x in pdb_access.get("allowed_steam_ids", [])}
+
+    # Explicit Discord ID permission
+    if str(uid) in allowed_dids:
+        return {
+            **user,
+            "id": uid,
+            "display_name": member.display_name or member.username or str(uid),
+            "is_owner": False,
+            "permissions": {"player_db.read", "player_db.write"},
+        }
+
+    # Explicit Steam ID permission
+    if member.steam_id64 and str(member.steam_id64) in allowed_sids:
+        return {
+            **user,
+            "id": uid,
+            "display_name": member.display_name or member.username or str(uid),
+            "is_owner": False,
+            "permissions": {"player_db.read", "player_db.write"},
+        }
+
+    # Check allow_all_staff or allow_all_mutiny_staff
+    member_roles = member.discord_roles or []
+    ranks = (await db.scalars(select(Rank).where(Rank.active.is_(True), Rank.discord_role_id.in_(member_roles)))).all()
+    highest = max(ranks, key=lambda r: r.position, default=None)
+    is_phoenix_staff = bool(highest and highest.staff_access)
+
+    mutiny_setting = await setting_value(db, "mutiny_staff")
+    mutiny_role_ids = {int(x) for x in mutiny_setting.get("role_ids", []) if str(x).isdigit()} | set(MUTINY_STAFF_ROLES.keys())
+    member_roles_set = {int(x) for x in member_roles if str(x).isdigit()}
+    is_mutiny_staff = bool(mutiny_role_ids & member_roles_set)
+
+    if pdb_access.get("allow_all_staff") and is_phoenix_staff:
+        return {
+            **user,
+            "id": uid,
+            "display_name": member.display_name or member.username or str(uid),
+            "is_owner": False,
+            "permissions": {"player_db.read", "player_db.write"},
+        }
+
+    if pdb_access.get("allow_all_mutiny_staff") and is_mutiny_staff:
+        return {
+            **user,
+            "id": uid,
+            "display_name": member.display_name or member.username or str(uid),
+            "is_owner": False,
+            "permissions": {"player_db.read", "player_db.write"},
+        }
+
+    raise HTTPException(403, "Access restricted to authorized Player Database staff")
+
+
+async def fetch_steam_bans(steam_id64: str) -> dict:
+    """Query live VAC ban and community ban status from Steam API."""
+    if not cfg.steam_api_key or not re.match(r"^\d{17}$", steam_id64):
+        return {
+            "vac_banned": False,
+            "community_banned": False,
+            "number_of_vac_bans": 0,
+            "days_since_last_ban": 0,
+            "number_of_game_bans": 0,
+            "economy_ban": "none",
+        }
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            res = await client.get(
+                "https://api.steampowered.com/ISteamUser/GetPlayerBans/v1/",
+                params={"key": cfg.steam_api_key, "steamids": steam_id64},
+            )
+            if res.status_code == 200:
+                data = res.json().get("players", [])
+                if data:
+                    b = data[0]
+                    return {
+                        "vac_banned": b.get("VACBanned", False),
+                        "community_banned": b.get("CommunityBanned", False),
+                        "number_of_vac_bans": b.get("NumberOfVACBans", 0),
+                        "days_since_last_ban": b.get("DaysSinceLastBan", 0),
+                        "number_of_game_bans": b.get("NumberOfGameBans", 0),
+                        "economy_ban": b.get("EconomyBan", "none"),
+                    }
+    except Exception:
+        pass
+    return {
+        "vac_banned": False,
+        "community_banned": False,
+        "number_of_vac_bans": 0,
+        "days_since_last_ban": 0,
+        "number_of_game_bans": 0,
+        "economy_ban": "none",
+    }
+
+
 @app.get("/api/auth/session")
 async def auth_session(request: Request, response: Response, db: AsyncSession = Depends(get_session)):
     raw = request.cookies.get("phoenix_session")
@@ -385,11 +515,27 @@ async def auth_session(request: Request, response: Response, db: AsyncSession = 
         or (member.display_name and member.display_name.lower() in {n.lower() for n in OWNER_DISCORD_NAMES})
     )
     is_mutiny_staff = bool("admin" in all_perms or "mutiny.staff" in all_perms or has_mutiny_role)
+
+    # Check delegated player database permissions
+    can_player_db = is_owner
+    if not can_player_db:
+        pdb_access = await setting_value(db, "player_db_access")
+        is_phoenix_staff = bool(highest and highest.staff_access)
+        if pdb_access.get("allow_all_staff") and is_phoenix_staff:
+            can_player_db = True
+        elif pdb_access.get("allow_all_mutiny_staff") and is_mutiny_staff:
+            can_player_db = True
+        elif str(member.discord_id) in [str(x) for x in pdb_access.get("allowed_discord_ids", [])]:
+            can_player_db = True
+        elif member.steam_id64 and str(member.steam_id64) in [str(x) for x in pdb_access.get("allowed_steam_ids", [])]:
+            can_player_db = True
+
     return {
         "logged_in": True,
         "is_staff": bool(highest and highest.staff_access) or is_owner,
         "is_mutiny_staff": is_mutiny_staff or is_owner,
         "is_owner": is_owner,
+        "can_player_db": can_player_db or is_owner,
         "discord_id": str(member.discord_id),
         "display_name": member.display_name,
         "username": member.username,
@@ -3429,6 +3575,17 @@ class PlayerUpdateSchema(BaseModel):
     is_watchlisted: bool | None = None
     notes: str | None = None
     steam_id64: str | None = None
+    watchlist_reason: str | None = None
+    watchlist_priority: str | None = None
+
+
+class PlayerDbAccessUpdate(BaseModel):
+    allow_all_staff: bool | None = None
+    allow_all_mutiny_staff: bool | None = None
+    add_discord_id: str | None = None
+    add_steam_id: str | None = None
+    remove_discord_id: str | None = None
+    remove_steam_id: str | None = None
 
 
 class PlayerRelationshipCreateSchema(BaseModel):
@@ -3487,7 +3644,7 @@ def serialize_player_event(e: PlayerEvent) -> dict[str, Any]:
 
 @app.get("/api/player-db/overview")
 async def get_player_db_overview(
-    user: dict = Depends(require("members.read")),
+    user: dict = Depends(player_db_user),
     db: AsyncSession = Depends(get_session),
 ):
     """Global overview statistics for the player database."""
@@ -3541,7 +3698,7 @@ async def list_players(
     direction: str = "desc",
     page: int = 1,
     page_size: int = 50,
-    user: dict = Depends(require("members.read")),
+    user: dict = Depends(player_db_user),
     db: AsyncSession = Depends(get_session),
 ):
     """List & search player records."""
@@ -3603,7 +3760,7 @@ async def list_players(
 async def search_player_autocomplete(
     q: str = "",
     limit: int = 10,
-    user: dict = Depends(require("members.read")),
+    user: dict = Depends(player_db_user),
     db: AsyncSession = Depends(get_session),
 ):
     """Fast autocomplete endpoint for player name search."""
@@ -3639,15 +3796,12 @@ async def search_player_autocomplete(
     ]
 
 
-
-
-
 @app.get("/api/player-db/events/recent")
 async def get_recent_player_events(
     event_type: str | None = None,
     search: str | None = None,
     limit: int = 50,
-    user: dict = Depends(require("members.read")),
+    user: dict = Depends(player_db_user),
     db: AsyncSession = Depends(get_session),
 ):
     """Global stream of recent player events across the entire server."""
@@ -3676,7 +3830,7 @@ async def list_all_name_history(
     search: str | None = None,
     page: int = 1,
     page_size: int = 50,
-    user: dict = Depends(require("members.read")),
+    user: dict = Depends(player_db_user),
     db: AsyncSession = Depends(get_session),
 ):
     """Global log of all observed RPName changes."""
@@ -3730,7 +3884,7 @@ async def list_all_name_history(
 @app.get("/api/player-db/relationships")
 async def list_player_relationships(
     status: str | None = None,
-    user: dict = Depends(require("members.read")),
+    user: dict = Depends(player_db_user),
     db: AsyncSession = Depends(get_session),
 ):
     """List proposed, confirmed, or rejected player aliases / relationships."""
@@ -3766,7 +3920,7 @@ async def list_player_relationships(
 @app.post("/api/player-db/relationships")
 async def create_player_relationship(
     data: PlayerRelationshipCreateSchema,
-    user: dict = Depends(require("members.read")),
+    user: dict = Depends(player_db_user),
     db: AsyncSession = Depends(get_session),
 ):
     """Propose an identity link / alias between two player records."""
@@ -3801,7 +3955,7 @@ async def create_player_relationship(
 async def review_player_relationship(
     rel_id: int,
     data: PlayerRelationshipReviewSchema,
-    user: dict = Depends(require("members.read")),
+    user: dict = Depends(player_db_user),
     db: AsyncSession = Depends(get_session),
 ):
     """Confirm or reject a proposed player identity link."""
@@ -3829,7 +3983,7 @@ async def review_player_relationship(
 @app.delete("/api/player-db/relationships/{rel_id}")
 async def delete_player_relationship(
     rel_id: int,
-    user: dict = Depends(require("members.read")),
+    user: dict = Depends(player_db_user),
     db: AsyncSession = Depends(get_session),
 ):
     """Delete a player relationship."""
@@ -3850,7 +4004,7 @@ async def delete_player_relationship(
 async def import_historical_console_log(
     request: Request,
     file: UploadFile = File(...),
-    user: dict = Depends(require("members.read")),
+    user: dict = Depends(player_db_user),
     db: AsyncSession = Depends(get_session),
 ):
     """Upload and parse a historical Garry's Mod console log file."""
@@ -3886,7 +4040,6 @@ async def import_historical_console_log(
             continue
 
         lines_processed += 1
-        # Interpolate timestamp through the historical file
         progress_frac = idx / max(1, lines_total)
         event_time = file_start_time + timedelta(seconds=progress_frac * 86400)
 
@@ -3932,7 +4085,7 @@ async def import_historical_console_log(
 
 @app.get("/api/player-db/collectors")
 async def get_collector_health(
-    user: dict = Depends(require("members.read")),
+    user: dict = Depends(player_db_user),
     db: AsyncSession = Depends(get_session),
 ):
     """Status and health of all staff tray app console collectors."""
@@ -3975,10 +4128,158 @@ async def get_collector_health(
     return collectors
 
 
+# ---------------------------------------------------------------------------
+# Access Management (Owner Delegated Permissions)
+# ---------------------------------------------------------------------------
+
+@app.get("/api/player-db/access")
+async def get_player_db_access(
+    user: dict = Depends(player_db_user),
+    db: AsyncSession = Depends(get_session),
+):
+    """View database access controls, authorized IDs, and autocomplete suggestions."""
+    pdb_access = await setting_value(db, "player_db_access")
+    allowed_dids = [str(x) for x in pdb_access.get("allowed_discord_ids", [])]
+    allowed_sids = [str(x) for x in pdb_access.get("allowed_steam_ids", [])]
+
+    # Resolve authorized members details
+    authorized_users = []
+    if allowed_dids:
+        did_ints = [int(x) for x in allowed_dids if str(x).isdigit()]
+        members = (await db.scalars(select(Member).where(Member.discord_id.in_(did_ints)))).all()
+        for m in members:
+            authorized_users.append({
+                "discord_id": str(m.discord_id),
+                "username": m.username,
+                "display_name": m.display_name,
+                "avatar_url": m.avatar_url,
+                "steam_id64": m.steam_id64,
+                "type": "discord",
+            })
+    for sid in allowed_sids:
+        authorized_users.append({
+            "steam_id64": str(sid),
+            "type": "steam",
+        })
+
+    # Fetch staff & active members suggestions for autocomplete
+    ranks = (await db.scalars(select(Rank).where(Rank.active.is_(True), Rank.staff_access.is_(True)))).all()
+    staff_role_ids = [r.discord_role_id for r in ranks]
+    candidates_q = (
+        select(Member)
+        .where(Member.left_at.is_(None))
+        .order_by(Member.last_seen_at.desc().nullslast())
+        .limit(100)
+    )
+    all_candidates = (await db.scalars(candidates_q)).all()
+    candidate_list = []
+    for c in all_candidates:
+        c_roles = c.discord_roles or []
+        is_staff = any(r in c_roles for r in staff_role_ids)
+        candidate_list.append({
+            "discord_id": str(c.discord_id),
+            "username": c.username,
+            "display_name": c.display_name,
+            "avatar_url": c.avatar_url,
+            "steam_id64": c.steam_id64,
+            "is_staff": is_staff,
+        })
+
+    return {
+        "is_owner": user.get("is_owner", False),
+        "allow_all_staff": pdb_access.get("allow_all_staff", False),
+        "allow_all_mutiny_staff": pdb_access.get("allow_all_mutiny_staff", False),
+        "allowed_discord_ids": allowed_dids,
+        "allowed_steam_ids": allowed_sids,
+        "authorized_users": authorized_users,
+        "candidates": candidate_list,
+    }
+
+
+@app.post("/api/player-db/access")
+async def update_player_db_access(
+    data: PlayerDbAccessUpdate,
+    user: dict = Depends(player_db_user),
+    db: AsyncSession = Depends(get_session),
+):
+    """Add/remove staff clearance by Discord ID, Steam ID, or toggle global staff access (Owner only)."""
+    if not user.get("is_owner"):
+        raise HTTPException(403, "Only the database owner can manage access permissions")
+
+    pdb_access = await setting_value(db, "player_db_access")
+    allowed_dids = set(str(x) for x in pdb_access.get("allowed_discord_ids", []))
+    allowed_sids = set(str(x) for x in pdb_access.get("allowed_steam_ids", []))
+
+    if data.allow_all_staff is not None:
+        pdb_access["allow_all_staff"] = data.allow_all_staff
+    if data.allow_all_mutiny_staff is not None:
+        pdb_access["allow_all_mutiny_staff"] = data.allow_all_mutiny_staff
+
+    if data.add_discord_id and data.add_discord_id.strip():
+        did = data.add_discord_id.strip()
+        if did.isdigit():
+            allowed_dids.add(did)
+
+    if data.remove_discord_id and data.remove_discord_id.strip():
+        allowed_dids.discard(data.remove_discord_id.strip())
+
+    if data.add_steam_id and data.add_steam_id.strip():
+        sid = data.add_steam_id.strip()
+        try:
+            resolved = await resolve_steam(sid)
+            allowed_sids.add(resolved["steam_id64"])
+        except Exception:
+            if re.match(r"^\d{17}$", sid):
+                allowed_sids.add(sid)
+            else:
+                raise HTTPException(400, "Could not resolve Steam ID")
+
+    if data.remove_steam_id and data.remove_steam_id.strip():
+        allowed_sids.discard(data.remove_steam_id.strip())
+
+    pdb_access["allowed_discord_ids"] = sorted(list(allowed_dids))
+    pdb_access["allowed_steam_ids"] = sorted(list(allowed_sids))
+
+    row = await db.get(Setting, "player_db_access")
+    if row is None:
+        db.add(Setting(key="player_db_access", value=pdb_access))
+    else:
+        row.value = pdb_access
+    await db.commit()
+    return {"ok": True, "access": pdb_access}
+
+
+@app.delete("/api/player-db/access/{ident}")
+async def delete_player_db_access_entry(
+    ident: str,
+    user: dict = Depends(player_db_user),
+    db: AsyncSession = Depends(get_session),
+):
+    """Remove a Discord ID or Steam ID from the access list (Owner only)."""
+    if not user.get("is_owner"):
+        raise HTTPException(403, "Only the database owner can manage access permissions")
+    pdb_access = await setting_value(db, "player_db_access")
+    allowed_dids = set(str(x) for x in pdb_access.get("allowed_discord_ids", []))
+    allowed_sids = set(str(x) for x in pdb_access.get("allowed_steam_ids", []))
+    allowed_dids.discard(ident.strip())
+    allowed_sids.discard(ident.strip())
+    pdb_access["allowed_discord_ids"] = sorted(list(allowed_dids))
+    pdb_access["allowed_steam_ids"] = sorted(list(allowed_sids))
+    row = await db.get(Setting, "player_db_access")
+    if row is not None:
+        row.value = pdb_access
+        await db.commit()
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
+# Player Profile & Events
+# ---------------------------------------------------------------------------
+
 @app.get("/api/player-db/{player_id}")
 async def get_player_profile(
     player_id: int,
-    user: dict = Depends(require("members.read")),
+    user: dict = Depends(player_db_user),
     db: AsyncSession = Depends(get_session),
 ):
     """Fetch complete profile for a single player."""
@@ -4071,7 +4372,7 @@ async def get_player_profile(
 async def update_player_profile(
     player_id: int,
     data: PlayerUpdateSchema,
-    user: dict = Depends(require("members.read")),
+    user: dict = Depends(player_db_user),
     db: AsyncSession = Depends(get_session),
 ):
     """Update notes, watchlist status, or optional steam_id64."""
@@ -4095,13 +4396,50 @@ async def update_player_profile(
     return serialize_player_summary(player)
 
 
+@app.get("/api/player-db/{player_id}/steam")
+async def get_player_steam_info(
+    player_id: int,
+    user: dict = Depends(player_db_user),
+    db: AsyncSession = Depends(get_session),
+):
+    """Fetch live Steam persona, avatar, and VAC ban summary for linked player."""
+    player = await db.get(Player, player_id)
+    if not player:
+        raise HTTPException(404, "Player not found")
+    if not player.steam_id64:
+        return {"linked": False, "steam_id64": None}
+
+    steam_info = await resolve_steam(player.steam_id64)
+    bans = await fetch_steam_bans(player.steam_id64)
+    return {"linked": True, **steam_info, **bans}
+
+
+@app.post("/api/player-db/{player_id}/steam")
+async def link_player_steam(
+    player_id: int,
+    data: SteamLink,
+    user: dict = Depends(player_db_user),
+    db: AsyncSession = Depends(get_session),
+):
+    """Link SteamID or Steam profile to a player record."""
+    player = await db.get(Player, player_id)
+    if not player:
+        raise HTTPException(404, "Player not found")
+    resolved = await resolve_steam(data.steam)
+    player.steam_id64 = resolved["steam_id64"]
+    player.updated_at = datetime.now(timezone.utc)
+    await db.commit()
+    bans = await fetch_steam_bans(resolved["steam_id64"])
+    return {"ok": True, "player_id": player.id, **resolved, **bans}
+
+
 @app.get("/api/player-db/{player_id}/events")
 async def get_player_events_paginated(
     player_id: int,
     event_type: str | None = None,
     page: int = 1,
     page_size: int = 50,
-    user: dict = Depends(require("members.read")),
+    user: dict = Depends(player_db_user),
     db: AsyncSession = Depends(get_session),
 ):
     """Paginated event log for a specific player."""

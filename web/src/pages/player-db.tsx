@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActionIcon,
   Alert,
+  Avatar,
   Badge,
   Box,
   Button,
@@ -35,6 +36,7 @@ import {
 } from '@mantine/core';
 import {
   LuActivity,
+  LuAlertTriangle,
   LuArchive,
   LuCheck,
   LuClock,
@@ -48,11 +50,13 @@ import {
   LuGamepad2,
   LuHistory,
   LuInfo,
+  LuKey,
   LuLink,
   LuPlus,
   LuRadio,
   LuRefreshCw,
   LuSearch,
+  LuShield,
   LuShieldAlert,
   LuShieldCheck,
   LuSkull,
@@ -225,6 +229,60 @@ export function PlayerDbPage({
   const [eventFilter, setEventFilter] = useState('all');
   const [expandedEvents, setExpandedEvents] = useState<Record<number, boolean>>({});
 
+  // Steam Dossier & VAC Ban state
+  const [playerSteamInfo, setPlayerSteamInfo] = useState<{
+    linked: boolean;
+    steam_id64?: string | null;
+    steam_id32?: string | null;
+    persona_name?: string | null;
+    avatar_url?: string | null;
+    profile_url?: string | null;
+    vac_banned?: boolean;
+    community_banned?: boolean;
+    number_of_vac_bans?: number;
+    days_since_last_ban?: number;
+    number_of_game_bans?: number;
+    economy_ban?: string;
+  } | null>(null);
+  const [steamLoading, setSteamLoading] = useState(false);
+  const [linkSteamInput, setLinkSteamInput] = useState('');
+  const [linkingSteam, setLinkingSteam] = useState(false);
+
+  // Advanced Watchlist state
+  const [watchlistPlayers, setWatchlistPlayers] = useState<PlayerSummary[]>([]);
+  const [watchlistLoading, setWatchlistLoading] = useState(false);
+  const [watchlistSearch, setWatchlistSearch] = useState('');
+
+  // Access Management state (Owner delegation)
+  const [accessModalOpen, setAccessModalOpen] = useState(false);
+  const [accessInfo, setAccessInfo] = useState<{
+    is_owner: boolean;
+    allow_all_staff: boolean;
+    allow_all_mutiny_staff: boolean;
+    allowed_discord_ids: string[];
+    allowed_steam_ids: string[];
+    authorized_users: Array<{
+      discord_id?: string;
+      steam_id64?: string;
+      username?: string;
+      display_name?: string;
+      avatar_url?: string;
+      type: string;
+    }>;
+    candidates: Array<{
+      discord_id: string;
+      username?: string;
+      display_name?: string;
+      avatar_url?: string;
+      steam_id64?: string;
+      is_staff?: boolean;
+    }>;
+  } | null>(null);
+  const [accessLoading, setAccessLoading] = useState(false);
+  const [newStaffInput, setNewStaffInput] = useState('');
+  const [newStaffType, setNewStaffType] = useState<'discord' | 'steam'>('discord');
+  const [selectedCandidate, setSelectedCandidate] = useState<string | null>(null);
+
   // Player Edit Draft
   const [draftNotes, setDraftNotes] = useState('');
   const [draftSteamId, setDraftSteamId] = useState('');
@@ -268,6 +326,16 @@ export function PlayerDbPage({
     }
   }, []);
 
+  // Load Delegated Access Info
+  const loadAccess = useCallback(async () => {
+    try {
+      const res = await api('/player-db/access');
+      setAccessInfo(res);
+    } catch {
+      // not owner or access endpoint returned error
+    }
+  }, []);
+
   // Load Players Directory
   const loadPlayers = useCallback(async () => {
     setPlayersLoading(true);
@@ -291,6 +359,32 @@ export function PlayerDbPage({
     }
   }, [search, statusFilter, watchlistOnly, sortBy, sortDir, page]);
 
+  // Load Watchlist Players
+  const loadWatchlist = useCallback(async () => {
+    setWatchlistLoading(true);
+    try {
+      const res = await api('/player-db?watchlisted=true&page_size=100');
+      setWatchlistPlayers(res.players || []);
+    } catch (e: any) {
+      notify.error(e.message || 'Failed to load watchlist');
+    } finally {
+      setWatchlistLoading(false);
+    }
+  }, []);
+
+  // Load Steam Profile & VAC Bans for Player
+  const loadSteamInfo = useCallback(async (id: number) => {
+    setSteamLoading(true);
+    try {
+      const res = await api(`/player-db/${id}/steam`);
+      setPlayerSteamInfo(res);
+    } catch {
+      setPlayerSteamInfo(null);
+    } finally {
+      setSteamLoading(false);
+    }
+  }, []);
+
   // Load Single Player Profile
   const loadPlayerProfile = useCallback(async (id: number) => {
     setDetailLoading(true);
@@ -300,12 +394,13 @@ export function PlayerDbPage({
       setDraftNotes(res.player.notes || '');
       setDraftSteamId(res.player.steam_id64 || '');
       setDraftWatchlisted(Boolean(res.player.is_watchlisted));
+      loadSteamInfo(id);
     } catch (e: any) {
       notify.error(e.message || 'Failed to load player profile');
     } finally {
       setDetailLoading(false);
     }
-  }, []);
+  }, [loadSteamInfo]);
 
   // Load Global Name History
   const loadNameHistory = useCallback(async () => {
@@ -349,11 +444,18 @@ export function PlayerDbPage({
 
   useEffect(() => {
     loadOverview();
-  }, [loadOverview]);
+    loadAccess();
+  }, [loadOverview, loadAccess]);
 
   useEffect(() => {
     loadPlayers();
   }, [loadPlayers]);
+
+  useEffect(() => {
+    if (activeTab === 'watchlist') {
+      loadWatchlist();
+    }
+  }, [activeTab, loadWatchlist]);
 
   useEffect(() => {
     if (selectedPlayerId) {
@@ -489,12 +591,95 @@ export function PlayerDbPage({
     }
   };
 
-  // Filtered Events for selected player
+  // Filtered Events for selected player (with category group support)
   const filteredPlayerEvents = useMemo(() => {
     if (!playerDetail?.recent_events) return [];
     if (eventFilter === 'all') return playerDetail.recent_events;
+    if (eventFilter === 'combat') return playerDetail.recent_events.filter(e => ['kill', 'death', 'suicide'].includes(e.event_type));
+    if (eventFilter === 'police') return playerDetail.recent_events.filter(e => ['wanted', 'unwanted', 'arrest', 'release', 'bail'].includes(e.event_type));
+    if (eventFilter === 'restraint') return playerDetail.recent_events.filter(e => ['handcuff', 'unhandcuff'].includes(e.event_type));
+    if (eventFilter === 'server_event') return playerDetail.recent_events.filter(e => ['bank_robbery', 'bank_vault', 'pd_raid', 'lockdown_start', 'lockdown_end', 'turf_battle'].includes(e.event_type));
+    if (eventFilter === 'activity') return playerDetail.recent_events.filter(e => ['casino_win', 'planes', 'backrooms', 'plinko', 'seasonal'].includes(e.event_type));
+    if (eventFilter === 'warning') return playerDetail.recent_events.filter(e => ['gprotect'].includes(e.event_type));
+    if (eventFilter === 'connection') return playerDetail.recent_events.filter(e => ['join', 'leave', 'timeout'].includes(e.event_type));
+    if (eventFilter === 'identity') return playerDetail.recent_events.filter(e => ['job_change', 'rpname_change'].includes(e.event_type));
     return playerDetail.recent_events.filter(e => e.event_type === eventFilter);
   }, [playerDetail, eventFilter]);
+
+  // Access Permission Handlers (Owner Delegated)
+  const handleToggleGlobalStaff = async (field: 'allow_all_staff' | 'allow_all_mutiny_staff', val: boolean) => {
+    setSavingAccess(true);
+    try {
+      await api('/player-db/access', {
+        method: 'POST',
+        body: JSON.stringify({ [field]: val }),
+      });
+      notify.success('Updated global staff clearance');
+      loadAccess();
+    } catch (e: any) {
+      notify.error(e.message || 'Failed to update access toggle');
+    } finally {
+      setSavingAccess(false);
+    }
+  };
+
+  const handleGrantAccess = async () => {
+    const val = selectedCandidate || newStaffInput.trim();
+    if (!val) {
+      notify.error('Please pick a suggested staff member or enter a Discord ID / Steam ID');
+      return;
+    }
+    setSavingAccess(true);
+    try {
+      const body = newStaffType === 'discord' ? { add_discord_id: val } : { add_steam_id: val };
+      await api('/player-db/access', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
+      notify.success('Clearance granted!');
+      setNewStaffInput('');
+      setSelectedCandidate(null);
+      loadAccess();
+    } catch (e: any) {
+      notify.error(e.message || 'Failed to grant clearance');
+    } finally {
+      setSavingAccess(false);
+    }
+  };
+
+  const handleRevokeAccess = async (ident: string) => {
+    setSavingAccess(true);
+    try {
+      await api(`/player-db/access/${ident}`, { method: 'DELETE' });
+      notify.info('Access clearance revoked');
+      loadAccess();
+    } catch (e: any) {
+      notify.error(e.message || 'Failed to revoke clearance');
+    } finally {
+      setSavingAccess(false);
+    }
+  };
+
+  const handleLinkSteam = async (playerId: number) => {
+    if (!linkSteamInput.trim()) return;
+    setLinkingSteam(true);
+    try {
+      const res = await api(`/player-db/${playerId}/steam`, {
+        method: 'POST',
+        body: JSON.stringify({ steam: linkSteamInput.trim() }),
+      });
+      notify.success('Steam account linked and verified!');
+      setPlayerSteamInfo({ linked: true, ...res });
+      setDraftSteamId(res.steam_id64 || '');
+      setLinkSteamInput('');
+      loadPlayers();
+      if (activeTab === 'watchlist') loadWatchlist();
+    } catch (err: any) {
+      notify.error(err.message || 'Failed to link Steam profile');
+    } finally {
+      setLinkingSteam(false);
+    }
+  };
 
   return (
     <Box p="md" className="po-player-db-root">
@@ -517,6 +702,19 @@ export function PlayerDbPage({
             </Group>
           </Box>
           <Group gap="sm">
+            {accessInfo?.is_owner && (
+              <Button
+                color="violet"
+                variant="light"
+                leftSection={<LuShieldAlert size={16} />}
+                onClick={() => {
+                  loadAccess();
+                  setAccessModalOpen(true);
+                }}
+              >
+                Manage Staff Access
+              </Button>
+            )}
             <Button
               variant="default"
               leftSection={<LuRefreshCw size={16} />}
@@ -524,6 +722,7 @@ export function PlayerDbPage({
               onClick={() => {
                 loadOverview();
                 loadPlayers();
+                if (activeTab === 'watchlist') loadWatchlist();
               }}
             >
               Refresh
@@ -628,6 +827,9 @@ export function PlayerDbPage({
         <Tabs.List>
           <Tabs.Tab value="players" leftSection={<LuUsers size={16} />}>
             Players Directory
+          </Tabs.Tab>
+          <Tabs.Tab value="watchlist" leftSection={<LuStar size={16} />}>
+            Watchlist ({stats.watchlisted_count})
           </Tabs.Tab>
           <Tabs.Tab value="name_history" leftSection={<LuHistory size={16} />}>
             Name History Log ({stats.name_changes_count})
@@ -919,6 +1121,201 @@ export function PlayerDbPage({
                 </Paper>
               )}
             </Paper>
+          )}
+        </Stack>
+      )}
+
+      {/* TAB: Watchlist */}
+      {activeTab === 'watchlist' && (
+        <Stack gap="md">
+          {/* Watchlist Filter & Actions */}
+          <Paper p="md" radius="md" withBorder className="po-glass-panel">
+            <Group justify="space-between" align="center" wrap="wrap" gap="sm">
+              <Group gap="xs">
+                <ThemeIcon color="yellow" variant="light" size={32} radius="md">
+                  <LuStar size={18} />
+                </ThemeIcon>
+                <Box>
+                  <Text fw={700} fz="md" c="#f4e9e2">
+                    Priority Staff Watchlist ({watchlistPlayers.length})
+                  </Text>
+                  <Text fz="xs" c="dimmed">
+                    Flagged players under active surveillance, ban evasion checks, or repeat offense monitoring
+                  </Text>
+                </Box>
+              </Group>
+
+              <Group gap="xs">
+                <TextInput
+                  placeholder="Filter watchlisted players..."
+                  leftSection={<LuSearch size={14} />}
+                  size="xs"
+                  value={watchlistSearch}
+                  onChange={e => setWatchlistSearch(e.currentTarget.value)}
+                  style={{ minWidth: 220 }}
+                />
+                <Button
+                  variant="default"
+                  size="xs"
+                  leftSection={<LuRefreshCw size={13} />}
+                  loading={watchlistLoading}
+                  onClick={loadWatchlist}
+                >
+                  Refresh
+                </Button>
+              </Group>
+            </Group>
+          </Paper>
+
+          {watchlistLoading ? (
+            <Box ta="center" py={60}>
+              <Loader size="lg" color="yellow" />
+              <Text fz="sm" c="dimmed" mt="xs">
+                Loading watchlisted players...
+              </Text>
+            </Box>
+          ) : watchlistPlayers.length === 0 ? (
+            <Paper p="xl" radius="md" withBorder ta="center">
+              <ThemeIcon size={48} radius="xl" color="yellow" variant="light" mb="sm">
+                <LuStar size={24} />
+              </ThemeIcon>
+              <Text fw={700} fz="lg" c="#f4e9e2">
+                No Players on Watchlist
+              </Text>
+              <Text fz="sm" c="dimmed" mt={4} maw={440} mx="auto">
+                No players are currently flagged on the priority watchlist. You can add players to the watchlist from the Players Directory or their profile dossier.
+              </Text>
+              <Button
+                mt="md"
+                variant="light"
+                color="yellow"
+                onClick={() => setActiveTab('players')}
+              >
+                Browse Players Directory
+              </Button>
+            </Paper>
+          ) : (
+            <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md">
+              {watchlistPlayers
+                .filter(p => {
+                  if (!watchlistSearch.trim()) return true;
+                  const term = watchlistSearch.toLowerCase();
+                  return (
+                    p.name.toLowerCase().includes(term) ||
+                    (p.notes && p.notes.toLowerCase().includes(term)) ||
+                    (p.last_job && p.last_job.toLowerCase().includes(term)) ||
+                    (p.steam_id64 && p.steam_id64.includes(term))
+                  );
+                })
+                .map(player => (
+                  <Paper
+                    key={player.id}
+                    p="md"
+                    radius="md"
+                    withBorder
+                    className="po-glass-panel"
+                    style={{ borderLeft: '4px solid var(--mantine-color-yellow-6)' }}
+                  >
+                    <Group justify="space-between" align="flex-start" wrap="nowrap">
+                      <Box style={{ flex: 1, minWidth: 0 }}>
+                        <Group gap="xs" wrap="nowrap">
+                          <Text fw={700} fz="md" c="#f4e9e2" truncate>
+                            {player.name}
+                          </Text>
+                          <Badge
+                            size="xs"
+                            color={
+                              player.last_session_status === 'online'
+                                ? 'green'
+                                : player.last_session_status === 'offline'
+                                ? 'gray'
+                                : 'dark'
+                            }
+                            variant="filled"
+                          >
+                            {player.last_session_status}
+                          </Badge>
+                          {player.last_job && (
+                            <Badge size="xs" color="cyan" variant="light" truncate>
+                              {player.last_job}
+                            </Badge>
+                          )}
+                        </Group>
+
+                        <Group gap="md" mt={6}>
+                          <Text fz="xs" c="dimmed">
+                            Last seen: <Text span c="#f4e9e2">{formatRelativeTime(player.last_seen_at)}</Text>
+                          </Text>
+                          <Text fz="xs" c="dimmed">
+                            Joins: <Text span c="#f4e9e2">{player.join_count}</Text>
+                          </Text>
+                          <Text fz="xs" c="dimmed">
+                            K/D: <Text span c="green">{player.kill_count}</Text>/<Text span c="red">{player.death_count}</Text>
+                          </Text>
+                        </Group>
+
+                        {player.steam_id64 && (
+                          <Group gap="xs" mt={4}>
+                            <Badge size="xs" color="blue" variant="outline">
+                              SteamID64: {player.steam_id64}
+                            </Badge>
+                            <CopyButton value={player.steam_id64}>
+                              {({ copied, copy }) => (
+                                <ActionIcon size="xs" variant="subtle" color={copied ? 'green' : 'gray'} onClick={copy}>
+                                  <LuCopy size={11} />
+                                </ActionIcon>
+                              )}
+                            </CopyButton>
+                          </Group>
+                        )}
+
+                        {player.notes && (
+                          <Paper p="xs" mt="xs" radius="xs" style={{ backgroundColor: 'rgba(0,0,0,0.35)' }}>
+                            <Text fz="xs" c="#e6dbd5" lineClamp={3}>
+                              <Text span fw={700} c="yellow">Staff Note: </Text>
+                              {player.notes}
+                            </Text>
+                          </Paper>
+                        )}
+                      </Box>
+
+                      <Group gap="xs" wrap="nowrap">
+                        <Button
+                          size="xs"
+                          variant="light"
+                          color="ember"
+                          leftSection={<LuEye size={13} />}
+                          onClick={() => setSelectedPlayerId(player.id)}
+                        >
+                          Dossier
+                        </Button>
+                        <ActionIcon
+                          size="sm"
+                          variant="subtle"
+                          color="yellow"
+                          title="Remove from Watchlist"
+                          onClick={async () => {
+                            try {
+                              await api(`/player-db/${player.id}`, {
+                                method: 'PATCH',
+                                body: JSON.stringify({ is_watchlisted: false }),
+                              });
+                              notify.info(`${player.name} removed from watchlist`);
+                              loadWatchlist();
+                              loadOverview();
+                              loadPlayers();
+                            } catch {
+                              notify.error('Failed to update watchlist');
+                            }
+                          }}
+                        >
+                          <LuStar size={15} />
+                        </ActionIcon>
+                      </Group>
+                    </Group>
+                  </Paper>
+                ))}
+            </SimpleGrid>
           )}
         </Stack>
       )}
@@ -1432,6 +1829,106 @@ export function PlayerDbPage({
               </Group>
             </Paper>
 
+            {/* Steam Dossier & VAC Verification Card */}
+            <Paper p="sm" radius="md" withBorder className="po-glass-panel">
+              <Group justify="space-between" mb="xs">
+                <Group gap="xs">
+                  <ThemeIcon size={24} radius="sm" color="blue" variant="light">
+                    <LuGamepad2 size={14} />
+                  </ThemeIcon>
+                  <Text fw={700} fz="xs" tt="uppercase" c="#f4e9e2">
+                    Steam Account &amp; VAC Status
+                  </Text>
+                </Group>
+                {steamLoading && <Loader size="xs" color="blue" />}
+              </Group>
+
+              {playerSteamInfo?.linked ? (
+                <Stack gap="xs">
+                  <Group gap="sm" wrap="nowrap" align="center">
+                    <Avatar
+                      src={playerSteamInfo.avatar_url || null}
+                      radius="md"
+                      size={44}
+                      color="blue"
+                    >
+                      {playerSteamInfo.persona_name?.[0] || 'S'}
+                    </Avatar>
+                    <Box style={{ flex: 1, minWidth: 0 }}>
+                      <Group gap="xs" wrap="nowrap">
+                        <Text fw={700} fz="sm" truncate c="#f4e9e2">
+                          {playerSteamInfo.persona_name || 'Steam User'}
+                        </Text>
+                        {playerSteamInfo.vac_banned ? (
+                          <Badge color="red" variant="filled" size="xs">
+                            VAC BANNED ({playerSteamInfo.number_of_vac_bans || 1})
+                          </Badge>
+                        ) : (
+                          <Badge color="green" variant="light" size="xs">
+                            VAC Clean
+                          </Badge>
+                        )}
+                        {playerSteamInfo.community_banned && (
+                          <Badge color="red" variant="outline" size="xs">
+                            Community Ban
+                          </Badge>
+                        )}
+                      </Group>
+                      <Group gap="xs" mt={2}>
+                        <Text fz={11} ff="monospace" c="dimmed">
+                          {playerSteamInfo.steam_id64}
+                        </Text>
+                        <CopyButton value={playerSteamInfo.steam_id64 || ''}>
+                          {({ copied, copy }) => (
+                            <ActionIcon size="xs" variant="subtle" color={copied ? 'green' : 'gray'} onClick={copy}>
+                              <LuCopy size={11} />
+                            </ActionIcon>
+                          )}
+                        </CopyButton>
+                      </Group>
+                    </Box>
+
+                    {playerSteamInfo.profile_url && (
+                      <Button
+                        component="a"
+                        href={playerSteamInfo.profile_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        size="xs"
+                        variant="default"
+                        rightSection={<LuExternalLink size={12} />}
+                      >
+                        Profile
+                      </Button>
+                    )}
+                  </Group>
+                </Stack>
+              ) : (
+                <Stack gap="xs">
+                  <Text fz="xs" c="dimmed">
+                    No Steam account is linked to this player. Link a SteamID or profile link below to track VAC status &amp; community profile.
+                  </Text>
+                  <Group gap="xs" wrap="nowrap">
+                    <TextInput
+                      placeholder="SteamID, SteamID64, or profile URL"
+                      size="xs"
+                      style={{ flex: 1 }}
+                      value={linkSteamInput}
+                      onChange={e => setLinkSteamInput(e.currentTarget.value)}
+                    />
+                    <Button
+                      size="xs"
+                      color="blue"
+                      loading={linkingSteam}
+                      onClick={() => handleLinkSteam(playerDetail.player.id)}
+                    >
+                      Link Steam
+                    </Button>
+                  </Group>
+                </Stack>
+              )}
+            </Paper>
+
             {/* Editable Staff Fields (Notes & SteamID64) */}
             <Paper p="sm" radius="md" withBorder>
               <Stack gap="xs">
@@ -1478,19 +1975,18 @@ export function PlayerDbPage({
               <Stack gap="xs">
                 <Select
                   size="xs"
-                  placeholder="Filter Event Type"
+                  placeholder="Filter Event Category"
                   data={[
                     { value: 'all', label: 'All Event Types' },
-                    { value: 'join', label: 'Joins' },
-                    { value: 'leave', label: 'Leaves' },
-                    { value: 'timeout', label: 'Timeouts' },
-                    { value: 'kill', label: 'Kills' },
-                    { value: 'death', label: 'Deaths' },
-                    { value: 'suicide', label: 'Suicides' },
-                    { value: 'job_change', label: 'Job Changes' },
-                    { value: 'handcuff', label: 'Handcuffs' },
-                    { value: 'arrest', label: 'Arrests' },
-                    { value: 'bank_robbery', label: 'Bank Robberies' },
+                    { value: 'combat', label: 'Combat (Kills, Deaths, Suicides)' },
+                    { value: 'police', label: 'Police & Law (Wanted, Arrests, Releases, Bails)' },
+                    { value: 'restraint', label: 'Restraints (Handcuffs, Un-cuffing)' },
+                    { value: 'server_event', label: 'Server Events (Raids, Vault, Lockdowns, Turfs)' },
+                    { value: 'activity', label: 'Minigames (Casino, Planes, Backrooms, Plinko)' },
+                    { value: 'warning', label: 'Warnings & gProtect' },
+                    { value: 'job_change', label: 'Job Swaps' },
+                    { value: 'rpname_change', label: 'RPName Changes' },
+                    { value: 'connection', label: 'Connections & Timeouts' },
                   ]}
                   value={eventFilter}
                   onChange={v => setEventFilter(v || 'all')}
@@ -1521,12 +2017,28 @@ export function PlayerDbPage({
                               {ev.event_type === 'death' && `${ev.player_name} died (${ev.weapon})`}
                               {ev.event_type === 'suicide' && `${ev.player_name} committed suicide`}
                               {ev.event_type === 'job_change' && `${ev.player_name} swapped to ${ev.details.job}`}
-                              {ev.event_type === 'join' && `${ev.player_name} connected to the server`}
+                              {ev.event_type === 'join' && `${ev.player_name} connected to the server${ev.details.is_afk ? ' [AFK]' : ''}`}
                               {ev.event_type === 'leave' && `${ev.player_name} disconnected`}
                               {ev.event_type === 'timeout' && `${ev.player_name} timed out`}
-                              {ev.event_type === 'handcuff' && `${ev.player_name} handcuffed ${ev.target_name}`}
+                              {ev.event_type === 'handcuff' && `${ev.player_name} handcuffed ${ev.target_name} (${ev.details.restraint_type || 'Restraints'})`}
+                              {ev.event_type === 'unhandcuff' && `${ev.player_name} un-handcuffed ${ev.target_name}`}
                               {ev.event_type === 'arrest' && `${ev.player_name} arrested by ${ev.target_name}`}
+                              {ev.event_type === 'wanted' && `${ev.target_name || 'Police'} made ${ev.player_name} wanted: ${ev.details.reason || 'No reason'}`}
+                              {ev.event_type === 'unwanted' && `${ev.player_name} is no longer wanted by the police`}
+                              {ev.event_type === 'release' && `${ev.player_name} was released from jail`}
+                              {ev.event_type === 'bail' && `${ev.player_name} bailed ${ev.target_name} out of prison`}
                               {ev.event_type === 'bank_robbery' && `${ev.player_name} started bank heist`}
+                              {ev.event_type === 'bank_vault' && `Bank vault was ${ev.details.action || 'breached'}`}
+                              {ev.event_type === 'pd_raid' && `Police Department raid started`}
+                              {ev.event_type === 'lockdown_start' && `Mayor initiated lockdown: ${ev.details.reason || 'No reason'}`}
+                              {ev.event_type === 'lockdown_end' && `Lockdown has ended`}
+                              {ev.event_type === 'turf_battle' && `Turf Battle: ${ev.details.info || ''}`}
+                              {ev.event_type === 'casino_win' && `${ev.player_name} won casino prize: ${ev.details.winnings || ''}`}
+                              {ev.event_type === 'planes' && `Planes 2: ${ev.details.info || ''}`}
+                              {ev.event_type === 'backrooms' && `${ev.player_name} escaped Backrooms in ${ev.details.escape_time || ''}`}
+                              {ev.event_type === 'plinko' && `${ev.player_name} ${ev.details.action || 'played'} Plinko: ${ev.details.result || ''}`}
+                              {ev.event_type === 'seasonal' && `Seasonal Event: ${ev.details.info || ''}`}
+                              {ev.event_type === 'gprotect' && `[gProtect Warning] ${ev.details.action || ev.details.warning || ''}`}
                               {ev.event_type === 'rpname_change' && `Changed name from ${ev.details.old_name} to ${ev.details.new_name}`}
                             </Text>
                           </Box>
@@ -1685,6 +2197,186 @@ export function PlayerDbPage({
               Submit Proposal
             </Button>
           </Group>
+        </Stack>
+      </Modal>
+
+      {/* MANAGE STAFF ACCESS MODAL (OWNER DELEGATION) */}
+      <Modal
+        opened={accessModalOpen}
+        onClose={() => setAccessModalOpen(false)}
+        size="lg"
+        title={
+          <Group gap="xs">
+            <ThemeIcon color="violet" variant="light" size={28} radius="md">
+              <LuShieldAlert size={16} />
+            </ThemeIcon>
+            <Text fw={700} fz="md" c="#f4e9e2">
+              Player Database Staff Clearance (Owner Delegation)
+            </Text>
+          </Group>
+        }
+      >
+        <Stack gap="md">
+          <Alert color="violet" variant="light" icon={<LuKey size={18} />}>
+            <Text fz="xs">
+              <Text span fw={700}>Owner Root Control:</Text> You are logged in as the Database Owner (1162838607220965377). You can grant clearance to specific staff members via their Discord ID or Steam ID, or toggle global staff access.
+            </Text>
+          </Alert>
+
+          {/* Master Toggles */}
+          <Paper p="sm" radius="md" withBorder>
+            <Text fw={700} fz="xs" tt="uppercase" c="dimmed" mb="xs">
+              Global Clearance Toggles
+            </Text>
+            <Stack gap="xs">
+              <Group justify="space-between">
+                <Box>
+                  <Text fw={600} fz="sm" c="#f4e9e2">
+                    Allow All Phoenix Order Staff
+                  </Text>
+                  <Text fz="xs" c="dimmed">
+                    Grants all officers with official staff access viewing and editing clearance
+                  </Text>
+                </Box>
+                <Switch
+                  color="violet"
+                  checked={Boolean(accessInfo?.allow_all_staff)}
+                  disabled={savingAccess}
+                  onChange={e => handleToggleGlobalStaff('allow_all_staff', e.currentTarget.checked)}
+                />
+              </Group>
+
+              <Divider my={4} />
+
+              <Group justify="space-between">
+                <Box>
+                  <Text fw={600} fz="sm" c="#f4e9e2">
+                    Allow All Mutiny DarkRP Staff
+                  </Text>
+                  <Text fz="xs" c="dimmed">
+                    Grants all recognized Mutiny staff (Trial Mod+) clearance to the Player Database
+                  </Text>
+                </Box>
+                <Switch
+                  color="violet"
+                  checked={Boolean(accessInfo?.allow_all_mutiny_staff)}
+                  disabled={savingAccess}
+                  onChange={e => handleToggleGlobalStaff('allow_all_mutiny_staff', e.currentTarget.checked)}
+                />
+              </Group>
+            </Stack>
+          </Paper>
+
+          {/* Add Clearance */}
+          <Paper p="sm" radius="md" withBorder>
+            <Text fw={700} fz="xs" tt="uppercase" c="dimmed" mb="xs">
+              Authorize Individual Staff Member
+            </Text>
+            <Stack gap="xs">
+              <Select
+                label="Pick from Community Staff / Members"
+                placeholder="Search staff candidates by name..."
+                clearable
+                searchable
+                size="xs"
+                data={(accessInfo?.candidates || []).map(c => ({
+                  value: c.discord_id,
+                  label: `${c.display_name || c.username} (${c.is_staff ? 'Staff' : 'Member'}) [${c.discord_id}]`,
+                }))}
+                value={selectedCandidate}
+                onChange={v => {
+                  setSelectedCandidate(v);
+                  if (v) setNewStaffType('discord');
+                }}
+              />
+
+              <Text fz="xs" c="dimmed" ta="center">
+                — OR ENTER DIRECT IDENTIFIER —
+              </Text>
+
+              <Group gap="xs" grow>
+                <SegmentedControl
+                  size="xs"
+                  value={newStaffType}
+                  onChange={v => setNewStaffType(v as 'discord' | 'steam')}
+                  data={[
+                    { label: 'Discord ID', value: 'discord' },
+                    { label: 'Steam ID / URL', value: 'steam' },
+                  ]}
+                />
+                <TextInput
+                  placeholder={newStaffType === 'discord' ? 'e.g. 1162838607220965377' : 'e.g. 76561198... or Steam URL'}
+                  size="xs"
+                  value={newStaffInput}
+                  onChange={e => setNewStaffInput(e.currentTarget.value)}
+                  disabled={Boolean(selectedCandidate)}
+                />
+              </Group>
+
+              <Button
+                color="violet"
+                size="xs"
+                loading={savingAccess}
+                onClick={handleGrantAccess}
+              >
+                Grant Clearance
+              </Button>
+            </Stack>
+          </Paper>
+
+          {/* Current Authorized List */}
+          <Paper p="sm" radius="md" withBorder>
+            <Text fw={700} fz="xs" tt="uppercase" c="dimmed" mb="xs">
+              Currently Authorized Staff ({(accessInfo?.authorized_users?.length || 0)})
+            </Text>
+
+            {(!accessInfo?.authorized_users || accessInfo.authorized_users.length === 0) ? (
+              <Text fz="xs" c="dimmed" py="xs" ta="center">
+                No individual members delegated yet (Database restricted to Owner).
+              </Text>
+            ) : (
+              <Stack gap="xs">
+                {accessInfo.authorized_users.map(u => {
+                  const ident = u.discord_id || u.steam_id64 || 'unknown';
+                  return (
+                    <Paper key={ident} p="xs" radius="xs" withBorder>
+                      <Group justify="space-between" align="center">
+                        <Group gap="xs">
+                          <Avatar src={u.avatar_url || null} size={28} radius="xl" color="violet">
+                            {(u.display_name || u.username || 'U')[0]}
+                          </Avatar>
+                          <Box>
+                            <Text fw={600} fz="xs" c="#f4e9e2">
+                              {u.display_name || u.username || `ID: ${ident}`}
+                            </Text>
+                            <Group gap={6}>
+                              <Badge size="xs" color={u.type === 'discord' ? 'blue' : 'cyan'} variant="light">
+                                {u.type === 'discord' ? 'Discord' : 'Steam'}
+                              </Badge>
+                              <Text fz={10} ff="monospace" c="dimmed">
+                                {ident}
+                              </Text>
+                            </Group>
+                          </Box>
+                        </Group>
+
+                        <ActionIcon
+                          size="sm"
+                          color="red"
+                          variant="subtle"
+                          title="Revoke Clearance"
+                          disabled={savingAccess}
+                          onClick={() => handleRevokeAccess(ident)}
+                        >
+                          <LuTrash2 size={14} />
+                        </ActionIcon>
+                      </Group>
+                    </Paper>
+                  );
+                })}
+              </Stack>
+            )}
+          </Paper>
         </Stack>
       </Modal>
     </Box>

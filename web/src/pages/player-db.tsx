@@ -36,10 +36,10 @@ import {
 } from '@mantine/core';
 import {
   LuActivity,
-  LuAlertTriangle,
   LuArchive,
   LuCheck,
   LuClock,
+  LuCombine,
   LuCopy,
   LuDatabase,
   LuExternalLink,
@@ -48,6 +48,7 @@ import {
   LuFileUp,
   LuFilter,
   LuGamepad2,
+  LuGitMerge,
   LuHistory,
   LuInfo,
   LuKey,
@@ -61,9 +62,11 @@ import {
   LuShieldCheck,
   LuSkull,
   LuSlidersHorizontal,
+  LuSparkles,
   LuStar,
   LuTrash2,
   LuTrendingUp,
+  LuTriangleAlert,
   LuUpload,
   LuUser,
   LuUserCheck,
@@ -162,6 +165,22 @@ export interface CollectorHealth {
   last_seen_at?: string | null;
   last_ingest_at?: string | null;
   is_live: boolean;
+}
+
+export interface DuplicateCluster {
+  cluster_id: string;
+  match_type: 'steam_id' | 'core_name' | 'fuzzy_name';
+  match_label: string;
+  confidence: number;
+  reason: string;
+  suggested_primary_id: number;
+  players: PlayerSummary[];
+}
+
+export interface DuplicateStats {
+  steam_duplicates: number;
+  core_name_duplicates: number;
+  fuzzy_duplicates: number;
 }
 
 const formatRelativeTime = (isoString?: string | null) => {
@@ -313,6 +332,29 @@ export function PlayerDbPage({
   const [importing, setImporting] = useState(false);
   const [importResult, setImportResult] = useState<any | null>(null);
 
+  // Potential Duplicates state
+  const [duplicateClusters, setDuplicateClusters] = useState<DuplicateCluster[]>([]);
+  const [duplicateStats, setDuplicateStats] = useState<DuplicateStats>({
+    steam_duplicates: 0,
+    core_name_duplicates: 0,
+    fuzzy_duplicates: 0,
+  });
+  const [loadingDuplicates, setLoadingDuplicates] = useState(false);
+  const [duplicateFilter, setDuplicateFilter] = useState<string>('all');
+  const [duplicateSearch, setDuplicateSearch] = useState<string>('');
+  const [mergingClusterId, setMergingClusterId] = useState<string | null>(null);
+  const [autoMergingSteam, setAutoMergingSteam] = useState(false);
+
+  // Manual Merge Modal state
+  const [mergeModalOpened, setMergeModalOpened] = useState(false);
+  const [mergeSourcePlayer, setMergeSourcePlayer] = useState<PlayerSummary | null>(null);
+  const [mergeTargetPlayer, setMergeTargetPlayer] = useState<PlayerSummary | null>(null);
+  const [mergeReason, setMergeReason] = useState('');
+  const [mergeSearchQuery, setMergeSearchQuery] = useState('');
+  const [mergeSearchResults, setMergeSearchResults] = useState<PlayerSummary[]>([]);
+  const [searchingMergeTargets, setSearchingMergeTargets] = useState(false);
+  const [isMerging, setIsMerging] = useState(false);
+
   // Load Overview Stats
   const loadOverview = useCallback(async () => {
     setStatsLoading(true);
@@ -442,6 +484,130 @@ export function PlayerDbPage({
     }
   }, []);
 
+  // Load Potential Duplicates
+  const loadDuplicates = useCallback(async () => {
+    setLoadingDuplicates(true);
+    try {
+      const res = await api('/player-db/potential-duplicates');
+      setDuplicateClusters(res.clusters || []);
+      setDuplicateStats(res.stats || { steam_duplicates: 0, core_name_duplicates: 0, fuzzy_duplicates: 0 });
+    } catch (err: any) {
+      notify.error(err.message || 'Failed to scan for duplicate players');
+    } finally {
+      setLoadingDuplicates(false);
+    }
+  }, []);
+
+  // Auto-merge duplicate SteamIDs
+  const handleAutoMergeSteam = async () => {
+    if (!confirm('This will automatically scan all players and merge accounts sharing identical 17-digit SteamIDs into the canonical profile with the highest activity. All events, kills, and names will be preserved. Proceed?')) {
+      return;
+    }
+    setAutoMergingSteam(true);
+    try {
+      const res = await api('/player-db/auto-merge-steam', { method: 'POST' });
+      notify.success(`Auto-merge finished: ${res.merged_count} duplicate profiles merged across ${res.clusters_resolved} Steam accounts!`);
+      loadDuplicates();
+      loadOverview();
+      loadPlayers();
+    } catch (err: any) {
+      notify.error(err.message || 'Failed to auto-merge duplicate SteamIDs');
+    } finally {
+      setAutoMergingSteam(false);
+    }
+  };
+
+  // Merge entire cluster
+  const handleMergeCluster = async (cluster: DuplicateCluster, targetPlayerId: number) => {
+    const targetPlayer = cluster.players.find(p => p.id === targetPlayerId);
+    const sourcePlayers = cluster.players.filter(p => p.id !== targetPlayerId);
+    if (!targetPlayer || sourcePlayers.length === 0) return;
+
+    if (!confirm(`Merge ${sourcePlayers.map(p => `"${p.name}"`).join(', ')} into canonical profile "${targetPlayer.name}"? All event history, kills, and notes will be transferred.`)) {
+      return;
+    }
+
+    setMergingClusterId(cluster.cluster_id);
+    try {
+      const res = await api('/player-db/auto-merge-cluster', {
+        method: 'POST',
+        body: JSON.stringify({
+          target_player_id: targetPlayerId,
+          source_player_ids: sourcePlayers.map(p => p.id),
+          reason: `Resolved duplicate cluster: ${cluster.match_label}`,
+        }),
+      });
+      notify.success(`Merged ${res.merged_count} profile(s) into "${targetPlayer.name}"!`);
+      loadDuplicates();
+      loadOverview();
+      loadPlayers();
+    } catch (err: any) {
+      notify.error(err.message || 'Failed to merge cluster');
+    } finally {
+      setMergingClusterId(null);
+    }
+  };
+
+  // Search target players for manual merge
+  const handleSearchMergeTargets = async (query: string) => {
+    setMergeSearchQuery(query);
+    if (!query || query.trim().length < 2) {
+      setMergeSearchResults([]);
+      return;
+    }
+    setSearchingMergeTargets(true);
+    try {
+      const res = await api(`/player-db/search?q=${encodeURIComponent(query.trim())}`);
+      setMergeSearchResults(res.players || []);
+    } catch {
+      // ignore
+    } finally {
+      setSearchingMergeTargets(false);
+    }
+  };
+
+  // Execute manual merge
+  const handleExecuteMerge = async () => {
+    if (!mergeSourcePlayer || !mergeTargetPlayer) {
+      notify.error('Please select both a source duplicate to absorb and a target canonical profile to keep.');
+      return;
+    }
+    if (mergeSourcePlayer.id === mergeTargetPlayer.id) {
+      notify.error('Cannot merge a player profile into itself');
+      return;
+    }
+    setIsMerging(true);
+    try {
+      await api('/player-db/merge', {
+        method: 'POST',
+        body: JSON.stringify({
+          source_player_id: mergeSourcePlayer.id,
+          target_player_id: mergeTargetPlayer.id,
+          reason: mergeReason.trim() || 'Manual staff duplicate merge',
+        }),
+      });
+      notify.success(`Merged "${mergeSourcePlayer.name}" into "${mergeTargetPlayer.name}"!`);
+      setMergeModalOpened(false);
+      setMergeSourcePlayer(null);
+      setMergeTargetPlayer(null);
+      setMergeReason('');
+      loadDuplicates();
+      loadOverview();
+      loadPlayers();
+      if (selectedPlayerId) {
+        if (selectedPlayerId === mergeSourcePlayer.id) {
+          setSelectedPlayerId(mergeTargetPlayer.id);
+        } else {
+          loadPlayerProfile(selectedPlayerId);
+        }
+      }
+    } catch (err: any) {
+      notify.error(err.message || 'Failed to merge player profiles');
+    } finally {
+      setIsMerging(false);
+    }
+  };
+
   useEffect(() => {
     loadOverview();
     loadAccess();
@@ -467,7 +633,8 @@ export function PlayerDbPage({
     if (activeTab === 'name_history') loadNameHistory();
     else if (activeTab === 'relationships') loadRelationships();
     else if (activeTab === 'collectors') loadCollectors();
-  }, [activeTab, loadNameHistory, loadRelationships, loadCollectors]);
+    else if (activeTab === 'duplicates') loadDuplicates();
+  }, [activeTab, loadNameHistory, loadRelationships, loadCollectors, loadDuplicates]);
 
   // Save Player Details (notes, watchlist, steamID)
   const handleSavePlayer = async () => {
@@ -605,6 +772,23 @@ export function PlayerDbPage({
     if (eventFilter === 'identity') return playerDetail.recent_events.filter(e => ['job_change', 'rpname_change'].includes(e.event_type));
     return playerDetail.recent_events.filter(e => e.event_type === eventFilter);
   }, [playerDetail, eventFilter]);
+
+  // Filtered Duplicate Clusters
+  const filteredDuplicateClusters = useMemo(() => {
+    return duplicateClusters.filter(c => {
+      if (duplicateFilter !== 'all' && c.match_type !== duplicateFilter) return false;
+      if (duplicateSearch.trim()) {
+        const q = duplicateSearch.trim().toLowerCase();
+        const matchesLabel = c.match_label.toLowerCase().includes(q);
+        const matchesReason = c.reason.toLowerCase().includes(q);
+        const matchesPlayer = c.players.some(
+          p => p.name.toLowerCase().includes(q) || (p.steam_id64 && p.steam_id64.includes(q))
+        );
+        return matchesLabel || matchesReason || matchesPlayer;
+      }
+      return true;
+    });
+  }, [duplicateClusters, duplicateFilter, duplicateSearch]);
 
   // Access Permission Handlers (Owner Delegated)
   const handleToggleGlobalStaff = async (field: 'allow_all_staff' | 'allow_all_mutiny_staff', val: boolean) => {
@@ -830,6 +1014,9 @@ export function PlayerDbPage({
           </Tabs.Tab>
           <Tabs.Tab value="watchlist" leftSection={<LuStar size={16} />}>
             Watchlist ({stats.watchlisted_count})
+          </Tabs.Tab>
+          <Tabs.Tab value="duplicates" leftSection={<LuGitMerge size={16} />}>
+            Potential Duplicates {duplicateClusters.length > 0 && `(${duplicateClusters.length})`}
           </Tabs.Tab>
           <Tabs.Tab value="name_history" leftSection={<LuHistory size={16} />}>
             Name History Log ({stats.name_changes_count})
@@ -1704,6 +1891,288 @@ export function PlayerDbPage({
         </Stack>
       )}
 
+      {/* TAB: Potential Duplicates & Identity Resolution */}
+      {activeTab === 'duplicates' && (
+        <Stack gap="md">
+          {/* Header Panel */}
+          <Paper p="lg" radius="md" withBorder className="po-glass-panel">
+            <Group justify="space-between" align="flex-start" wrap="wrap" gap="md">
+              <Box style={{ flex: 1, minWidth: 280 }}>
+                <Group gap="xs">
+                  <ThemeIcon size={32} radius="md" color="ember" variant="light">
+                    <LuGitMerge size={18} />
+                  </ThemeIcon>
+                  <Title order={3} c="#f4e9e2">
+                    Potential Duplicates &amp; Identity Resolution
+                  </Title>
+                </Group>
+                <Text fz="sm" c="dimmed" mt="xs">
+                  Scans player records for identical 17-digit SteamIDs, shared core name phrases and clan tags (e.g.{' '}
+                  <Text span ff="monospace">[P.O]</Text>, <Text span ff="monospace">| Mutiny</Text>), and high lexical
+                  name similarity. Merge duplicate profiles into a single canonical record to unify playtime, kills, deaths,
+                  notes, and complete event history.
+                </Text>
+              </Box>
+
+              <Group gap="xs" wrap="wrap">
+                <Button
+                  color="ember"
+                  leftSection={<LuSparkles size={16} />}
+                  loading={autoMergingSteam}
+                  onClick={handleAutoMergeSteam}
+                >
+                  Auto-Merge Duplicate SteamIDs
+                </Button>
+                <Button
+                  variant="light"
+                  color="ember"
+                  leftSection={<LuGitMerge size={16} />}
+                  onClick={() => {
+                    setMergeSourcePlayer(null);
+                    setMergeTargetPlayer(null);
+                    setMergeSearchQuery('');
+                    setMergeSearchResults([]);
+                    setMergeModalOpened(true);
+                  }}
+                >
+                  Merge Specific Profiles
+                </Button>
+                <ActionIcon
+                  size={36}
+                  variant="subtle"
+                  color="gray"
+                  loading={loadingDuplicates}
+                  onClick={loadDuplicates}
+                  title="Rescan Duplicates"
+                >
+                  <LuRefreshCw size={16} />
+                </ActionIcon>
+              </Group>
+            </Group>
+
+            {/* Quick Metrics */}
+            <SimpleGrid cols={{ base: 2, sm: 4 }} mt="md">
+              <Paper p="sm" radius="sm" withBorder>
+                <Text fz="xs" c="dimmed">Total Clusters</Text>
+                <Text fw={700} fz={20} c="#f4e9e2">{duplicateClusters.length}</Text>
+              </Paper>
+              <Paper p="sm" radius="sm" withBorder>
+                <Text fz="xs" c="cyan">SteamID Duplicates</Text>
+                <Text fw={700} fz={20} c="cyan">{duplicateStats.steam_duplicates}</Text>
+              </Paper>
+              <Paper p="sm" radius="sm" withBorder>
+                <Text fz="xs" c="orange">Core Name / Tag Clusters</Text>
+                <Text fw={700} fz={20} c="orange">{duplicateStats.core_name_duplicates}</Text>
+              </Paper>
+              <Paper p="sm" radius="sm" withBorder>
+                <Text fz="xs" c="violet">Lexical / Fuzzy Match</Text>
+                <Text fw={700} fz={20} c="violet">{duplicateStats.fuzzy_duplicates}</Text>
+              </Paper>
+            </SimpleGrid>
+          </Paper>
+
+          {/* Filters Bar */}
+          <Paper p="md" radius="md" withBorder className="po-glass-panel">
+            <Group justify="space-between" align="center" wrap="wrap" gap="md">
+              <SegmentedControl
+                value={duplicateFilter}
+                onChange={setDuplicateFilter}
+                data={[
+                  { label: `All Clusters (${duplicateClusters.length})`, value: 'all' },
+                  { label: `SteamID (${duplicateStats.steam_duplicates})`, value: 'steam_id' },
+                  { label: `Core Names & Tags (${duplicateStats.core_name_duplicates})`, value: 'core_name' },
+                  { label: `Fuzzy Match (${duplicateStats.fuzzy_duplicates})`, value: 'fuzzy_name' },
+                ]}
+              />
+              <TextInput
+                placeholder="Search cluster name, tag, or SteamID..."
+                leftSection={<LuSearch size={14} />}
+                value={duplicateSearch}
+                onChange={e => setDuplicateSearch(e.currentTarget.value)}
+                style={{ flex: 1, minWidth: 240, maxWidth: 400 }}
+              />
+            </Group>
+          </Paper>
+
+          {/* Clusters List */}
+          {loadingDuplicates ? (
+            <Box ta="center" py="xl">
+              <Loader size="lg" color="ember" />
+              <Text fz="sm" c="dimmed" mt="xs">Scanning player database for duplicate identities...</Text>
+            </Box>
+          ) : filteredDuplicateClusters.length === 0 ? (
+            <Paper p="xl" radius="md" withBorder ta="center" className="po-glass-panel">
+              <ThemeIcon size={48} radius="xl" color="green" variant="light" mx="auto" mb="sm">
+                <LuCheck size={28} />
+              </ThemeIcon>
+              <Title order={4} c="#f4e9e2">No Duplicate Profiles Detected</Title>
+              <Text fz="sm" c="dimmed" maw={460} mx="auto" mt="xs">
+                All records matching this filter are deduplicated. When multiple players share a SteamID or similar name pattern, they will appear here.
+              </Text>
+            </Paper>
+          ) : (
+            <Stack gap="md">
+              {filteredDuplicateClusters.map(cluster => (
+                <Paper key={cluster.cluster_id} p="md" radius="md" withBorder className="po-glass-panel">
+                  {/* Cluster Header */}
+                  <Group justify="space-between" align="flex-start" wrap="wrap" gap="xs" mb="xs">
+                    <Box>
+                      <Group gap="xs" align="center">
+                        <Badge
+                          color={
+                            cluster.match_type === 'steam_id'
+                              ? 'cyan'
+                              : cluster.match_type === 'core_name'
+                              ? 'orange'
+                              : 'violet'
+                          }
+                          variant="filled"
+                          size="sm"
+                        >
+                          {cluster.match_type === 'steam_id'
+                            ? 'SteamID Match'
+                            : cluster.match_type === 'core_name'
+                            ? 'Tag / Core Pattern'
+                            : 'Fuzzy Match'}
+                        </Badge>
+                        <Badge
+                          color={cluster.confidence >= 95 ? 'green' : cluster.confidence >= 85 ? 'blue' : 'gray'}
+                          variant="light"
+                          size="sm"
+                        >
+                          {cluster.confidence}% Match
+                        </Badge>
+                        <Text fw={700} fz="md" c="#f4e9e2">
+                          {cluster.match_label}
+                        </Text>
+                      </Group>
+                      <Text fz="xs" c="dimmed" mt={4}>
+                        {cluster.reason}
+                      </Text>
+                    </Box>
+
+                    <Button
+                      size="xs"
+                      color="ember"
+                      variant="light"
+                      leftSection={<LuCombine size={14} />}
+                      loading={mergingClusterId === cluster.cluster_id}
+                      onClick={() => handleMergeCluster(cluster, cluster.suggested_primary_id)}
+                    >
+                      Merge Cluster into Primary
+                    </Button>
+                  </Group>
+
+                  <Divider my="sm" opacity={0.15} />
+
+                  {/* Player Cards inside Cluster */}
+                  <SimpleGrid cols={{ base: 1, sm: 2, md: Math.min(cluster.players.length, 3) }} spacing="sm">
+                    {cluster.players.map(p => {
+                      const isPrimary = p.id === cluster.suggested_primary_id;
+                      return (
+                        <Card key={p.id} p="sm" radius="sm" withBorder bg="rgba(0, 0, 0, 0.25)">
+                          <Group justify="space-between" align="flex-start" wrap="nowrap">
+                            <Box style={{ overflow: 'hidden' }}>
+                              <Group gap="xs" align="center" wrap="nowrap">
+                                <Text fw={700} fz="sm" c="#f4e9e2" truncate>
+                                  {p.name}
+                                </Text>
+                                <CopyButton value={p.name}>
+                                  {({ copied, copy }) => (
+                                    <ActionIcon size="xs" variant="subtle" color={copied ? 'green' : 'gray'} onClick={copy}>
+                                      <LuCopy size={12} />
+                                    </ActionIcon>
+                                  )}
+                                </CopyButton>
+                              </Group>
+
+                              {isPrimary && (
+                                <Badge size="xs" color="yellow" variant="filled" leftSection={<LuStar size={10} />} mt={4}>
+                                  Recommended Primary
+                                </Badge>
+                              )}
+
+                              {p.steam_id64 && (
+                                <Badge size="xs" color="blue" variant="outline" ff="monospace" mt={4} display="block">
+                                  {p.steam_id64}
+                                </Badge>
+                              )}
+                            </Box>
+
+                            <ActionIcon
+                              size="sm"
+                              variant="subtle"
+                              color="gray"
+                              title="Inspect Dossier"
+                              onClick={() => setSelectedPlayerId(p.id)}
+                            >
+                              <LuEye size={14} />
+                            </ActionIcon>
+                          </Group>
+
+                          <Divider my="xs" opacity={0.1} />
+
+                          <Stack gap={2}>
+                            <Group justify="space-between">
+                              <Text fz="xs" c="dimmed">K / D Ratio:</Text>
+                              <Text fz="xs" fw={600}>
+                                {p.kill_count} / {p.death_count} ({p.death_count > 0 ? (p.kill_count / p.death_count).toFixed(2) : p.kill_count})
+                              </Text>
+                            </Group>
+                            <Group justify="space-between">
+                              <Text fz="xs" c="dimmed">Joins Observed:</Text>
+                              <Text fz="xs" fw={600}>{p.join_count}</Text>
+                            </Group>
+                            <Group justify="space-between">
+                              <Text fz="xs" c="dimmed">Last Seen:</Text>
+                              <Text fz="xs">{formatRelativeTime(p.last_seen_at)}</Text>
+                            </Group>
+                          </Stack>
+
+                          <Group justify="flex-end" mt="sm">
+                            {!isPrimary ? (
+                              <Button
+                                size="xs"
+                                variant="light"
+                                color="ember"
+                                fullWidth
+                                leftSection={<LuGitMerge size={12} />}
+                                onClick={() => {
+                                  setMergeSourcePlayer(p);
+                                  setMergeTargetPlayer(
+                                    cluster.players.find(x => x.id === cluster.suggested_primary_id) || null
+                                  );
+                                  setMergeReason(`Cluster resolution: ${cluster.match_label}`);
+                                  setMergeModalOpened(true);
+                                }}
+                              >
+                                Merge into Primary
+                              </Button>
+                            ) : (
+                              <Button
+                                size="xs"
+                                variant="filled"
+                                color="ember"
+                                fullWidth
+                                leftSection={<LuCombine size={12} />}
+                                loading={mergingClusterId === cluster.cluster_id}
+                                onClick={() => handleMergeCluster(cluster, p.id)}
+                              >
+                                Absorb Others into This
+                              </Button>
+                            )}
+                          </Group>
+                        </Card>
+                      );
+                    })}
+                  </SimpleGrid>
+                </Paper>
+              ))}
+            </Stack>
+          )}
+        </Stack>
+      )}
+
       {/* PLAYER DETAIL DRAWER */}
       <Drawer
         opened={Boolean(selectedPlayerId)}
@@ -1772,15 +2241,32 @@ export function PlayerDbPage({
                   </Group>
                 </Box>
 
-                <Button
-                  size="xs"
-                  variant={draftWatchlisted ? 'filled' : 'outline'}
-                  color="yellow"
-                  leftSection={<LuStar size={14} />}
-                  onClick={() => setDraftWatchlisted(!draftWatchlisted)}
-                >
-                  {draftWatchlisted ? 'Watchlisted' : 'Add to Watchlist'}
-                </Button>
+                <Group gap="xs">
+                  <Button
+                    size="xs"
+                    variant="light"
+                    color="ember"
+                    leftSection={<LuGitMerge size={14} />}
+                    onClick={() => {
+                      setMergeSourcePlayer(playerDetail.player);
+                      setMergeTargetPlayer(null);
+                      setMergeSearchQuery('');
+                      setMergeSearchResults([]);
+                      setMergeModalOpened(true);
+                    }}
+                  >
+                    Merge Duplicate
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant={draftWatchlisted ? 'filled' : 'outline'}
+                    color="yellow"
+                    leftSection={<LuStar size={14} />}
+                    onClick={() => setDraftWatchlisted(!draftWatchlisted)}
+                  >
+                    {draftWatchlisted ? 'Watchlisted' : 'Add to Watchlist'}
+                  </Button>
+                </Group>
               </Group>
 
               {/* Stats Grid */}
@@ -2377,6 +2863,172 @@ export function PlayerDbPage({
               </Stack>
             )}
           </Paper>
+        </Stack>
+      </Modal>
+
+      {/* Manual Merge Modal */}
+      <Modal
+        opened={mergeModalOpened}
+        onClose={() => setMergeModalOpened(false)}
+        size="lg"
+        title={
+          <Group gap="xs">
+            <ThemeIcon size={26} radius="md" color="ember">
+              <LuGitMerge size={15} />
+            </ThemeIcon>
+            <Text fw={700} fz="md" c="#f4e9e2">
+              Merge Duplicate Player Records
+            </Text>
+          </Group>
+        }
+      >
+        <Stack gap="md">
+          <Alert icon={<LuTriangleAlert size={18} />} color="orange" title="Irreversible Identity Merge">
+            The <Text span fw={700}>Source</Text> profile will be permanently absorbed and deleted. All kills, deaths,
+            playtime, job records, and notes will be transferred to the <Text span fw={700}>Target</Text> canonical
+            profile. The absorbed name will be preserved in Name History.
+          </Alert>
+
+          <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
+            {/* SOURCE PROFILE */}
+            <Paper p="sm" radius="md" withBorder bg="rgba(255, 100, 100, 0.05)">
+              <Text fw={700} fz="xs" tt="uppercase" c="red" mb="xs">
+                Source (To Absorb &amp; Delete)
+              </Text>
+              {mergeSourcePlayer ? (
+                <Stack gap={4}>
+                  <Text fw={700} fz="sm" c="#f4e9e2">
+                    {mergeSourcePlayer.name}
+                  </Text>
+                  <Text fz="xs" c="dimmed">
+                    ID: {mergeSourcePlayer.id} | Joins: {mergeSourcePlayer.join_count} | K/D: {mergeSourcePlayer.kill_count}/{mergeSourcePlayer.death_count}
+                  </Text>
+                  {mergeSourcePlayer.steam_id64 && (
+                    <Text fz="xs" ff="monospace" c="cyan">
+                      Steam: {mergeSourcePlayer.steam_id64}
+                    </Text>
+                  )}
+                  <Button
+                    size="xs"
+                    variant="subtle"
+                    color="gray"
+                    mt="xs"
+                    onClick={() => setMergeSourcePlayer(null)}
+                  >
+                    Change Source
+                  </Button>
+                </Stack>
+              ) : (
+                <Text fz="xs" c="dimmed">
+                  No source selected. Open a player dossier and click &quot;Merge Duplicate&quot; to pick a source.
+                </Text>
+              )}
+            </Paper>
+
+            {/* TARGET PROFILE */}
+            <Paper p="sm" radius="md" withBorder bg="rgba(100, 255, 100, 0.05)">
+              <Text fw={700} fz="xs" tt="uppercase" c="green" mb="xs">
+                Target (Canonical Profile to Keep)
+              </Text>
+              {mergeTargetPlayer ? (
+                <Stack gap={4}>
+                  <Text fw={700} fz="sm" c="#f4e9e2">
+                    {mergeTargetPlayer.name}
+                  </Text>
+                  <Text fz="xs" c="dimmed">
+                    ID: {mergeTargetPlayer.id} | Joins: {mergeTargetPlayer.join_count} | K/D: {mergeTargetPlayer.kill_count}/{mergeTargetPlayer.death_count}
+                  </Text>
+                  {mergeTargetPlayer.steam_id64 && (
+                    <Text fz="xs" ff="monospace" c="cyan">
+                      Steam: {mergeTargetPlayer.steam_id64}
+                    </Text>
+                  )}
+                  <Button
+                    size="xs"
+                    variant="subtle"
+                    color="gray"
+                    mt="xs"
+                    onClick={() => setMergeTargetPlayer(null)}
+                  >
+                    Change Target
+                  </Button>
+                </Stack>
+              ) : (
+                <Stack gap="xs">
+                  <TextInput
+                    placeholder="Search canonical player name..."
+                    leftSection={<LuSearch size={14} />}
+                    value={mergeSearchQuery}
+                    onChange={e => handleSearchMergeTargets(e.currentTarget.value)}
+                  />
+                  {searchingMergeTargets && <Loader size="xs" color="ember" />}
+                  {mergeSearchResults.length > 0 && (
+                    <Stack gap={4} mah={140} style={{ overflowY: 'auto' }}>
+                      {mergeSearchResults.map(p => (
+                        <Paper
+                          key={p.id}
+                          p={6}
+                          radius="xs"
+                          withBorder
+                          style={{ cursor: 'pointer' }}
+                          onClick={() => setMergeTargetPlayer(p)}
+                        >
+                          <Group justify="space-between">
+                            <Text fz="xs" fw={600}>
+                              {p.name}
+                            </Text>
+                            <Badge size="xs" color="green">
+                              Select
+                            </Badge>
+                          </Group>
+                        </Paper>
+                      ))}
+                    </Stack>
+                  )}
+                </Stack>
+              )}
+            </Paper>
+          </SimpleGrid>
+
+          {/* Swap Button */}
+          {mergeSourcePlayer && mergeTargetPlayer && (
+            <Group justify="center">
+              <Button
+                variant="subtle"
+                size="xs"
+                color="gray"
+                leftSection={<LuRefreshCw size={12} />}
+                onClick={() => {
+                  const temp = mergeSourcePlayer;
+                  setMergeSourcePlayer(mergeTargetPlayer);
+                  setMergeTargetPlayer(temp);
+                }}
+              >
+                Swap Source &amp; Target
+              </Button>
+            </Group>
+          )}
+
+          <TextInput
+            label="Reason for Merge"
+            placeholder="e.g. Verified duplicate profile / alternate RPName / identical SteamID"
+            value={mergeReason}
+            onChange={e => setMergeReason(e.currentTarget.value)}
+          />
+
+          <Group justify="flex-end" gap="sm" mt="md">
+            <Button variant="default" onClick={() => setMergeModalOpened(false)}>
+              Cancel
+            </Button>
+            <Button
+              color="ember"
+              disabled={!mergeSourcePlayer || !mergeTargetPlayer || mergeSourcePlayer.id === mergeTargetPlayer.id}
+              loading={isMerging}
+              onClick={handleExecuteMerge}
+            >
+              Confirm &amp; Execute Merge
+            </Button>
+          </Group>
         </Stack>
       </Modal>
     </Box>

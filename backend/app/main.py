@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 from typing import Annotated, Any, Literal
 from urllib.parse import urlencode
+from difflib import SequenceMatcher
 import hashlib
 import json
 import os
@@ -3642,6 +3643,193 @@ def serialize_player_event(e: PlayerEvent) -> dict[str, Any]:
     }
 
 
+class PlayerMergeSchema(BaseModel):
+    source_player_id: int
+    target_player_id: int
+    reason: str = "Duplicate player merge"
+
+
+class ClusterAutoMergeSchema(BaseModel):
+    target_player_id: int
+    source_player_ids: list[int]
+    reason: str = "Staff cluster merge"
+
+
+def extract_core_name(name: str) -> str:
+    """
+    Extracts the core name fragment/phrase by stripping tags, brackets, and decoration.
+    E.g. '[P.O] Marcus | Mutiny' -> 'marcus'
+         'xX_Shadow_Xx' -> 'shadow'
+         'TTVRecord_00022' -> 'ttvrecord'
+         '(AFK) Bob' -> 'bob'
+    """
+    if not name:
+        return ""
+    clean = clean_player_name(name)
+    s = re.sub(r"\[.*?\]|\(.*?\)|<.*?>|\{.*?\}", "", clean)
+    s = re.sub(r"(\s*\|\s*.*$|\s*-\s*.*$)", "", s)
+    s = re.sub(r"^([xX_.~#@!*&^%$+=<>/-]+)", "", s)
+    s = re.sub(r"([xX_.~#@!*&^%$+=<>/-]+)$", "", s)
+    s = re.sub(r"[_ -]\d+$", "", s)
+    s = s.strip().lower()
+    return s if len(s) >= 3 else clean.strip().lower()
+
+
+async def merge_two_players(
+    db: AsyncSession,
+    target_player: Player,
+    source_player: Player,
+    actor_id: int | None = None,
+    actor_name: str | None = None,
+    reason: str = "Duplicate player merge",
+) -> dict[str, Any]:
+    if target_player.id == source_player.id:
+        raise ValueError("Cannot merge a player into itself")
+
+    now = datetime.now(timezone.utc)
+
+    # 1. Re-point player_events
+    await db.execute(
+        update(PlayerEvent)
+        .where(PlayerEvent.player_id == source_player.id)
+        .values(player_id=target_player.id)
+    )
+
+    # 2. Re-point player_name_history
+    await db.execute(
+        update(PlayerNameHistory)
+        .where(PlayerNameHistory.player_id == source_player.id)
+        .values(player_id=target_player.id)
+    )
+
+    merge_hist = PlayerNameHistory(
+        player_id=target_player.id,
+        old_name=source_player.name,
+        new_name=target_player.name,
+        change_type="merged_duplicate",
+        confidence="staff_confirmed" if actor_name else "steam_match_merge",
+        raw_line=f"Merged duplicate profile '{source_player.name}' (ID {source_player.id}) into '{target_player.name}' (ID {target_player.id}). Reason: {reason}",
+        recorded_at=now,
+    )
+    db.add(merge_hist)
+
+    # 3. Handle player_relationships
+    await db.execute(
+        delete(PlayerRelationship).where(
+            or_(
+                (PlayerRelationship.player_a_id == source_player.id) & (PlayerRelationship.player_b_id == target_player.id),
+                (PlayerRelationship.player_a_id == target_player.id) & (PlayerRelationship.player_b_id == source_player.id),
+            )
+        )
+    )
+
+    existing_rels = (await db.scalars(
+        select(PlayerRelationship).where(
+            or_(
+                PlayerRelationship.player_a_id == target_player.id,
+                PlayerRelationship.player_b_id == target_player.id,
+            )
+        )
+    )).all()
+    target_rel_partners = set()
+    for r in existing_rels:
+        partner = r.player_b_id if r.player_a_id == target_player.id else r.player_a_id
+        target_rel_partners.add(partner)
+
+    source_rels_a = (await db.scalars(
+        select(PlayerRelationship).where(PlayerRelationship.player_a_id == source_player.id)
+    )).all()
+    for r in source_rels_a:
+        if r.player_b_id in target_rel_partners:
+            await db.delete(r)
+        else:
+            r.player_a_id = target_player.id
+            target_rel_partners.add(r.player_b_id)
+
+    source_rels_b = (await db.scalars(
+        select(PlayerRelationship).where(PlayerRelationship.player_b_id == source_player.id)
+    )).all()
+    for r in source_rels_b:
+        if r.player_a_id in target_rel_partners:
+            await db.delete(r)
+        else:
+            r.player_b_id = target_player.id
+            target_rel_partners.add(r.player_a_id)
+
+    # 4. Aggregate activity counters
+    target_player.join_count += (source_player.join_count or 0)
+    target_player.leave_count += (source_player.leave_count or 0)
+    target_player.timeout_count += (source_player.timeout_count or 0)
+    target_player.kill_count += (source_player.kill_count or 0)
+    target_player.death_count += (source_player.death_count or 0)
+    target_player.suicide_count += (source_player.suicide_count or 0)
+    target_player.job_change_count += (source_player.job_change_count or 0)
+
+    if source_player.first_seen_at:
+        s_first = source_player.first_seen_at if source_player.first_seen_at.tzinfo else source_player.first_seen_at.replace(tzinfo=timezone.utc)
+        t_first = target_player.first_seen_at if (target_player.first_seen_at and target_player.first_seen_at.tzinfo) else (target_player.first_seen_at.replace(tzinfo=timezone.utc) if target_player.first_seen_at else None)
+        if not t_first or s_first < t_first:
+            target_player.first_seen_at = s_first
+
+    if source_player.last_seen_at:
+        s_last = source_player.last_seen_at if source_player.last_seen_at.tzinfo else source_player.last_seen_at.replace(tzinfo=timezone.utc)
+        t_last = target_player.last_seen_at if (target_player.last_seen_at and target_player.last_seen_at.tzinfo) else (target_player.last_seen_at.replace(tzinfo=timezone.utc) if target_player.last_seen_at else None)
+        if not t_last or s_last > t_last:
+            target_player.last_seen_at = s_last
+            if source_player.last_session_status and source_player.last_session_status != "unknown":
+                target_player.last_session_status = source_player.last_session_status
+            if source_player.last_job:
+                target_player.last_job = source_player.last_job
+
+    if source_player.is_watchlisted:
+        target_player.is_watchlisted = True
+
+    if source_player.notes:
+        note_addition = f"[Merged from {source_player.name}]: {source_player.notes}"
+        target_player.notes = f"{target_player.notes}\n{note_addition}" if target_player.notes else note_addition
+
+    if not target_player.steam_id64 and source_player.steam_id64:
+        target_player.steam_id64 = source_player.steam_id64
+
+    target_player.updated_at = now
+
+    audit_fp = hashlib.sha256(f"merge:{source_player.id}:{target_player.id}:{now.timestamp()}".encode()).hexdigest()
+    audit_ev = PlayerEvent(
+        player_id=target_player.id,
+        event_type="staff_merge",
+        player_name=target_player.name,
+        target_name=source_player.name,
+        weapon=None,
+        details={
+            "action": "merge_duplicate",
+            "source_player_id": source_player.id,
+            "source_player_name": source_player.name,
+            "target_player_id": target_player.id,
+            "target_player_name": target_player.name,
+            "actor_id": actor_id,
+            "actor_name": actor_name,
+            "reason": reason,
+        },
+        raw_line=f"[STAFF MERGE] {actor_name or 'System'} merged duplicate player '{source_player.name}' (ID {source_player.id}) into '{target_player.name}' (ID {target_player.id}). Reason: {reason}",
+        fingerprint=audit_fp,
+        event_timestamp=now,
+        reporter_id=actor_id,
+        created_at=now,
+    )
+    db.add(audit_ev)
+
+    await db.delete(source_player)
+    await db.flush()
+
+    return {
+        "ok": True,
+        "source_player_id": source_player.id,
+        "source_player_name": source_player.name,
+        "target_player_id": target_player.id,
+        "target_player_name": target_player.name,
+    }
+
+
 @app.get("/api/player-db/overview")
 async def get_player_db_overview(
     user: dict = Depends(player_db_user),
@@ -4390,10 +4578,247 @@ async def update_player_profile(
             raise HTTPException(400, "SteamID64 must be a 17-digit numeric string")
         player.steam_id64 = sid if sid else None
 
+        # Automatically merge any other player profiles that share this exact SteamID64
+        if sid:
+            dupes = (await db.scalars(
+                select(Player).where(Player.steam_id64 == sid, Player.id != player.id)
+            )).all()
+            for dupe in dupes:
+                await merge_two_players(
+                    db,
+                    target_player=player,
+                    source_player=dupe,
+                    actor_id=user.get("id"),
+                    actor_name=user.get("name") or "System Steam Matcher",
+                    reason=f"Automatic merge: identical SteamID64 ({sid})",
+                )
+
     player.updated_at = datetime.now(timezone.utc)
     await db.commit()
     await db.refresh(player)
     return serialize_player_summary(player)
+
+
+@app.get("/api/player-db/potential-duplicates")
+async def get_potential_duplicates(
+    cluster_type: str | None = None,
+    user: dict = Depends(player_db_user),
+    db: AsyncSession = Depends(get_session),
+):
+    """
+    Detects potential duplicate players based on:
+    1. Identical SteamID64 across multiple records.
+    2. Shared core name / pattern / clan tags ('same praphs in their names').
+    3. High fuzzy string similarity / substring overlap.
+    """
+    players = (await db.scalars(
+        select(Player).order_by(Player.last_seen_at.desc()).limit(2000)
+    )).all()
+
+    clusters: list[dict[str, Any]] = []
+
+    # 1. Identical SteamID grouping
+    steam_map: dict[str, list[Player]] = {}
+    for p in players:
+        if p.steam_id64:
+            steam_map.setdefault(p.steam_id64, []).append(p)
+
+    for sid, group in steam_map.items():
+        if len(group) >= 2:
+            primary = max(group, key=lambda x: (x.join_count + x.kill_count + x.death_count, x.last_seen_at or datetime.min.replace(tzinfo=timezone.utc)))
+            clusters.append({
+                "cluster_id": f"steam_{sid}",
+                "match_type": "steam_id",
+                "match_label": f"Identical SteamID: {sid}",
+                "confidence": 100,
+                "reason": "These records share the exact same 17-digit SteamID64.",
+                "suggested_primary_id": primary.id,
+                "players": [serialize_player_summary(p) for p in group],
+            })
+
+    # 2. Shared Core Name / Tag Patterns ("same praphs in their names")
+    core_map: dict[str, list[Player]] = {}
+    for p in players:
+        cname = extract_core_name(p.name)
+        if cname and len(cname) >= 3:
+            core_map.setdefault(cname, []).append(p)
+
+    for cname, group in core_map.items():
+        if len(group) >= 2:
+            primary = max(group, key=lambda x: (x.join_count + x.kill_count + x.death_count, x.last_seen_at or datetime.min.replace(tzinfo=timezone.utc)))
+            clusters.append({
+                "cluster_id": f"core_{cname}",
+                "match_type": "core_name",
+                "match_label": f"Shared Core Name / Pattern: '{cname}'",
+                "confidence": 90,
+                "reason": f"These records share the core name phrase '{cname}' after stripping clan tags, brackets, and decoration.",
+                "suggested_primary_id": primary.id,
+                "players": [serialize_player_summary(p) for p in group],
+            })
+
+    # 3. High Fuzzy Similarity / Substring match
+    top_players = players[:500]
+    fuzzy_pairs: list[tuple[Player, Player, int]] = []
+    paired_ids = set()
+    for i in range(len(top_players)):
+        p1 = top_players[i]
+        n1 = p1.name.lower()
+        for j in range(i + 1, min(i + 40, len(top_players))):
+            p2 = top_players[j]
+            if p1.id == p2.id:
+                continue
+            pair_key = tuple(sorted([p1.id, p2.id]))
+            if pair_key in paired_ids:
+                continue
+            n2 = p2.name.lower()
+            ratio = SequenceMatcher(None, n1, n2).ratio()
+            is_sub = (len(n1) >= 4 and n1 in n2) or (len(n2) >= 4 and n2 in n1)
+            if ratio >= 0.84 or is_sub:
+                conf = max(int(ratio * 100), 80 if is_sub else 75)
+                fuzzy_pairs.append((p1, p2, conf))
+                paired_ids.add(pair_key)
+                if len(fuzzy_pairs) >= 50:
+                    break
+        if len(fuzzy_pairs) >= 50:
+            break
+
+    for p1, p2, conf in fuzzy_pairs:
+        primary = p1 if (p1.join_count + p1.kill_count) >= (p2.join_count + p2.kill_count) else p2
+        clusters.append({
+            "cluster_id": f"fuzzy_{p1.id}_{p2.id}",
+            "match_type": "fuzzy_name",
+            "match_label": f"Similar Names: '{p1.name}' & '{p2.name}'",
+            "confidence": conf,
+            "reason": f"High lexical similarity ({conf}%) between in-game names.",
+            "suggested_primary_id": primary.id,
+            "players": [serialize_player_summary(p1), serialize_player_summary(p2)],
+        })
+
+    if cluster_type and cluster_type != "all":
+        clusters = [c for c in clusters if c["match_type"] == cluster_type]
+
+    steam_count = sum(1 for c in clusters if c["match_type"] == "steam_id")
+    core_count = sum(1 for c in clusters if c["match_type"] == "core_name")
+    fuzzy_count = sum(1 for c in clusters if c["match_type"] == "fuzzy_name")
+
+    return {
+        "clusters": clusters,
+        "total_clusters": len(clusters),
+        "stats": {
+            "steam_duplicates": steam_count,
+            "core_name_duplicates": core_count,
+            "fuzzy_duplicates": fuzzy_count,
+        },
+    }
+
+
+@app.post("/api/player-db/merge")
+async def merge_players_endpoint(
+    data: PlayerMergeSchema,
+    user: dict = Depends(player_db_user),
+    db: AsyncSession = Depends(get_session),
+):
+    """Safely merge source player record into target player record."""
+    if data.source_player_id == data.target_player_id:
+        raise HTTPException(400, "Cannot merge a player record into itself")
+
+    target = await db.get(Player, data.target_player_id)
+    if not target:
+        raise HTTPException(404, "Target player profile not found")
+
+    source = await db.get(Player, data.source_player_id)
+    if not source:
+        raise HTTPException(404, "Source player profile not found")
+
+    res = await merge_two_players(
+        db,
+        target_player=target,
+        source_player=source,
+        actor_id=user.get("id"),
+        actor_name=user.get("name") or "Staff",
+        reason=data.reason,
+    )
+    await db.commit()
+    await db.refresh(target)
+    return {"ok": True, "target_player": serialize_player_summary(target), **res}
+
+
+@app.post("/api/player-db/auto-merge-steam")
+async def auto_merge_duplicate_steam_ids(
+    user: dict = Depends(player_db_user),
+    db: AsyncSession = Depends(get_session),
+):
+    """Find all players sharing identical SteamID64 and automatically merge them into canonical profiles."""
+    all_players = (await db.scalars(
+        select(Player).where(Player.steam_id64.is_not(None)).order_by(Player.steam_id64)
+    )).all()
+
+    steam_groups: dict[str, list[Player]] = {}
+    for p in all_players:
+        if p.steam_id64:
+            steam_groups.setdefault(p.steam_id64, []).append(p)
+
+    merged_count = 0
+    resolved_groups = 0
+
+    for sid, group in steam_groups.items():
+        if len(group) >= 2:
+            primary = max(group, key=lambda x: (x.join_count + x.kill_count + x.death_count, x.last_seen_at or datetime.min.replace(tzinfo=timezone.utc)))
+            for dupe in group:
+                if dupe.id != primary.id:
+                    await merge_two_players(
+                        db,
+                        target_player=primary,
+                        source_player=dupe,
+                        actor_id=user.get("id"),
+                        actor_name=user.get("name") or "System Auto-Dedupe",
+                        reason=f"Automatic deduplication on identical SteamID64: {sid}",
+                    )
+                    merged_count += 1
+            resolved_groups += 1
+
+    await db.commit()
+    return {
+        "ok": True,
+        "merged_count": merged_count,
+        "clusters_resolved": resolved_groups,
+    }
+
+
+@app.post("/api/player-db/auto-merge-cluster")
+async def auto_merge_cluster_endpoint(
+    data: ClusterAutoMergeSchema,
+    user: dict = Depends(player_db_user),
+    db: AsyncSession = Depends(get_session),
+):
+    """Merge an entire cluster of duplicate player IDs into a single target player."""
+    target = await db.get(Player, data.target_player_id)
+    if not target:
+        raise HTTPException(404, "Target player profile not found")
+
+    merged_count = 0
+    for src_id in data.source_player_ids:
+        if src_id == data.target_player_id:
+            continue
+        source = await db.get(Player, src_id)
+        if source:
+            await merge_two_players(
+                db,
+                target_player=target,
+                source_player=source,
+                actor_id=user.get("id"),
+                actor_name=user.get("name") or "Staff",
+                reason=data.reason,
+            )
+            merged_count += 1
+
+    await db.commit()
+    await db.refresh(target)
+    return {
+        "ok": True,
+        "target_player": serialize_player_summary(target),
+        "merged_count": merged_count,
+    }
 
 
 @app.get("/api/player-db/{player_id}/steam")
@@ -4426,10 +4851,28 @@ async def link_player_steam(
     if not player:
         raise HTTPException(404, "Player not found")
     resolved = await resolve_steam(data.steam)
-    player.steam_id64 = resolved["steam_id64"]
+    sid = resolved["steam_id64"]
+    player.steam_id64 = sid
     player.updated_at = datetime.now(timezone.utc)
+
+    # Automatically merge any other player profiles that share this exact SteamID64
+    if sid:
+        dupes = (await db.scalars(
+            select(Player).where(Player.steam_id64 == sid, Player.id != player.id)
+        )).all()
+        for dupe in dupes:
+            await merge_two_players(
+                db,
+                target_player=player,
+                source_player=dupe,
+                actor_id=user.get("id"),
+                actor_name=user.get("name") or "System Steam Matcher",
+                reason=f"Automatic merge on Steam link: identical SteamID64 ({sid})",
+            )
+
     await db.commit()
-    bans = await fetch_steam_bans(resolved["steam_id64"])
+    await db.refresh(player)
+    bans = await fetch_steam_bans(sid)
     return {"ok": True, "player_id": player.id, **resolved, **bans}
 
 

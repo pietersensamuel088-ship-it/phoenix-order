@@ -515,6 +515,17 @@ async def get_or_create_player(db: AsyncSession, name: str, event_time: datetime
     player = res.scalar_one_or_none()
     created = False
 
+    # Check if this name is an alias / old name recorded in PlayerNameHistory
+    if not player:
+        hist_pid = await db.scalar(
+            select(PlayerNameHistory.player_id)
+            .where(func.lower(PlayerNameHistory.old_name) == norm)
+            .order_by(PlayerNameHistory.recorded_at.desc())
+            .limit(1)
+        )
+        if hist_pid:
+            player = await db.get(Player, hist_pid)
+
     if not player:
         player = Player(
             name=clean,

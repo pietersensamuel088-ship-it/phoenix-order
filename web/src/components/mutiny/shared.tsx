@@ -1,6 +1,6 @@
 import React from 'react';
 import {
-  LuAward, LuBookOpen, LuCalculator, LuGraduationCap, LuLayoutDashboard,
+  LuAward, LuBookOpen, LuCalculator, LuClipboardCheck, LuDatabase, LuGraduationCap, LuLayoutDashboard,
   LuScrollText, LuUserRound,
 } from 'react-icons/lu';
 
@@ -86,6 +86,20 @@ export const MUTINY_NAV_ITEMS: MutinyNavItem[] = [
     slug: 'welcome',
     label: 'Welcome',
     icon: <LuLayoutDashboard />,
+    category: 'core',
+    minLevel: 1,
+  },
+  {
+    slug: 'player-db',
+    label: 'Player Database',
+    icon: <LuDatabase />,
+    category: 'core',
+    minLevel: 1,
+  },
+  {
+    slug: 'base-checklists',
+    label: 'Base Checklists',
+    icon: <LuClipboardCheck />,
     category: 'core',
     minLevel: 1,
   },

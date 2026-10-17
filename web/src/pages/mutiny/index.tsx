@@ -21,6 +21,8 @@ import { PunishmentCalculatorTab } from '../../components/mutiny/punishment-calc
 import { StaffHandbookTab } from '../../components/mutiny/staff-handbook';
 import { ServerRulesTab } from '../../components/mutiny/server-rules';
 import { StaffTrainingTab } from '../../components/mutiny/staff-training';
+import { PlayerDbPage } from '../player-db';
+import { BaseChecklistsPage } from '../base-checklists';
 import '../../styles/mutiny.css';
 
 const SAVED_PROFILE_KEY = 'mutiny_saved_profile_v1';
@@ -381,6 +383,12 @@ export function MutinyStaffHub({ path }: { path: string }) {
           <>
             {activeItem.slug === 'welcome' && (
               <WelcomeTab me={me} onNavigate={handleNav} />
+            )}
+            {activeItem.slug === 'player-db' && (
+              <PlayerDbPage me={{ ...me, discord_id: me.discord?.id ? Number(me.discord.id) : undefined }} canAdmin={staffLevel >= 4} />
+            )}
+            {activeItem.slug === 'base-checklists' && (
+              <BaseChecklistsPage me={{ ...me, discord_id: me.discord?.id ? Number(me.discord.id) : undefined }} canAdmin={staffLevel >= 4} />
             )}
             {activeItem.slug === 'sits' && (
               <SitCreditsTab me={me} />

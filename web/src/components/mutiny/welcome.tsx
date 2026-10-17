@@ -3,7 +3,7 @@ import {
   Avatar, Badge, Box, Button, CopyButton, Container, Group, Loader, Paper, SimpleGrid, Stack, Text, TextInput, ThemeIcon, Title,
 } from '@mantine/core';
 import {
-  LuAward, LuCalculator, LuCheck, LuChevronRight, LuCopy, LuGamepad2,
+  LuAward, LuCalculator, LuCheck, LuChevronRight, LuClipboardCheck, LuCopy, LuDatabase, LuGamepad2,
   LuMinus, LuPlus, LuRotateCcw, LuScrollText, LuShieldCheck, LuTerminal,
 } from 'react-icons/lu';
 import { api } from '../../lib/api';
@@ -363,8 +363,8 @@ export function WelcomeTab({ me, onNavigate }: { me: MutinyMe; onNavigate: (slug
           </SimpleGrid>
         </Paper>
 
-        {/* 3 Clean Action Cards */}
-        <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="lg">
+        {/* Action Cards */}
+        <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }} spacing="lg">
           <Paper
             p="xl"
             className="welcome-2"
@@ -377,7 +377,7 @@ export function WelcomeTab({ me, onNavigate }: { me: MutinyMe; onNavigate: (slug
                 Punishment Calculator
               </Text>
               <Text size="sm" c="dimmed">
-                Get the exact punishment, stack RDM/ARDM/RDA, combine multi-rule sits, convert LTAPs to jails, and copy the !warn command.
+                Get the exact punishment, stack RDM/ARDM/RDA, combine multi-rule sits, convert LTAPs to jails, and autocomplete in-game player names.
               </Text>
             </Box>
             <Button
@@ -390,6 +390,60 @@ export function WelcomeTab({ me, onNavigate }: { me: MutinyMe; onNavigate: (slug
               fullWidth
             >
               Open Calculator
+            </Button>
+          </Paper>
+
+          <Paper
+            p="xl"
+            className="welcome-2"
+          >
+            <Box>
+              <ThemeIcon color="blue" variant="light" size={46} radius="lg" mb="md">
+                <LuDatabase size={22} />
+              </ThemeIcon>
+              <Text fw={700} size="lg" c="white" mb={6}>
+                Player Database
+              </Text>
+              <Text size="sm" c="dimmed">
+                Permanent in-game name tracking, RPName change timeline, combat & robbery events, watchlist toggles, and live tray collector streams.
+              </Text>
+            </Box>
+            <Button
+              mt="lg"
+              radius="xl"
+              variant="default"
+              rightSection={<LuChevronRight size={16} />}
+              onClick={() => onNavigate('player-db')}
+              fullWidth
+            >
+              Search Players
+            </Button>
+          </Paper>
+
+          <Paper
+            p="xl"
+            className="welcome-2"
+          >
+            <Box>
+              <ThemeIcon color="green" variant="light" size={46} radius="lg" mb="md">
+                <LuClipboardCheck size={22} />
+              </ThemeIcon>
+              <Text fw={700} size="lg" c="white" mb={6}>
+                Base Checklists
+              </Text>
+              <Text size="sm" c="dimmed">
+                Track base and megabase compliance against official server rules with daily 7:00 AM restart cycles and recheck histories.
+              </Text>
+            </Box>
+            <Button
+              mt="lg"
+              radius="xl"
+              variant="default"
+              rightSection={<LuChevronRight size={16} />}
+              onClick={() => onNavigate('base-checklists')}
+              fullWidth
+            >
+              Open Checklists
             </Button>
           </Paper>
 

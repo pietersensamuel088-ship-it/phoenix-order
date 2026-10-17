@@ -1,5 +1,7 @@
+from __future__ import annotations
+
 from datetime import date, datetime, timedelta, timezone
-from typing import Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import urlencode
 import hashlib
 import json
@@ -13,7 +15,6 @@ from fastapi.responses import FileResponse, JSONResponse
 from pathlib import Path
 from fastapi.middleware.cors import CORSMiddleware
 from itsdangerous import BadSignature, URLSafeTimedSerializer
-from typing import Annotated
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ConfigDict, Field, StrictBool

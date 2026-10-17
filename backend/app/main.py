@@ -3864,6 +3864,11 @@ async def get_player_db_overview(
         )
     ) or 0
 
+    linked_players = await db.scalar(
+        select(func.count(Player.id)).where(Player.steam_id64.is_not(None), Player.steam_id64 != "")
+    ) or 0
+    unlinked_players = max(total_players - linked_players, 0)
+
     return {
         "total_players": total_players,
         "total_events": total_events,
@@ -3874,6 +3879,8 @@ async def get_player_db_overview(
         "total_kills": int(total_kills),
         "total_job_changes": int(total_jobs),
         "active_collectors": active_collectors,
+        "linked_players": linked_players,
+        "unlinked_players": unlinked_players,
     }
 
 
@@ -3882,6 +3889,7 @@ async def list_players(
     search: str | None = None,
     status: str | None = None,
     watchlisted: bool | None = None,
+    linked: str | None = None,  # 'all' | 'linked' | 'unlinked'
     sort: str = "last_seen",
     direction: str = "desc",
     page: int = 1,
@@ -3889,7 +3897,7 @@ async def list_players(
     user: dict = Depends(player_db_user),
     db: AsyncSession = Depends(get_session),
 ):
-    """List & search player records."""
+    """List & search player records with optional filters for status, watchlist, and Steam link status."""
     page = max(page, 1)
     page_size = min(max(page_size, 1), 100)
 
@@ -3912,6 +3920,12 @@ async def list_players(
 
     if watchlisted is not None:
         query = query.where(Player.is_watchlisted.is_(watchlisted))
+
+    if linked and linked.strip() and linked != "all":
+        if linked.strip() == "linked":
+            query = query.where(Player.steam_id64.is_not(None), Player.steam_id64 != "")
+        elif linked.strip() == "unlinked":
+            query = query.where(or_(Player.steam_id64.is_(None), Player.steam_id64 == ""))
 
     # Count matching
     count_q = select(func.count()).select_from(query.subquery())

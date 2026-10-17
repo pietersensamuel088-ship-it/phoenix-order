@@ -151,6 +151,8 @@ export interface PlayerOverviewStats {
   total_kills: number;
   total_job_changes: number;
   active_collectors: number;
+  linked_players?: number;
+  unlinked_players?: number;
 }
 
 export interface CollectorHealth {
@@ -218,6 +220,8 @@ export function PlayerDbPage({
     total_kills: 0,
     total_job_changes: 0,
     active_collectors: 0,
+    linked_players: 0,
+    unlinked_players: 0,
   });
   const [statsLoading, setStatsLoading] = useState(false);
 
@@ -226,6 +230,7 @@ export function PlayerDbPage({
   const [playersLoading, setPlayersLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [linkedFilter, setLinkedFilter] = useState('all'); // 'all' | 'linked' | 'unlinked'
   const [watchlistOnly, setWatchlistOnly] = useState(false);
   const [sortBy, setSortBy] = useState('last_seen');
   const [sortDir, setSortDir] = useState<'desc' | 'asc'>('desc');
@@ -386,6 +391,7 @@ export function PlayerDbPage({
       const params = new URLSearchParams();
       if (search.trim()) params.set('search', search.trim());
       if (statusFilter !== 'all') params.set('status', statusFilter);
+      if (linkedFilter !== 'all') params.set('linked', linkedFilter);
       if (watchlistOnly) params.set('watchlisted', 'true');
       params.set('sort', sortBy);
       params.set('direction', sortDir);
@@ -400,7 +406,7 @@ export function PlayerDbPage({
     } finally {
       setPlayersLoading(false);
     }
-  }, [search, statusFilter, watchlistOnly, sortBy, sortDir, page]);
+  }, [search, statusFilter, linkedFilter, watchlistOnly, sortBy, sortDir, page]);
 
   // Load Watchlist Players
   const loadWatchlist = useCallback(async () => {
@@ -923,13 +929,25 @@ export function PlayerDbPage({
         </Group>
 
         {/* Global Statistics Cards */}
-        <SimpleGrid cols={{ base: 2, sm: 4, md: 7 }} spacing="sm" mt="lg">
+        <SimpleGrid cols={{ base: 2, sm: 4, md: 8 }} spacing="sm" mt="lg">
           <Paper p="sm" radius="sm" withBorder>
             <Text fz="xs" c="dimmed" fw={600} tt="uppercase">
               Total Players
             </Text>
             <Text fz={22} fw={700} c="#f4e9e2">
               {stats.total_players.toLocaleString()}
+            </Text>
+          </Paper>
+
+          <Paper p="sm" radius="sm" withBorder>
+            <Group gap={4}>
+              <LuLink size={13} color="var(--mantine-color-cyan-5)" />
+              <Text fz="xs" c="cyan" fw={600} tt="uppercase">
+                Steam Linked
+              </Text>
+            </Group>
+            <Text fz={22} fw={700} c="cyan">
+              {(stats.linked_players || 0).toLocaleString()}
             </Text>
           </Paper>
 
@@ -1040,7 +1058,7 @@ export function PlayerDbPage({
           {/* Filters Bar */}
           <Paper p="md" radius="md" withBorder className="po-glass-panel">
             <Grid gap="sm" align="center">
-              <Grid.Col span={{ base: 12, sm: 4 }}>
+              <Grid.Col span={{ base: 12, md: 3.5 }}>
                 <TextInput
                   placeholder="Search in-game name, SteamID64, job, notes..."
                   leftSection={<LuSearch size={16} />}
@@ -1059,7 +1077,7 @@ export function PlayerDbPage({
                 />
               </Grid.Col>
 
-              <Grid.Col span={{ base: 6, sm: 2.5 }}>
+              <Grid.Col span={{ base: 6, sm: 3, md: 2 }}>
                 <Select
                   placeholder="Status"
                   data={[
@@ -1076,7 +1094,23 @@ export function PlayerDbPage({
                 />
               </Grid.Col>
 
-              <Grid.Col span={{ base: 6, sm: 2.5 }}>
+              <Grid.Col span={{ base: 6, sm: 3, md: 2 }}>
+                <Select
+                  placeholder="Steam Link"
+                  data={[
+                    { value: 'all', label: 'All Link Statuses' },
+                    { value: 'linked', label: 'Linked to Steam' },
+                    { value: 'unlinked', label: 'Unlinked (No Steam)' },
+                  ]}
+                  value={linkedFilter}
+                  onChange={v => {
+                    setLinkedFilter(v || 'all');
+                    setPage(1);
+                  }}
+                />
+              </Grid.Col>
+
+              <Grid.Col span={{ base: 6, sm: 3, md: 2 }}>
                 <Select
                   placeholder="Sort By"
                   data={[
@@ -1094,7 +1128,7 @@ export function PlayerDbPage({
                 />
               </Grid.Col>
 
-              <Grid.Col span={{ base: 12, sm: 3 }}>
+              <Grid.Col span={{ base: 12, sm: 3, md: 2.5 }}>
                 <Group justify="flex-end" gap="sm">
                   <Switch
                     label="Watchlisted Only"
@@ -1105,7 +1139,7 @@ export function PlayerDbPage({
                     }}
                     color="yellow"
                   />
-                  {(search || statusFilter !== 'all' || watchlistOnly || sortBy !== 'last_seen') && (
+                  {(search || statusFilter !== 'all' || linkedFilter !== 'all' || watchlistOnly || sortBy !== 'last_seen') && (
                     <Button
                       variant="subtle"
                       size="xs"
@@ -1113,6 +1147,7 @@ export function PlayerDbPage({
                       onClick={() => {
                         setSearch('');
                         setStatusFilter('all');
+                        setLinkedFilter('all');
                         setWatchlistOnly(false);
                         setSortBy('last_seen');
                         setPage(1);
@@ -1442,9 +1477,9 @@ export function PlayerDbPage({
                           </Text>
                         </Group>
 
-                        {player.steam_id64 && (
+                        {player.steam_id64 ? (
                           <Group gap="xs" mt={4}>
-                            <Badge size="xs" color="blue" variant="outline">
+                            <Badge size="xs" color="cyan" variant="outline" leftSection={<LuLink size={10} />}>
                               SteamID64: {player.steam_id64}
                             </Badge>
                             <CopyButton value={player.steam_id64}>
@@ -1454,6 +1489,12 @@ export function PlayerDbPage({
                                 </ActionIcon>
                               )}
                             </CopyButton>
+                          </Group>
+                        ) : (
+                          <Group gap="xs" mt={4}>
+                            <Badge size="xs" color="gray" variant="dot">
+                              Unlinked (No SteamID)
+                            </Badge>
                           </Group>
                         )}
 

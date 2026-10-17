@@ -16,11 +16,37 @@ import { GuideConsoleLogPage } from './pages/guide-console-log';
 import { GuideBrowserPickerPage } from './pages/guide-browser-picker';
 import { GuideTrayFileLoadingPage } from './pages/guide-tray-file-loading';
 
+// Auto-recover if Vite fails to load dynamic chunks after a new deployment
+window.addEventListener('vite:preloadError', (event) => {
+  event.preventDefault();
+  window.location.reload();
+});
+
+function lazyWithRetry<T extends React.ComponentType<any>>(
+  componentImport: () => Promise<{ default: T }>
+) {
+  return lazy(async () => {
+    const pageHasBeenForceRefreshed = window.sessionStorage.getItem('chunk_reload_attempt');
+    try {
+      const component = await componentImport();
+      window.sessionStorage.removeItem('chunk_reload_attempt');
+      return component;
+    } catch (error) {
+      if (!pageHasBeenForceRefreshed) {
+        window.sessionStorage.setItem('chunk_reload_attempt', '1');
+        window.location.reload();
+        return { default: (() => null) as unknown as T };
+      }
+      throw error;
+    }
+  });
+}
+
 // The staff and member areas are loaded on demand, so public visitors only download the landing page.
-const CommandCenter = lazy(() => import('./pages/command-center').then(m => ({ default: m.CommandCenter })));
-const MemberPanel = lazy(() => import('./pages/member').then(m => ({ default: m.MemberPanel })));
-const WheelPage = lazy(() => import('./pages/giveaway').then(m => ({ default: m.WheelPage })));
-const MutinyStaffHub = lazy(() => import('./pages/mutiny').then(m => ({ default: m.MutinyStaffHub })));
+const CommandCenter = lazyWithRetry(() => import('./pages/command-center').then(m => ({ default: m.CommandCenter })));
+const MemberPanel = lazyWithRetry(() => import('./pages/member').then(m => ({ default: m.MemberPanel })));
+const WheelPage = lazyWithRetry(() => import('./pages/giveaway').then(m => ({ default: m.WheelPage })));
+const MutinyStaffHub = lazyWithRetry(() => import('./pages/mutiny').then(m => ({ default: m.MutinyStaffHub })));
 
 function App() {
   const path = usePath();

@@ -5,10 +5,12 @@ from typing import Annotated, Any, Literal
 from urllib.parse import urlencode
 from difflib import SequenceMatcher
 import hashlib
+import io
 import json
 import os
 import re
 import secrets
+import zipfile
 from zoneinfo import ZoneInfo
 import httpx
 from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
@@ -46,7 +48,8 @@ from .discord_tickets import (
 )
 from .models import (
     ActionStatus, Announcement, AuditLog, BaseCheck, BaseCheckImage, Blacklist, ConsoleImportLog,
-    CustomMeeting, DiscordRole, DiscordTicket, EventLog, GameAlert, Loa, ManagedAction, Member,
+    CustomMeeting, DiscordRole, DiscordTicket, EventLog, GameAlert, GangMegabase, GangMegabaseImage,
+    GangTemplate, Loa, ManagedAction, Member,
     PayoutRound, PayoutWithdrawal, PayoutPayment, Player, PlayerEvent, PlayerNameHistory,
     PlayerRelationship, Rank, MeetingForm, Setting, TempPartyGrant, Ticket, Wheel,
 )
@@ -4933,6 +4936,952 @@ async def get_player_events_paginated(
         "page": page,
         "page_size": page_size,
     }
+
+
+# ---------------------------------------------------------------------------
+# Gang Megabase Templates & Image Catalogs
+# ---------------------------------------------------------------------------
+
+GANG_IMAGE_MAX_PER_MEGABASE = 12
+GANG_IMAGE_ALLOWED_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
+GANG_IMAGE_MAX_BYTES = 10 * 1024 * 1024  # 10 MB per photo
+
+
+async def gang_templates_user(request: Request, db: AsyncSession = Depends(get_session)) -> dict:
+    """Authorize Owner (1162838607220965377), or authorized staff configured by Owner in gang_templates_access."""
+    raw = request.cookies.get("phoenix_session")
+    try:
+        user = serializer.loads(raw, max_age=SESSION_MAX_AGE) if raw else None
+    except BadSignature:
+        user = None
+    if not user:
+        raise HTTPException(401, "Login required")
+
+    uid = user.get("id")
+    is_owner = bool(uid in OWNER_DISCORD_IDS)
+    member = await db.get(Member, uid)
+    if member:
+        if member.username and member.username.lower() in {n.lower() for n in OWNER_DISCORD_NAMES}:
+            is_owner = True
+        if member.display_name and member.display_name.lower() in {n.lower() for n in OWNER_DISCORD_NAMES}:
+            is_owner = True
+
+    if is_owner:
+        return {
+            **user,
+            "id": uid,
+            "display_name": member.display_name if member else "TTVRecod",
+            "is_owner": True,
+            "is_admin": True,
+            "can_manage_access": True,
+        }
+
+    if not member or member.left_at is not None:
+        raise HTTPException(403, "Active community membership required")
+
+    # Check delegated access setting
+    gt_access = await setting_value(db, "gang_templates_access")
+    allowed_dids = {str(x) for x in gt_access.get("allowed_discord_ids", [])}
+    allowed_sids = {str(x) for x in gt_access.get("allowed_steam_ids", [])}
+
+    if str(uid) in allowed_dids:
+        return {
+            **user,
+            "id": uid,
+            "display_name": member.display_name or member.username or str(uid),
+            "is_owner": False,
+            "is_admin": False,
+            "can_manage_access": False,
+        }
+
+    if member.steam_id64 and str(member.steam_id64) in allowed_sids:
+        return {
+            **user,
+            "id": uid,
+            "display_name": member.display_name or member.username or str(uid),
+            "is_owner": False,
+            "is_admin": False,
+            "can_manage_access": False,
+        }
+
+    raise HTTPException(403, "Access restricted. Gang Megabase Templates are restricted by TTVRecod.")
+
+
+class GangTemplateCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    tag: str | None = Field(default=None, max_length=60)
+    description: str | None = Field(default=None, max_length=2000)
+    default_location: str | None = Field(default=None, max_length=120)
+    color: str = Field(default="ember", max_length=30)
+
+
+class GangTemplateUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    tag: str | None = Field(default=None, max_length=60)
+    description: str | None = Field(default=None, max_length=2000)
+    default_location: str | None = Field(default=None, max_length=120)
+    color: str | None = Field(default=None, max_length=30)
+
+
+class GangMegabaseCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+    location: str | None = Field(default=None, max_length=120)
+    builder_name: str | None = Field(default=None, max_length=120)
+    builder_steam_id: str | None = Field(default=None, max_length=17)
+    notes: str | None = Field(default=None, max_length=4000)
+    tags: list[str] = Field(default_factory=list, max_length=20)
+
+
+class GangMegabaseUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=120)
+    location: str | None = Field(default=None, max_length=120)
+    builder_name: str | None = Field(default=None, max_length=120)
+    builder_steam_id: str | None = Field(default=None, max_length=17)
+    notes: str | None = Field(default=None, max_length=4000)
+    tags: list[str] | None = Field(default=None, max_length=20)
+
+
+class GangImageUpdate(BaseModel):
+    caption: str | None = Field(default=None, max_length=200)
+    order_index: int | None = Field(default=None, ge=0, le=100)
+
+
+class GangTemplatesAccessUpdate(BaseModel):
+    add_discord_id: str | None = None
+    add_steam_id: str | None = None
+    remove_discord_id: str | None = None
+    remove_steam_id: str | None = None
+
+
+def serialize_gang_image(img: GangMegabaseImage) -> dict[str, Any]:
+    return {
+        "id": img.id,
+        "megabase_id": img.megabase_id,
+        "filename": img.filename,
+        "caption": img.caption,
+        "order_index": img.order_index,
+        "image_type": img.image_type,
+        "byte_size": img.byte_size,
+        "url": f"/api/gang-templates/images/{img.id}",
+        "created_at": img.created_at.isoformat() if img.created_at else None,
+    }
+
+
+def serialize_gang_megabase(mb: GangMegabase, images: list[GangMegabaseImage]) -> dict[str, Any]:
+    sorted_images = sorted(images, key=lambda x: (x.order_index, x.id))
+    return {
+        "id": mb.id,
+        "template_id": mb.template_id,
+        "title": mb.title,
+        "location": mb.location,
+        "builder_name": mb.builder_name,
+        "builder_steam_id": mb.builder_steam_id,
+        "notes": mb.notes,
+        "tags": list(mb.tags or []),
+        "created_by_id": mb.created_by_id,
+        "created_by_name": mb.created_by_name,
+        "created_at": mb.created_at.isoformat() if mb.created_at else None,
+        "updated_at": mb.updated_at.isoformat() if mb.updated_at else None,
+        "images": [serialize_gang_image(img) for img in sorted_images],
+        "image_count": len(sorted_images),
+    }
+
+
+@app.get("/api/gang-templates/access")
+async def get_gang_templates_access(
+    user: dict = Depends(gang_templates_user),
+    db: AsyncSession = Depends(get_session),
+):
+    """Retrieve access permissions and staff member suggestions."""
+    gt_access = await setting_value(db, "gang_templates_access")
+    allowed_dids = list(gt_access.get("allowed_discord_ids", []))
+    allowed_sids = list(gt_access.get("allowed_steam_ids", []))
+
+    # Fetch staff members for easy selection in the modal
+    members = (
+        await db.scalars(
+            select(Member)
+            .where(Member.left_at.is_(None))
+            .order_by(Member.display_name.asc())
+            .limit(200)
+        )
+    ).all()
+
+    staff_suggestions = [
+        {
+            "discord_id": str(m.discord_id),
+            "display_name": m.display_name or m.username,
+            "username": m.username,
+            "steam_id64": m.steam_id64,
+        }
+        for m in members
+        if m.discord_id not in OWNER_DISCORD_IDS
+    ]
+
+    return {
+        "is_owner": bool(user.get("is_owner")),
+        "can_manage_access": bool(user.get("can_manage_access")),
+        "allowed_discord_ids": allowed_dids,
+        "allowed_steam_ids": allowed_sids,
+        "staff_suggestions": staff_suggestions,
+    }
+
+
+@app.put("/api/gang-templates/access")
+async def update_gang_templates_access(
+    data: GangTemplatesAccessUpdate,
+    user: dict = Depends(gang_templates_user),
+    db: AsyncSession = Depends(get_session),
+):
+    """Owner only: grant or revoke access to Gang Megabase Templates."""
+    if not user.get("is_owner"):
+        raise HTTPException(403, "Only the owner (TTVRecod) can manage access to Gang Megabase Templates")
+
+    gt_access = dict(await setting_value(db, "gang_templates_access"))
+    dids = set(gt_access.get("allowed_discord_ids", []))
+    sids = set(gt_access.get("allowed_steam_ids", []))
+
+    if data.add_discord_id:
+        clean = data.add_discord_id.strip()
+        if clean.isdigit():
+            dids.add(clean)
+
+    if data.remove_discord_id:
+        dids.discard(data.remove_discord_id.strip())
+
+    if data.add_steam_id:
+        clean = data.add_steam_id.strip()
+        if clean.isdigit() and len(clean) == 17:
+            sids.add(clean)
+
+    if data.remove_steam_id:
+        sids.discard(data.remove_steam_id.strip())
+
+    gt_access["allowed_discord_ids"] = sorted(list(dids))
+    gt_access["allowed_steam_ids"] = sorted(list(sids))
+
+    setting = await db.get(Setting, "gang_templates_access")
+    if not setting:
+        setting = Setting(key="gang_templates_access", value=gt_access)
+        db.add(setting)
+    else:
+        setting.value = gt_access
+        flag_modified(setting, "value")
+
+    await db.commit()
+    return {
+        "ok": True,
+        "allowed_discord_ids": gt_access["allowed_discord_ids"],
+        "allowed_steam_ids": gt_access["allowed_steam_ids"],
+    }
+
+
+@app.get("/api/gang-templates")
+async def list_gang_templates(
+    search: str | None = None,
+    user: dict = Depends(gang_templates_user),
+    db: AsyncSession = Depends(get_session),
+):
+    """List all saved gang templates with megabase counts and image totals."""
+    query = select(GangTemplate)
+    if search and search.strip():
+        term = f"%{search.strip().lower()}%"
+        query = query.where(
+            or_(
+                func.lower(GangTemplate.name).like(term),
+                func.lower(GangTemplate.tag).like(term),
+                func.lower(GangTemplate.description).like(term),
+                func.lower(GangTemplate.default_location).like(term),
+            )
+        )
+
+    templates = (await db.scalars(query.order_by(GangTemplate.name.asc()))).all()
+    template_ids = [t.id for t in templates]
+
+    megabase_counts: dict[int, int] = {}
+    image_counts: dict[int, int] = {}
+    latest_titles: dict[int, str] = {}
+
+    if template_ids:
+        # Count megabases per template
+        mb_rows = (
+            await db.execute(
+                select(GangMegabase.template_id, func.count(GangMegabase.id))
+                .where(GangMegabase.template_id.in_(template_ids))
+                .group_by(GangMegabase.template_id)
+            )
+        ).all()
+        for tid, cnt in mb_rows:
+            megabase_counts[tid] = cnt
+
+        # Count total images per template
+        img_rows = (
+            await db.execute(
+                select(GangMegabase.template_id, func.count(GangMegabaseImage.id))
+                .join(GangMegabase, GangMegabaseImage.megabase_id == GangMegabase.id)
+                .where(GangMegabase.template_id.in_(template_ids))
+                .group_by(GangMegabase.template_id)
+            )
+        ).all()
+        for tid, cnt in img_rows:
+            image_counts[tid] = cnt
+
+        # Find latest megabase title per template
+        for tid in template_ids:
+            latest = await db.scalar(
+                select(GangMegabase.title)
+                .where(GangMegabase.template_id == tid)
+                .order_by(GangMegabase.updated_at.desc())
+                .limit(1)
+            )
+            if latest:
+                latest_titles[tid] = latest
+
+    return [
+        {
+            "id": t.id,
+            "name": t.name,
+            "tag": t.tag,
+            "description": t.description,
+            "default_location": t.default_location,
+            "color": t.color,
+            "created_by_name": t.created_by_name,
+            "created_at": t.created_at.isoformat() if t.created_at else None,
+            "updated_at": t.updated_at.isoformat() if t.updated_at else None,
+            "megabase_count": megabase_counts.get(t.id, 0),
+            "image_count": image_counts.get(t.id, 0),
+            "latest_megabase_title": latest_titles.get(t.id),
+        }
+        for t in templates
+    ]
+
+
+@app.post("/api/gang-templates")
+async def create_gang_template(
+    data: GangTemplateCreate,
+    user: dict = Depends(gang_templates_user),
+    db: AsyncSession = Depends(get_session),
+):
+    """Create a new gang template."""
+    now = datetime.now(timezone.utc)
+    tmpl = GangTemplate(
+        name=data.name.strip(),
+        tag=data.tag.strip() if data.tag else None,
+        description=data.description.strip() if data.description else None,
+        default_location=data.default_location.strip() if data.default_location else None,
+        color=data.color or "ember",
+        created_by_id=user["id"],
+        created_by_name=user.get("display_name") or str(user["id"]),
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(tmpl)
+    await db.commit()
+    await db.refresh(tmpl)
+    return {
+        "id": tmpl.id,
+        "name": tmpl.name,
+        "tag": tmpl.tag,
+        "description": tmpl.description,
+        "default_location": tmpl.default_location,
+        "color": tmpl.color,
+        "created_by_name": tmpl.created_by_name,
+        "created_at": tmpl.created_at.isoformat() if tmpl.created_at else None,
+        "megabase_count": 0,
+        "image_count": 0,
+    }
+
+
+@app.get("/api/gang-templates/{template_id}")
+async def get_gang_template_detail(
+    template_id: int,
+    user: dict = Depends(gang_templates_user),
+    db: AsyncSession = Depends(get_session),
+):
+    """Retrieve full details of a gang template and all its saved megabases."""
+    tmpl = await db.get(GangTemplate, template_id)
+    if not tmpl:
+        raise HTTPException(404, "Gang template not found")
+
+    megabases = (
+        await db.scalars(
+            select(GangMegabase)
+            .where(GangMegabase.template_id == template_id)
+            .order_by(GangMegabase.updated_at.desc())
+        )
+    ).all()
+
+    mb_ids = [m.id for m in megabases]
+    images_by_mb: dict[int, list[GangMegabaseImage]] = {m.id: [] for m in megabases}
+
+    if mb_ids:
+        imgs = (
+            await db.scalars(
+                select(GangMegabaseImage)
+                .where(GangMegabaseImage.megabase_id.in_(mb_ids))
+                .order_by(GangMegabaseImage.order_index.asc(), GangMegabaseImage.id.asc())
+            )
+        ).all()
+        for img in imgs:
+            images_by_mb.setdefault(img.megabase_id, []).append(img)
+
+    return {
+        "id": tmpl.id,
+        "name": tmpl.name,
+        "tag": tmpl.tag,
+        "description": tmpl.description,
+        "default_location": tmpl.default_location,
+        "color": tmpl.color,
+        "created_by_name": tmpl.created_by_name,
+        "created_at": tmpl.created_at.isoformat() if tmpl.created_at else None,
+        "updated_at": tmpl.updated_at.isoformat() if tmpl.updated_at else None,
+        "megabases": [
+            serialize_gang_megabase(mb, images_by_mb.get(mb.id, []))
+            for mb in megabases
+        ],
+    }
+
+
+@app.put("/api/gang-templates/{template_id}")
+async def update_gang_template(
+    template_id: int,
+    data: GangTemplateUpdate,
+    user: dict = Depends(gang_templates_user),
+    db: AsyncSession = Depends(get_session),
+):
+    """Update gang template metadata."""
+    tmpl = await db.get(GangTemplate, template_id)
+    if not tmpl:
+        raise HTTPException(404, "Gang template not found")
+
+    if data.name is not None:
+        tmpl.name = data.name.strip()
+    if data.tag is not None:
+        tmpl.tag = data.tag.strip() if data.tag.strip() else None
+    if data.description is not None:
+        tmpl.description = data.description.strip() if data.description.strip() else None
+    if data.default_location is not None:
+        tmpl.default_location = data.default_location.strip() if data.default_location.strip() else None
+    if data.color is not None:
+        tmpl.color = data.color
+
+    tmpl.updated_at = datetime.now(timezone.utc)
+    await db.commit()
+    await db.refresh(tmpl)
+    return {"ok": True, "id": tmpl.id, "name": tmpl.name}
+
+
+@app.delete("/api/gang-templates/{template_id}")
+async def delete_gang_template(
+    template_id: int,
+    user: dict = Depends(gang_templates_user),
+    db: AsyncSession = Depends(get_session),
+):
+    """Delete a gang template and all associated megabases and photos."""
+    tmpl = await db.get(GangTemplate, template_id)
+    if not tmpl:
+        raise HTTPException(404, "Gang template not found")
+
+    # Cascades will handle megabases and photos
+    await db.delete(tmpl)
+    await db.commit()
+    return {"ok": True}
+
+
+@app.post("/api/gang-templates/{template_id}/megabases")
+async def create_gang_megabase(
+    template_id: int,
+    data: GangMegabaseCreate,
+    user: dict = Depends(gang_templates_user),
+    db: AsyncSession = Depends(get_session),
+):
+    """Submit / add a megabase layout under a gang template."""
+    tmpl = await db.get(GangTemplate, template_id)
+    if not tmpl:
+        raise HTTPException(404, "Gang template not found")
+
+    now = datetime.now(timezone.utc)
+    mb = GangMegabase(
+        template_id=template_id,
+        title=data.title.strip(),
+        location=data.location.strip() if data.location else tmpl.default_location,
+        builder_name=data.builder_name.strip() if data.builder_name else None,
+        builder_steam_id=data.builder_steam_id.strip() if data.builder_steam_id else None,
+        notes=data.notes.strip() if data.notes else None,
+        tags=data.tags or [],
+        created_by_id=user["id"],
+        created_by_name=user.get("display_name") or str(user["id"]),
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(mb)
+    tmpl.updated_at = now
+    await db.commit()
+    await db.refresh(mb)
+    return serialize_gang_megabase(mb, [])
+
+
+@app.put("/api/gang-templates/{template_id}/megabases/{megabase_id}")
+async def update_gang_megabase(
+    template_id: int,
+    megabase_id: int,
+    data: GangMegabaseUpdate,
+    user: dict = Depends(gang_templates_user),
+    db: AsyncSession = Depends(get_session),
+):
+    """Update a megabase variant."""
+    mb = await db.get(GangMegabase, megabase_id)
+    if not mb or mb.template_id != template_id:
+        raise HTTPException(404, "Megabase not found")
+
+    if data.title is not None:
+        mb.title = data.title.strip()
+    if data.location is not None:
+        mb.location = data.location.strip() if data.location.strip() else None
+    if data.builder_name is not None:
+        mb.builder_name = data.builder_name.strip() if data.builder_name.strip() else None
+    if data.builder_steam_id is not None:
+        mb.builder_steam_id = data.builder_steam_id.strip() if data.builder_steam_id.strip() else None
+    if data.notes is not None:
+        mb.notes = data.notes.strip() if data.notes.strip() else None
+    if data.tags is not None:
+        mb.tags = data.tags
+
+    now = datetime.now(timezone.utc)
+    mb.updated_at = now
+    tmpl = await db.get(GangTemplate, template_id)
+    if tmpl:
+        tmpl.updated_at = now
+
+    await db.commit()
+    await db.refresh(mb)
+
+    imgs = (
+        await db.scalars(
+            select(GangMegabaseImage)
+            .where(GangMegabaseImage.megabase_id == megabase_id)
+            .order_by(GangMegabaseImage.order_index.asc())
+        )
+    ).all()
+    return serialize_gang_megabase(mb, list(imgs))
+
+
+@app.delete("/api/gang-templates/{template_id}/megabases/{megabase_id}")
+async def delete_gang_megabase(
+    template_id: int,
+    megabase_id: int,
+    user: dict = Depends(gang_templates_user),
+    db: AsyncSession = Depends(get_session),
+):
+    """Delete a megabase variant and its photos."""
+    mb = await db.get(GangMegabase, megabase_id)
+    if not mb or mb.template_id != template_id:
+        raise HTTPException(404, "Megabase not found")
+
+    await db.delete(mb)
+    await db.commit()
+    return {"ok": True}
+
+
+@app.post("/api/gang-templates/{template_id}/megabases/{megabase_id}/images")
+async def upload_gang_megabase_images(
+    template_id: int,
+    megabase_id: int,
+    files: list[UploadFile] = File(...),
+    captions: list[str] | None = None,
+    user: dict = Depends(gang_templates_user),
+    db: AsyncSession = Depends(get_session),
+):
+    """Upload photos (up to 12 max per megabase). Supports batch uploading."""
+    mb = await db.get(GangMegabase, megabase_id)
+    if not mb or mb.template_id != template_id:
+        raise HTTPException(404, "Megabase not found")
+
+    current_count = await db.scalar(
+        select(func.count(GangMegabaseImage.id)).where(GangMegabaseImage.megabase_id == megabase_id)
+    ) or 0
+
+    if current_count + len(files) > GANG_IMAGE_MAX_PER_MEGABASE:
+        available = max(0, GANG_IMAGE_MAX_PER_MEGABASE - current_count)
+        raise HTTPException(
+            400,
+            f"Maximum of {GANG_IMAGE_MAX_PER_MEGABASE} photos allowed per megabase catalog. Currently has {current_count}, can only add {available} more."
+        )
+
+    now = datetime.now(timezone.utc)
+    added_images = []
+    staff_name = user.get("display_name") or str(user["id"])
+
+    for idx, f in enumerate(files):
+        data = await f.read(GANG_IMAGE_MAX_BYTES + 1)
+        if len(data) > GANG_IMAGE_MAX_BYTES:
+            raise HTTPException(413, f"Photo '{f.filename}' exceeds 10 MB limit")
+
+        kind = f.content_type or "image/jpeg"
+        if kind not in GANG_IMAGE_ALLOWED_TYPES:
+            # Fallback check extension
+            ext = os.path.splitext(f.filename or "")[1].lower()
+            if ext in {".png"}:
+                kind = "image/png"
+            elif ext in {".jpg", ".jpeg"}:
+                kind = "image/jpeg"
+            elif ext in {".webp"}:
+                kind = "image/webp"
+            elif ext in {".gif"}:
+                kind = "image/gif"
+            else:
+                raise HTTPException(400, f"Unsupported file format for '{f.filename}'. Use PNG, JPEG, or WebP.")
+
+        clean_filename = re.sub(r"[^\w\.\-]", "_", f.filename or f"photo_{current_count + idx + 1}.jpg")[:120]
+        caption = captions[idx] if (captions and idx < len(captions)) else None
+
+        img = GangMegabaseImage(
+            megabase_id=megabase_id,
+            filename=clean_filename,
+            caption=caption,
+            order_index=current_count + idx,
+            image=data,
+            image_type=kind,
+            byte_size=len(data),
+            created_by_id=user["id"],
+            created_by_name=staff_name,
+            created_at=now,
+        )
+        db.add(img)
+        added_images.append(img)
+
+    mb.updated_at = now
+    tmpl = await db.get(GangTemplate, template_id)
+    if tmpl:
+        tmpl.updated_at = now
+
+    await db.commit()
+    for img in added_images:
+        await db.refresh(img)
+
+    return [serialize_gang_image(img) for img in added_images]
+
+
+@app.get("/api/gang-templates/images/{image_id}")
+async def get_gang_megabase_image(
+    image_id: int,
+    user: dict = Depends(gang_templates_user),
+    db: AsyncSession = Depends(get_session),
+):
+    """Retrieve raw image bytes for display or clipboard copying."""
+    img = await db.scalar(
+        select(GangMegabaseImage)
+        .where(GangMegabaseImage.id == image_id)
+        .options(undefer(GangMegabaseImage.image))
+    )
+    if not img or not img.image:
+        raise HTTPException(404, "Image not found")
+
+    return Response(
+        img.image,
+        media_type=img.image_type,
+        headers={
+            "Cache-Control": "private, max-age=86400",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'",
+        },
+    )
+
+
+@app.put("/api/gang-templates/images/{image_id}")
+async def update_gang_megabase_image(
+    image_id: int,
+    data: GangImageUpdate,
+    user: dict = Depends(gang_templates_user),
+    db: AsyncSession = Depends(get_session),
+):
+    """Update caption or order of an image."""
+    img = await db.get(GangMegabaseImage, image_id)
+    if not img:
+        raise HTTPException(404, "Image not found")
+
+    if data.caption is not None:
+        img.caption = data.caption.strip() if data.caption.strip() else None
+    if data.order_index is not None:
+        img.order_index = data.order_index
+
+    await db.commit()
+    await db.refresh(img)
+    return serialize_gang_image(img)
+
+
+@app.delete("/api/gang-templates/images/{image_id}")
+async def delete_gang_megabase_image(
+    image_id: int,
+    user: dict = Depends(gang_templates_user),
+    db: AsyncSession = Depends(get_session),
+):
+    """Delete a single photo from a megabase catalog."""
+    img = await db.get(GangMegabaseImage, image_id)
+    if not img:
+        raise HTTPException(404, "Image not found")
+
+    await db.delete(img)
+    await db.commit()
+    return {"ok": True}
+
+
+@app.get("/api/gang-templates/{template_id}/megabases/{megabase_id}/zip")
+async def download_gang_megabase_zip(
+    template_id: int,
+    megabase_id: int,
+    user: dict = Depends(gang_templates_user),
+    db: AsyncSession = Depends(get_session),
+):
+    """Download all photos for a megabase as a single clean ZIP archive."""
+    mb = await db.get(GangMegabase, megabase_id)
+    if not mb or mb.template_id != template_id:
+        raise HTTPException(404, "Megabase not found")
+
+    tmpl = await db.get(GangTemplate, template_id)
+    gang_prefix = re.sub(r"[^\w\-]", "_", tmpl.name if tmpl else "Gang")
+    mb_title = re.sub(r"[^\w\-]", "_", mb.title)
+
+    imgs = (
+        await db.scalars(
+            select(GangMegabaseImage)
+            .where(GangMegabaseImage.megabase_id == megabase_id)
+            .options(undefer(GangMegabaseImage.image))
+            .order_by(GangMegabaseImage.order_index.asc(), GangMegabaseImage.id.asc())
+        )
+    ).all()
+
+    if not imgs:
+        raise HTTPException(400, "No photos found to download")
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for i, img in enumerate(imgs, 1):
+            ext = os.path.splitext(img.filename)[1] or ".jpg"
+            clean_cap = re.sub(r"[^\w\-]", "_", img.caption or f"photo_{i}")[:30]
+            archive_name = f"{i:02d}_{clean_cap}{ext}"
+            zf.writestr(archive_name, img.image)
+
+    buf.seek(0)
+    zip_bytes = buf.getvalue()
+    zip_filename = f"{gang_prefix}_{mb_title}_photos.zip"
+
+    return Response(
+        zip_bytes,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="{zip_filename}"',
+            "Content-Length": str(len(zip_bytes)),
+        },
+    )
+
+
+@app.get("/api/gang-templates/backup/export")
+async def export_gang_templates_backup(
+    user: dict = Depends(gang_templates_user),
+    db: AsyncSession = Depends(get_session),
+):
+    """Export complete backup archive of all gang templates, megabases, and raw photos."""
+    templates = (await db.scalars(select(GangTemplate).order_by(GangTemplate.id.asc()))).all()
+    megabases = (await db.scalars(select(GangMegabase).order_by(GangMegabase.id.asc()))).all()
+    imgs = (
+        await db.scalars(
+            select(GangMegabaseImage)
+            .options(undefer(GangMegabaseImage.image))
+            .order_by(GangMegabaseImage.id.asc())
+        )
+    ).all()
+
+    manifest = {
+        "version": "1.0",
+        "exported_at": datetime.now(timezone.utc).isoformat(),
+        "exported_by": user.get("display_name") or str(user["id"]),
+        "templates": [
+            {
+                "id": t.id,
+                "name": t.name,
+                "tag": t.tag,
+                "description": t.description,
+                "default_location": t.default_location,
+                "color": t.color,
+                "created_by_id": t.created_by_id,
+                "created_by_name": t.created_by_name,
+                "created_at": t.created_at.isoformat() if t.created_at else None,
+                "updated_at": t.updated_at.isoformat() if t.updated_at else None,
+            }
+            for t in templates
+        ],
+        "megabases": [
+            {
+                "id": m.id,
+                "template_id": m.template_id,
+                "title": m.title,
+                "location": m.location,
+                "builder_name": m.builder_name,
+                "builder_steam_id": m.builder_steam_id,
+                "notes": m.notes,
+                "tags": list(m.tags or []),
+                "created_by_id": m.created_by_id,
+                "created_by_name": m.created_by_name,
+                "created_at": m.created_at.isoformat() if m.created_at else None,
+                "updated_at": m.updated_at.isoformat() if m.updated_at else None,
+            }
+            for m in megabases
+        ],
+        "images": [
+            {
+                "id": img.id,
+                "megabase_id": img.megabase_id,
+                "filename": img.filename,
+                "caption": img.caption,
+                "order_index": img.order_index,
+                "image_type": img.image_type,
+                "byte_size": img.byte_size,
+                "archive_path": f"photos/{img.id}_{img.filename}",
+            }
+            for img in imgs
+        ],
+    }
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("manifest.json", json.dumps(manifest, indent=2))
+        for img in imgs:
+            if img.image:
+                zf.writestr(f"photos/{img.id}_{img.filename}", img.image)
+
+    buf.seek(0)
+    zip_bytes = buf.getvalue()
+    date_str = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    backup_filename = f"gang_megabase_templates_backup_{date_str}.zip"
+
+    return Response(
+        zip_bytes,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="{backup_filename}"',
+            "Content-Length": str(len(zip_bytes)),
+        },
+    )
+
+
+@app.post("/api/gang-templates/backup/import")
+async def import_gang_templates_backup(
+    file: UploadFile = File(...),
+    user: dict = Depends(gang_templates_user),
+    db: AsyncSession = Depends(get_session),
+):
+    """Restore gang templates, megabases, and photos from a backup archive."""
+    if not user.get("is_owner"):
+        raise HTTPException(403, "Only the owner (TTVRecod) can restore backups")
+
+    content = await file.read()
+    if not content:
+        raise HTTPException(400, "Empty backup file")
+
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(content))
+    except Exception as e:
+        raise HTTPException(400, f"Invalid ZIP archive: {e}")
+
+    if "manifest.json" not in zf.namelist():
+        raise HTTPException(400, "Corrupt backup: missing manifest.json")
+
+    try:
+        manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+    except Exception as e:
+        raise HTTPException(400, f"Failed to parse manifest.json: {e}")
+
+    now = datetime.now(timezone.utc)
+    staff_name = user.get("display_name") or str(user["id"])
+
+    # Mapping from old IDs to newly created DB IDs
+    template_id_map: dict[int, int] = {}
+    megabase_id_map: dict[int, int] = {}
+
+    # 1. Restore templates
+    for t_data in manifest.get("templates", []):
+        old_id = t_data["id"]
+        # Check if identical name exists
+        existing = await db.scalar(select(GangTemplate).where(GangTemplate.name == t_data["name"]))
+        if existing:
+            template_id_map[old_id] = existing.id
+        else:
+            tmpl = GangTemplate(
+                name=t_data["name"],
+                tag=t_data.get("tag"),
+                description=t_data.get("description"),
+                default_location=t_data.get("default_location"),
+                color=t_data.get("color") or "ember",
+                created_by_id=user["id"],
+                created_by_name=staff_name,
+                created_at=now,
+                updated_at=now,
+            )
+            db.add(tmpl)
+            await db.flush()
+            template_id_map[old_id] = tmpl.id
+
+    # 2. Restore megabases
+    for m_data in manifest.get("megabases", []):
+        old_id = m_data["id"]
+        old_tid = m_data["template_id"]
+        new_tid = template_id_map.get(old_tid)
+        if not new_tid:
+            continue
+
+        mb = GangMegabase(
+            template_id=new_tid,
+            title=m_data["title"],
+            location=m_data.get("location"),
+            builder_name=m_data.get("builder_name"),
+            builder_steam_id=m_data.get("builder_steam_id"),
+            notes=m_data.get("notes"),
+            tags=m_data.get("tags") or [],
+            created_by_id=user["id"],
+            created_by_name=staff_name,
+            created_at=now,
+            updated_at=now,
+        )
+        db.add(mb)
+        await db.flush()
+        megabase_id_map[old_id] = mb.id
+
+    # 3. Restore photos
+    restored_photos_count = 0
+    for img_data in manifest.get("images", []):
+        old_mb_id = img_data["megabase_id"]
+        new_mb_id = megabase_id_map.get(old_mb_id)
+        if not new_mb_id:
+            continue
+
+        archive_path = img_data.get("archive_path")
+        if archive_path and archive_path in zf.namelist():
+            img_bytes = zf.read(archive_path)
+            img = GangMegabaseImage(
+                megabase_id=new_mb_id,
+                filename=img_data["filename"],
+                caption=img_data.get("caption"),
+                order_index=img_data.get("order_index", 0),
+                image=img_bytes,
+                image_type=img_data.get("image_type", "image/jpeg"),
+                byte_size=len(img_bytes),
+                created_by_id=user["id"],
+                created_by_name=staff_name,
+                created_at=now,
+            )
+            db.add(img)
+            restored_photos_count += 1
+
+    await db.commit()
+
+    return {
+        "ok": True,
+        "restored_templates": len(template_id_map),
+        "restored_megabases": len(megabase_id_map),
+        "restored_photos": restored_photos_count,
+    }
+
 
 
 

@@ -460,4 +460,53 @@ class ConsoleImportLog(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
 
 
+class GangTemplate(Base):
+    """Template for gang base designs and catalog presets across map restarts."""
+    __tablename__ = "gang_templates"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), index=True)
+    tag: Mapped[str | None] = mapped_column(String(60), index=True)
+    description: Mapped[str | None] = mapped_column(Text)
+    default_location: Mapped[str | None] = mapped_column(String(120))
+    color: Mapped[str] = mapped_column(String(30), default="ember", server_default="ember")
+    created_by_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    created_by_name: Mapped[str] = mapped_column(String(120))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class GangMegabase(Base):
+    """A specific megabase build variant / layout under a gang template."""
+    __tablename__ = "gang_megabases"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    template_id: Mapped[int] = mapped_column(Integer, ForeignKey("gang_templates.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(120))
+    location: Mapped[str | None] = mapped_column(String(120))
+    builder_name: Mapped[str | None] = mapped_column(String(120))
+    builder_steam_id: Mapped[str | None] = mapped_column(String(17), index=True)
+    notes: Mapped[str | None] = mapped_column(Text)
+    tags: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
+    created_by_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    created_by_name: Mapped[str] = mapped_column(String(120))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class GangMegabaseImage(Base):
+    """Photo (up to 12 max per megabase) attached to a gang megabase preset."""
+    __tablename__ = "gang_megabase_images"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    megabase_id: Mapped[int] = mapped_column(Integer, ForeignKey("gang_megabases.id", ondelete="CASCADE"), index=True)
+    filename: Mapped[str] = mapped_column(String(255))
+    caption: Mapped[str | None] = mapped_column(String(200))
+    order_index: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    image: Mapped[bytes] = deferred(mapped_column(LargeBinary))
+    image_type: Mapped[str] = mapped_column(String(32))
+    byte_size: Mapped[int] = mapped_column(Integer)
+    created_by_id: Mapped[int] = mapped_column(BigInteger)
+    created_by_name: Mapped[str] = mapped_column(String(120))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+
+
+
 

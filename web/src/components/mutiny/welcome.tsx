@@ -3,7 +3,7 @@ import {
   Avatar, Badge, Box, Button, CopyButton, Container, Group, Loader, Paper, SimpleGrid, Stack, Text, TextInput, ThemeIcon, Title,
 } from '@mantine/core';
 import {
-  LuAward, LuCalculator, LuCheck, LuChevronRight, LuClipboardCheck, LuCopy, LuDatabase, LuGamepad2,
+  LuAward, LuBuilding2, LuCalculator, LuCheck, LuChevronRight, LuClipboardCheck, LuCopy, LuDatabase, LuGamepad2,
   LuMinus, LuPlus, LuRotateCcw, LuScrollText, LuShieldCheck, LuTerminal,
 } from 'react-icons/lu';
 import { api } from '../../lib/api';
@@ -444,6 +444,33 @@ export function WelcomeTab({ me, onNavigate }: { me: MutinyMe; onNavigate: (slug
               fullWidth
             >
               Open Checklists
+            </Button>
+          </Paper>
+
+          <Paper
+            p="xl"
+            className="welcome-2"
+          >
+            <Box>
+              <ThemeIcon color="ember" variant="light" size={46} radius="lg" mb="md">
+                <LuBuilding2 size={22} />
+              </ThemeIcon>
+              <Text fw={700} size="lg" c="white" mb={6}>
+                Gang Megabase Templates
+              </Text>
+              <Text size="sm" c="dimmed">
+                Saved gang base catalogs, up to 12 pictures max, 1-click clipboard image copy, and zip exporter for fast Mutiny logging across restarts.
+              </Text>
+            </Box>
+            <Button
+              mt="lg"
+              radius="xl"
+              variant="default"
+              rightSection={<LuChevronRight size={16} />}
+              onClick={() => onNavigate('megabase-templates')}
+              fullWidth
+            >
+              Open Gang Templates
             </Button>
           </Paper>
 

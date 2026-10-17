@@ -28,6 +28,7 @@ import { TicketSettingsPage } from './ticket-settings';
 import { TicketTranscriptsPage } from './ticket-transcripts';
 import { BaseChecklistsPage } from './base-checklists';
 import { PlayerDbPage } from './player-db';
+import { GangMegabaseTemplatesPage } from './gang-megabase-templates';
 
 /** Same rule as the backend's `require()`: admin implies everything, loa.manage implies loa.read. */
 export const hasPermission = (permissions: string[] | undefined, permission: string) =>
@@ -139,6 +140,7 @@ export function CommandCenter({ path }: { path: string }) {
   else if (page === 'Base Info') content = <BaseInfoPage canEdit={can('admin')} />;
   else if (page === 'Base Checklists') content = <BaseChecklistsPage me={me} canAdmin={can('admin')} />;
   else if (page === 'Player Database') content = <PlayerDbPage me={me} canAdmin={can('admin')} initialPlayerId={param} />;
+  else if (page === 'Gang Megabase Templates') content = <GangMegabaseTemplatesPage me={me} />;
   else if (page === 'Giveaway') content = <GiveawayPage wheelId={param} />;
   else if (page === 'Announcements') content = <AnnouncementsPage members={data.members || []} ranks={data.ranks || []} />;
   else if (page === 'Game Alerts') content = <GameAlertsPage canReset={can('admin')} />;

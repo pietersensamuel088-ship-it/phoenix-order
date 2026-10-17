@@ -298,6 +298,7 @@ export function PlayerDbPage({
     }>;
   } | null>(null);
   const [accessLoading, setAccessLoading] = useState(false);
+  const [savingAccess, setSavingAccess] = useState(false);
   const [newStaffInput, setNewStaffInput] = useState('');
   const [newStaffType, setNewStaffType] = useState<'discord' | 'steam'>('discord');
   const [selectedCandidate, setSelectedCandidate] = useState<string | null>(null);
@@ -1423,7 +1424,7 @@ export function PlayerDbPage({
                             {player.last_session_status}
                           </Badge>
                           {player.last_job && (
-                            <Badge size="xs" color="cyan" variant="light" truncate>
+                            <Badge size="xs" color="cyan" variant="light" style={{ maxWidth: 180 }}>
                               {player.last_job}
                             </Badge>
                           )}

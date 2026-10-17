@@ -369,7 +369,7 @@ function ChecklistRow({
       </Group>
 
       {/* Expandable description */}
-      <Collapse in={expanded}>
+      <Collapse expanded={expanded}>
         <Box pt={6} pb={2} px={2}>
           <Text fz="xs" c="dimmed" style={{ lineHeight: 1.4 }}>
             {item.description}

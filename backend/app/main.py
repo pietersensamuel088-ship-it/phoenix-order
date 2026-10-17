@@ -384,6 +384,7 @@ async def auth_session(request: Request, response: Response, db: AsyncSession = 
         or (member.username and member.username.lower() in {n.lower() for n in OWNER_DISCORD_NAMES})
         or (member.display_name and member.display_name.lower() in {n.lower() for n in OWNER_DISCORD_NAMES})
     )
+    is_mutiny_staff = bool("admin" in all_perms or "mutiny.staff" in all_perms or has_mutiny_role)
     return {
         "logged_in": True,
         "is_staff": bool(highest and highest.staff_access) or is_owner,
@@ -2285,6 +2286,8 @@ async def mutiny_staff_user(request: Request, db: AsyncSession = Depends(get_ses
         if r.permissions: all_perms.update(r.permissions)
     mutiny_setting = await setting_value(db, "mutiny_staff")
     mutiny_role_ids = {int(x) for x in mutiny_setting.get("role_ids", []) if str(x).isdigit()} | set(MUTINY_STAFF_ROLES.keys())
+    member_roles_set = {int(x) for x in (member.discord_roles or []) if str(x).isdigit()}
+    has_mutiny_role = bool(mutiny_role_ids & member_roles_set)
     is_owner = user["id"] in OWNER_DISCORD_IDS or (member.username and member.username.lower() in {n.lower() for n in OWNER_DISCORD_NAMES})
     if is_owner:
         all_perms.add("admin")

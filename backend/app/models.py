@@ -331,3 +331,40 @@ class DiscordTicket(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
+
+class BaseCheck(Base):
+    """Staff inspection of a player base or megabase against official server rules."""
+    __tablename__ = "base_checks"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    base_type: Mapped[str] = mapped_column(String(20), index=True)  # 'normal' | 'megabase'
+    owner_name: Mapped[str | None] = mapped_column(String(120))
+    steam_id64: Mapped[str | None] = mapped_column(String(17), index=True)
+    reset_period: Mapped[str | None] = mapped_column(String(50), index=True)
+    status: Mapped[str] = mapped_column(String(20), default="in_progress", server_default="in_progress", index=True)
+    # status: 'in_progress' | 'issues_found' | 'awaiting_recheck' | 'passed'
+    notes: Mapped[str | None] = mapped_column(Text)
+    items: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
+    recheck_history: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
+    created_by_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    created_by_name: Mapped[str] = mapped_column(String(120))
+    last_checked_by_id: Mapped[int | None] = mapped_column(BigInteger)
+    last_checked_by_name: Mapped[str | None] = mapped_column(String(120))
+    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class BaseCheckImage(Base):
+    """Screenshot attached to a base check."""
+    __tablename__ = "base_check_images"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    check_id: Mapped[int] = mapped_column(Integer, ForeignKey("base_checks.id", ondelete="CASCADE"), index=True)
+    filename: Mapped[str] = mapped_column(String(255))
+    image: Mapped[bytes] = deferred(mapped_column(LargeBinary))
+    image_type: Mapped[str] = mapped_column(String(32))
+    byte_size: Mapped[int] = mapped_column(Integer)
+    created_by_id: Mapped[int] = mapped_column(BigInteger)
+    created_by_name: Mapped[str] = mapped_column(String(120))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+
+

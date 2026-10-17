@@ -25,6 +25,7 @@ from sqlalchemy import delete, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import undefer
+from sqlalchemy.orm.attributes import flag_modified
 from .config import settings
 from .db import get_session
 from .permissions import granted_by_discord
@@ -41,7 +42,17 @@ from .discord_tickets import (
     serialize_ticket_summary,
     validate_ticket_settings,
 )
-from .models import ActionStatus, Announcement, AuditLog, Blacklist, CustomMeeting, DiscordRole, DiscordTicket, EventLog, GameAlert, Loa, ManagedAction, Member, PayoutRound, PayoutWithdrawal, PayoutPayment, Rank, MeetingForm, Setting, TempPartyGrant, Ticket, Wheel
+from .models import ActionStatus, Announcement, AuditLog, BaseCheck, BaseCheckImage, Blacklist, CustomMeeting, DiscordRole, DiscordTicket, EventLog, GameAlert, Loa, ManagedAction, Member, PayoutRound, PayoutWithdrawal, PayoutPayment, Rank, MeetingForm, Setting, TempPartyGrant, Ticket, Wheel
+from .base_checklist_rules import (
+    NORMAL_BASE_RULES,
+    MEGABASE_RULES,
+    VALID_BASE_TYPES,
+    VALID_STATUSES,
+    compute_derived_status,
+    generate_initial_items,
+    get_rules_for_type,
+    summarize_items,
+)
 
 cfg = settings(); serializer = URLSafeTimedSerializer(cfg.session_secret, salt="phoenix-session")
 SESSION_MAX_AGE = 60 * 60 * 24 * 365  # 365 days (sliding persistent login)
@@ -2746,6 +2757,552 @@ async def get_discord_ticket_transcript_detail(
         "total_pages": total_msg_pages,
     }
     return detail
+
+
+# =============================================================================
+# BASE CHECKLISTS SYSTEM
+# =============================================================================
+
+BASE_CHECK_IMAGE_MAX_BYTES = 5 * 1024 * 1024  # 5 MB
+
+
+class BaseCheckItemUpdate(BaseModel):
+    id: str
+    status: Literal["compliant", "issue", "pending"]
+    note: str | None = Field(default=None, max_length=1000)
+    needs_fixing: bool | None = None
+
+
+class BaseCheckCreate(BaseModel):
+    base_type: Literal["normal", "megabase"]
+    owner_name: str | None = Field(default=None, max_length=120)
+    steam_id64: str | None = Field(default=None, pattern=r"^\d{17}$")
+    reset_period: str | None = Field(default=None, max_length=50)
+    notes: str | None = Field(default=None, max_length=5000)
+
+
+class BaseCheckUpdate(BaseModel):
+    owner_name: str | None = Field(default=None, max_length=120)
+    steam_id64: str | None = Field(default=None, pattern=r"^\d{17}$")
+    reset_period: str | None = Field(default=None, max_length=50)
+    notes: str | None = Field(default=None, max_length=5000)
+    status: Literal["in_progress", "issues_found", "awaiting_recheck", "passed"] | None = None
+    items: list[BaseCheckItemUpdate] | None = None
+
+
+class BaseCheckRecheck(BaseModel):
+    notes: str | None = Field(default=None, max_length=2000)
+    status: Literal["in_progress", "issues_found", "awaiting_recheck", "passed"] | None = None
+    items: list[BaseCheckItemUpdate] | None = None
+
+
+def serialize_base_check_summary(row: BaseCheck, image_count: int = 0) -> dict[str, Any]:
+    items = list(row.items or [])
+    summary = summarize_items(items)
+    return {
+        "id": row.id,
+        "base_type": row.base_type,
+        "owner_name": row.owner_name,
+        "steam_id64": row.steam_id64,
+        "reset_period": row.reset_period,
+        "status": row.status,
+        "notes": row.notes,
+        "total_items": summary["total"],
+        "compliant_count": summary["compliant"],
+        "issues_count": summary["issues_count"],
+        "pending_count": summary["pending_count"],
+        "outstanding_issues": summary["outstanding_issues"],
+        "image_count": image_count,
+        "created_by_id": row.created_by_id,
+        "created_by_name": row.created_by_name,
+        "last_checked_by_id": row.last_checked_by_id,
+        "last_checked_by_name": row.last_checked_by_name,
+        "last_checked_at": row.last_checked_at.isoformat() if row.last_checked_at else None,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+    }
+
+
+def serialize_base_check_detail(row: BaseCheck, images: list[BaseCheckImage]) -> dict[str, Any]:
+    summary = serialize_base_check_summary(row, len(images))
+    summary["items"] = list(row.items or [])
+    summary["recheck_history"] = list(row.recheck_history or [])
+    summary["images"] = [
+        {
+            "id": img.id,
+            "filename": img.filename,
+            "image_type": img.image_type,
+            "byte_size": img.byte_size,
+            "created_by_id": img.created_by_id,
+            "created_by_name": img.created_by_name,
+            "created_at": img.created_at.isoformat() if img.created_at else None,
+        }
+        for img in images
+    ]
+    return summary
+
+
+@app.get("/api/base-checks/rules")
+async def get_base_checklist_rules(user: dict = Depends(require("members.read"))):
+    """Retrieve official rule templates for Normal Base and Megabase."""
+    return {
+        "normal": NORMAL_BASE_RULES,
+        "megabase": MEGABASE_RULES,
+    }
+
+
+@app.get("/api/base-checks")
+async def list_base_checks(
+    search: str | None = None,
+    status: str | None = None,
+    base_type: str | None = None,
+    reset_period: str | None = None,
+    page: int = 1,
+    page_size: int = 50,
+    user: dict = Depends(require("members.read")),
+    db: AsyncSession = Depends(get_session),
+):
+    query = select(BaseCheck)
+    if status and status.strip() and status != "all":
+        query = query.where(BaseCheck.status == status.strip())
+    if base_type and base_type.strip() and base_type != "all":
+        query = query.where(BaseCheck.base_type == base_type.strip())
+    if reset_period and reset_period.strip() and reset_period != "all":
+        query = query.where(BaseCheck.reset_period == reset_period.strip())
+    if search and search.strip():
+        term = f"%{search.strip().lower()}%"
+        query = query.where(
+            or_(
+                func.lower(func.coalesce(BaseCheck.owner_name, "")).like(term),
+                func.lower(func.coalesce(BaseCheck.steam_id64, "")).like(term),
+                func.lower(BaseCheck.created_by_name).like(term),
+                func.lower(func.coalesce(BaseCheck.notes, "")).like(term),
+            )
+        )
+
+    all_rows = (await db.scalars(select(BaseCheck))).all()
+    stats = {
+        "total": len(all_rows),
+        "in_progress": sum(1 for r in all_rows if r.status == "in_progress"),
+        "issues_found": sum(1 for r in all_rows if r.status == "issues_found"),
+        "awaiting_recheck": sum(1 for r in all_rows if r.status == "awaiting_recheck"),
+        "passed": sum(1 for r in all_rows if r.status == "passed"),
+    }
+
+    matching = (await db.scalars(query.order_by(BaseCheck.created_at.desc()))).all()
+    total_matching = len(matching)
+    page = max(1, page)
+    page_size = max(1, min(200, page_size))
+    start = (page - 1) * page_size
+    sliced = matching[start : start + page_size]
+
+    # Pre-fetch image counts
+    check_ids = [r.id for r in sliced]
+    image_counts: dict[int, int] = {}
+    if check_ids:
+        counts = (
+            await db.execute(
+                select(BaseCheckImage.check_id, func.count(BaseCheckImage.id))
+                .where(BaseCheckImage.check_id.in_(check_ids))
+                .group_by(BaseCheckImage.check_id)
+            )
+        ).all()
+        for cid, count in counts:
+            image_counts[cid] = count
+
+    return {
+        "checks": [serialize_base_check_summary(r, image_counts.get(r.id, 0)) for r in sliced],
+        "stats": stats,
+        "total": total_matching,
+        "page": page,
+        "page_size": page_size,
+    }
+
+
+@app.post("/api/base-checks")
+async def create_base_check(
+    data: BaseCheckCreate,
+    user: dict = Depends(require("members.read")),
+    db: AsyncSession = Depends(get_session),
+):
+    member = await db.get(Member, user["id"])
+    creator_name = member.display_name if member else (user.get("username") or str(user["id"]))
+    initial_items = generate_initial_items(data.base_type)
+    now = datetime.now(timezone.utc)
+
+    check = BaseCheck(
+        base_type=data.base_type,
+        owner_name=data.owner_name.strip() if data.owner_name and data.owner_name.strip() else None,
+        steam_id64=data.steam_id64.strip() if data.steam_id64 and data.steam_id64.strip() else None,
+        reset_period=data.reset_period.strip() if data.reset_period and data.reset_period.strip() else None,
+        status="in_progress",
+        notes=data.notes.strip() if data.notes and data.notes.strip() else None,
+        items=initial_items,
+        recheck_history=[
+            {
+                "timestamp": now.isoformat(),
+                "action": "created",
+                "staff_id": user["id"],
+                "staff_name": creator_name,
+                "notes": data.notes.strip() if data.notes and data.notes.strip() else "Base check created",
+            }
+        ],
+        created_by_id=user["id"],
+        created_by_name=creator_name,
+        last_checked_by_id=user["id"],
+        last_checked_by_name=creator_name,
+        last_checked_at=now,
+    )
+    db.add(check)
+    await db.commit()
+    await db.refresh(check)
+    return serialize_base_check_detail(check, [])
+
+
+@app.get("/api/base-checks/{check_id}")
+async def get_base_check(
+    check_id: int,
+    user: dict = Depends(require("members.read")),
+    db: AsyncSession = Depends(get_session),
+):
+    check = await db.get(BaseCheck, check_id)
+    if not check:
+        raise HTTPException(404, "Base check not found")
+    images = (
+        await db.scalars(
+            select(BaseCheckImage)
+            .where(BaseCheckImage.check_id == check_id)
+            .order_by(BaseCheckImage.created_at.asc())
+        )
+    ).all()
+    return serialize_base_check_detail(check, list(images))
+
+
+@app.put("/api/base-checks/{check_id}")
+async def update_base_check(
+    check_id: int,
+    data: BaseCheckUpdate,
+    user: dict = Depends(require("members.read")),
+    db: AsyncSession = Depends(get_session),
+):
+    check = await db.get(BaseCheck, check_id)
+    if not check:
+        raise HTTPException(404, "Base check not found")
+
+    member = await db.get(Member, user["id"])
+    staff_name = member.display_name if member else (user.get("username") or str(user["id"]))
+    now = datetime.now(timezone.utc)
+    old_status = check.status
+
+    if data.owner_name is not None:
+        check.owner_name = data.owner_name.strip() or None
+    if data.steam_id64 is not None:
+        check.steam_id64 = data.steam_id64.strip() or None
+    if data.reset_period is not None:
+        check.reset_period = data.reset_period.strip() or None
+    if data.notes is not None:
+        check.notes = data.notes.strip() or None
+
+    items = list(check.items or [])
+    if data.items is not None:
+        updates_by_id = {it.id: it for it in data.items}
+        new_items = []
+        for item in items:
+            iid = item.get("id")
+            item_copy = dict(item)
+            if iid in updates_by_id:
+                u = updates_by_id[iid]
+                old_item_status = item.get("status")
+                item_copy["status"] = u.status
+                item_copy["note"] = (u.note or "").strip()
+                item_copy["needs_fixing"] = True if u.status == "issue" else (False if u.status == "compliant" else bool(u.needs_fixing))
+                if u.status == "compliant" and old_item_status != "compliant":
+                    item_copy["verified_at"] = now.isoformat()
+                    item_copy["verified_by"] = staff_name
+                elif u.status == "issue":
+                    item_copy["verified_at"] = now.isoformat()
+                    item_copy["verified_by"] = staff_name
+                elif u.status == "pending":
+                    item_copy["verified_at"] = None
+                    item_copy["verified_by"] = None
+            new_items.append(item_copy)
+        check.items = new_items
+        flag_modified(check, "items")
+
+    summary = summarize_items(check.items)
+
+    target_status = data.status
+    if target_status == "passed":
+        if summary["issues_count"] > 0:
+            raise HTTPException(400, "A base cannot be marked as Passed while rule issues remain unresolved.")
+        if summary["compliant"] < summary["total"]:
+            raise HTTPException(400, "A base cannot be marked as Passed while required rule items remain unverified.")
+        check.status = "passed"
+    elif target_status in ("in_progress", "issues_found", "awaiting_recheck"):
+        check.status = target_status
+    else:
+        check.status = compute_derived_status(check.items, check.status)
+
+    check.last_checked_by_id = user["id"]
+    check.last_checked_by_name = staff_name
+    check.last_checked_at = now
+
+    check.recheck_history = [
+        *(check.recheck_history or []),
+        {
+            "timestamp": now.isoformat(),
+            "action": "updated",
+            "staff_id": user["id"],
+            "staff_name": staff_name,
+            "status_before": old_status,
+            "status_after": check.status,
+            "notes": "Checklist updated",
+            "summary": summary,
+        },
+    ]
+    flag_modified(check, "recheck_history")
+
+    await db.commit()
+    await db.refresh(check)
+    images = (
+        await db.scalars(
+            select(BaseCheckImage)
+            .where(BaseCheckImage.check_id == check_id)
+            .order_by(BaseCheckImage.created_at.asc())
+        )
+    ).all()
+    return serialize_base_check_detail(check, list(images))
+
+
+@app.post("/api/base-checks/{check_id}/recheck")
+async def record_base_recheck(
+    check_id: int,
+    data: BaseCheckRecheck,
+    user: dict = Depends(require("members.read")),
+    db: AsyncSession = Depends(get_session),
+):
+    check = await db.get(BaseCheck, check_id)
+    if not check:
+        raise HTTPException(404, "Base check not found")
+
+    member = await db.get(Member, user["id"])
+    staff_name = member.display_name if member else (user.get("username") or str(user["id"]))
+    now = datetime.now(timezone.utc)
+    old_status = check.status
+
+    items = list(check.items or [])
+    if data.items is not None:
+        updates_by_id = {it.id: it for it in data.items}
+        new_items = []
+        for item in items:
+            iid = item.get("id")
+            item_copy = dict(item)
+            if iid in updates_by_id:
+                u = updates_by_id[iid]
+                old_item_status = item.get("status")
+                item_copy["status"] = u.status
+                item_copy["note"] = (u.note or "").strip()
+                item_copy["needs_fixing"] = True if u.status == "issue" else (False if u.status == "compliant" else bool(u.needs_fixing))
+                if u.status == "compliant" and old_item_status != "compliant":
+                    item_copy["verified_at"] = now.isoformat()
+                    item_copy["verified_by"] = staff_name
+                elif u.status == "issue":
+                    item_copy["verified_at"] = now.isoformat()
+                    item_copy["verified_by"] = staff_name
+                elif u.status == "pending":
+                    item_copy["verified_at"] = None
+                    item_copy["verified_by"] = None
+            new_items.append(item_copy)
+        check.items = new_items
+        flag_modified(check, "items")
+
+    summary = summarize_items(check.items)
+
+    target_status = data.status
+    if target_status == "passed":
+        if summary["issues_count"] > 0:
+            raise HTTPException(400, "A base cannot be marked as Passed while rule issues remain unresolved.")
+        if summary["compliant"] < summary["total"]:
+            raise HTTPException(400, "A base cannot be marked as Passed while required rule items remain unverified.")
+        check.status = "passed"
+    elif target_status in ("in_progress", "issues_found", "awaiting_recheck"):
+        check.status = target_status
+    else:
+        check.status = compute_derived_status(check.items, check.status)
+
+    check.last_checked_by_id = user["id"]
+    check.last_checked_by_name = staff_name
+    check.last_checked_at = now
+
+    recheck_note = (data.notes or "").strip() or "Recheck performed"
+    check.recheck_history = [
+        *(check.recheck_history or []),
+        {
+            "timestamp": now.isoformat(),
+            "action": "recheck",
+            "staff_id": user["id"],
+            "staff_name": staff_name,
+            "status_before": old_status,
+            "status_after": check.status,
+            "notes": recheck_note,
+            "summary": summary,
+        },
+    ]
+    flag_modified(check, "recheck_history")
+
+    await db.commit()
+    await db.refresh(check)
+    images = (
+        await db.scalars(
+            select(BaseCheckImage)
+            .where(BaseCheckImage.check_id == check_id)
+            .order_by(BaseCheckImage.created_at.asc())
+        )
+    ).all()
+    return serialize_base_check_detail(check, list(images))
+
+
+@app.post("/api/base-checks/{check_id}/images")
+async def upload_base_check_image(
+    check_id: int,
+    file: UploadFile = File(...),
+    user: dict = Depends(require("members.read")),
+    db: AsyncSession = Depends(get_session),
+):
+    check = await db.get(BaseCheck, check_id)
+    if not check:
+        raise HTTPException(404, "Base check not found")
+
+    data = await file.read(BASE_CHECK_IMAGE_MAX_BYTES + 1)
+    if len(data) > BASE_CHECK_IMAGE_MAX_BYTES:
+        raise HTTPException(413, "The screenshot must be 5 MB or smaller")
+    kind = image_type(data)
+    if not kind:
+        raise HTTPException(415, "Upload a PNG, JPEG, WebP or GIF image")
+
+    member = await db.get(Member, user["id"])
+    staff_name = member.display_name if member else (user.get("username") or str(user["id"]))
+    clean_filename = re.sub(r"[^\w\.\-]", "_", file.filename or "screenshot")[:120]
+
+    img = BaseCheckImage(
+        check_id=check_id,
+        filename=clean_filename,
+        image=data,
+        image_type=kind,
+        byte_size=len(data),
+        created_by_id=user["id"],
+        created_by_name=staff_name,
+    )
+    db.add(img)
+
+    now = datetime.now(timezone.utc)
+    check.recheck_history = [
+        *(check.recheck_history or []),
+        {
+            "timestamp": now.isoformat(),
+            "action": "image_added",
+            "staff_id": user["id"],
+            "staff_name": staff_name,
+            "filename": clean_filename,
+            "byte_size": len(data),
+        },
+    ]
+    await db.commit()
+    await db.refresh(img)
+
+    return {
+        "id": img.id,
+        "filename": img.filename,
+        "image_type": img.image_type,
+        "byte_size": img.byte_size,
+        "created_by_id": img.created_by_id,
+        "created_by_name": img.created_by_name,
+        "created_at": img.created_at.isoformat() if img.created_at else None,
+    }
+
+
+@app.get("/api/base-checks/{check_id}/images/{image_id}")
+async def get_base_check_image(
+    check_id: int,
+    image_id: int,
+    user: dict = Depends(require("members.read")),
+    db: AsyncSession = Depends(get_session),
+):
+    img = await db.scalar(
+        select(BaseCheckImage)
+        .where(BaseCheckImage.id == image_id, BaseCheckImage.check_id == check_id)
+        .options(undefer(BaseCheckImage.image))
+    )
+    if not img or not img.image:
+        raise HTTPException(404, "Image not found")
+    return Response(
+        img.image,
+        media_type=img.image_type,
+        headers={
+            "Cache-Control": "private, max-age=86400",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'",
+        },
+    )
+
+
+@app.delete("/api/base-checks/{check_id}/images/{image_id}")
+async def delete_base_check_image(
+    check_id: int,
+    image_id: int,
+    user: dict = Depends(require("members.read")),
+    db: AsyncSession = Depends(get_session),
+):
+    check = await db.get(BaseCheck, check_id)
+    if not check:
+        raise HTTPException(404, "Base check not found")
+    img = await db.get(BaseCheckImage, image_id)
+    if not img or img.check_id != check_id:
+        raise HTTPException(404, "Image not found")
+
+    is_admin = "admin" in (user.get("permissions") or set())
+    if not is_admin and img.created_by_id != user["id"] and check.created_by_id != user["id"]:
+        raise HTTPException(403, "You can only delete images you uploaded")
+
+    member = await db.get(Member, user["id"])
+    staff_name = member.display_name if member else (user.get("username") or str(user["id"]))
+    filename = img.filename
+    await db.delete(img)
+
+    now = datetime.now(timezone.utc)
+    check.recheck_history = [
+        *(check.recheck_history or []),
+        {
+            "timestamp": now.isoformat(),
+            "action": "image_deleted",
+            "staff_id": user["id"],
+            "staff_name": staff_name,
+            "filename": filename,
+        },
+    ]
+    await db.commit()
+    return {"ok": True}
+
+
+@app.delete("/api/base-checks/{check_id}")
+async def delete_base_check(
+    check_id: int,
+    user: dict = Depends(require("members.read")),
+    db: AsyncSession = Depends(get_session),
+):
+    check = await db.get(BaseCheck, check_id)
+    if not check:
+        raise HTTPException(404, "Base check not found")
+
+    is_admin = "admin" in (user.get("permissions") or set())
+    if not is_admin and check.created_by_id != user["id"]:
+        raise HTTPException(403, "Only the creator or an administrator can delete a base check")
+
+    await db.execute(delete(BaseCheckImage).where(BaseCheckImage.check_id == check_id))
+    await db.delete(check)
+    await db.commit()
+    return {"ok": True}
+
 
 
 

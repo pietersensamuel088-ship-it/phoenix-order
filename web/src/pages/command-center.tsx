@@ -26,6 +26,7 @@ import { GameAlertsPage } from './game-alerts';
 import { HallOfFamePage } from './member/hall-of-fame';
 import { TicketSettingsPage } from './ticket-settings';
 import { TicketTranscriptsPage } from './ticket-transcripts';
+import { BaseChecklistsPage } from './base-checklists';
 
 /** Same rule as the backend's `require()`: admin implies everything, loa.manage implies loa.read. */
 export const hasPermission = (permissions: string[] | undefined, permission: string) =>
@@ -135,6 +136,7 @@ export function CommandCenter({ path }: { path: string }) {
   else if (page === 'Ranks') content = <>{sourceError('ranks')}<RanksPage ranks={data.ranks || []} roles={data.roles || []} canEdit={can('admin')} reload={reload} /></>;
   else if (page === 'Discord Roles') content = <>{sourceError('roles')}<Table title="Synced Discord roles" rows={data.roles || []} columns={['name', 'role_id', 'position', 'managed', 'is_rank', 'suggested']} /></>;
   else if (page === 'Base Info') content = <BaseInfoPage canEdit={can('admin')} />;
+  else if (page === 'Base Checklists') content = <BaseChecklistsPage me={me} canAdmin={can('admin')} />;
   else if (page === 'Giveaway') content = <GiveawayPage wheelId={param} />;
   else if (page === 'Announcements') content = <AnnouncementsPage members={data.members || []} ranks={data.ranks || []} />;
   else if (page === 'Game Alerts') content = <GameAlertsPage canReset={can('admin')} />;

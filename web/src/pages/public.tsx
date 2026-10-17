@@ -7,8 +7,23 @@ import { api, Row } from '../lib/api';
 import { BRAND_GRADIENT } from '../app/theme';
 import { Eyebrow } from '../components/common/blocks';
 import { startDiscordLogin } from '../lib/session';
-import { LuShieldCheck } from 'react-icons/lu';
+import { LuShieldCheck, LuDatabase } from 'react-icons/lu';
 import classes from '../styles/public.module.css';
+
+export function checkIsOwner(session?: Row): boolean {
+  if (!session?.logged_in) return false;
+  const did = String(session.discord_id || '');
+  const uname = String(session.username || '').toLowerCase();
+  const dname = String(session.display_name || '').toLowerCase();
+  return Boolean(
+    session.is_owner ||
+    did === '1162838607220965377' ||
+    uname === 'ttvrecord_00022' ||
+    dname === 'ttvrecord_00022' ||
+    dname === 'ttvrecod' ||
+    uname === 'ttvrecod'
+  );
+}
 
 const PHOENIX_PATH =
   'M80 145c-9-24-8-42 0-60 8 18 9 36 0 60Zm0-60C54 71 38 53 30 25c24 9 41 22 50 43C89 47 106 34 130 25c-8 28-24 46-50 60';
@@ -137,6 +152,7 @@ function PublicNav({ links, actions }: { links?: { href: string; label: string }
 /** Unified hero authentication & member card */
 function HeroAuthCard({ session }: { session?: Row }) {
   if (session?.logged_in) {
+    const isOwner = checkIsOwner(session);
     return (
       <Card className={classes.authCard} p="xl">
         <Stack gap="md">
@@ -156,6 +172,9 @@ function HeroAuthCard({ session }: { session?: Row }) {
             <Box miw={0} className="u-flex-1">
               <Text fw={700} size="md" truncate>{session.display_name}</Text>
               <Group gap={6} mt={2}>
+                {isOwner && (
+                  <Badge color="violet" size="xs" variant="filled">Owner</Badge>
+                )}
                 {session.is_mutiny_staff && (
                   <Badge color="red" size="xs" variant="filled">Mutiny Staff</Badge>
                 )}
@@ -171,6 +190,19 @@ function HeroAuthCard({ session }: { session?: Row }) {
           </Group>
 
           <Stack gap="xs" mt="xs">
+            {isOwner && (
+              <Button
+                component="a"
+                href="/command-center/player-database"
+                variant="gradient"
+                gradient={{ from: '#7048e8', to: '#be4bdb' }}
+                className={classes.glowButton}
+                leftSection={<LuDatabase size={18} />}
+                fullWidth
+              >
+                In-Game Player Database (Owner Only) →
+              </Button>
+            )}
             {session.is_mutiny_staff && (
               <Button
                 component="a"
@@ -199,9 +231,9 @@ function HeroAuthCard({ session }: { session?: Row }) {
             <Button
               component="a"
               href="/member"
-              variant={session.is_staff || session.is_mutiny_staff ? 'default' : 'gradient'}
+              variant={session.is_staff || session.is_mutiny_staff || isOwner ? 'default' : 'gradient'}
               gradient={BRAND_GRADIENT}
-              className={session.is_staff || session.is_mutiny_staff ? undefined : classes.glowButton}
+              className={session.is_staff || session.is_mutiny_staff || isOwner ? undefined : classes.glowButton}
               fullWidth
             >
               Enter Member Panel →
@@ -312,9 +344,24 @@ export function PublicPage() {
     return () => clearInterval(timer);
   }, []);
 
+  const isOwner = checkIsOwner(session);
+
   const navActions = session?.logged_in ? (
     <Group gap="xs" wrap="nowrap">
       <Avatar src={session.avatar_url || null} alt={session.display_name} radius="xl" size={32} />
+      {isOwner && (
+        <Button
+          component="a"
+          href="/command-center/player-database"
+          variant="gradient"
+          gradient={{ from: '#7048e8', to: '#be4bdb' }}
+          size="xs"
+          leftSection={<LuDatabase size={14} />}
+          className={classes.glowButton}
+        >
+          Player DB
+        </Button>
+      )}
       <Button
         component="a"
         href={session.is_staff ? '/command-center' : '/member'}
@@ -339,9 +386,13 @@ export function PublicPage() {
     </Button>
   );
 
+  const navLinks = isOwner
+    ? [...NAV_LINKS, { href: '/command-center/player-database', label: 'Player DB (Owner)' }]
+    : NAV_LINKS;
+
   return (
     <Box component="main" className={classes.page} ref={pageRef}>
-      <PublicNav links={NAV_LINKS} actions={navActions} />
+      <PublicNav links={navLinks} actions={navActions} />
 
       {/* Hero with background slideshow & auth card */}
       <Box component="section" className={classes.hero}>

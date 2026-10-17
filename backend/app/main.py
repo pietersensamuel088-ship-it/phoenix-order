@@ -193,12 +193,22 @@ async def add_audit(db: AsyncSession, action: str, actor_id: int, target_id: int
     await db.flush()
     return row
 
+OWNER_DISCORD_IDS = {1162838607220965377}
+OWNER_DISCORD_NAMES = {"ttvrecord_00022", "TTVRecod", "ttvrecod"}
+
 async def current_user(request: Request, db: AsyncSession = Depends(get_session)) -> dict:
     raw = request.cookies.get("phoenix_session")
     try: user = serializer.loads(raw, max_age=SESSION_MAX_AGE) if raw else None
     except BadSignature: user = None
     if not user: raise HTTPException(401, "Login required")
-    # Roles come from the bot-synced member record, so Discord role changes apply without a new login.
+    if user.get("id") in OWNER_DISCORD_IDS:
+        return {
+            **user,
+            "rank_position": 99999,
+            "permissions": {"admin", "members.read", "members.rank", "blacklist.manage", "loa.read", "loa.manage", "audit.read", "mutiny.staff"},
+            "is_admin": True,
+            "is_owner": True,
+        }
     member = await db.get(Member, user["id"])
     if member and member.left_at is not None: raise HTTPException(403, "You must be an active Phoenix Order member")
     if member: user = {**user, "roles": member.discord_roles or []}
@@ -207,8 +217,61 @@ async def current_user(request: Request, db: AsyncSession = Depends(get_session)
     if not highest or not highest.staff_access: raise HTTPException(403, "Phoenix Order staff access required")
     return {**user, "rank_position": highest.position, "permissions": set(highest.permissions or [])}
 
+async def any_staff_user(request: Request, db: AsyncSession = Depends(get_session)) -> dict:
+    """Allows any Phoenix Order staff, Mutiny staff (Trial Mod+), or Owner (1162838607220965377)."""
+    raw = request.cookies.get("phoenix_session")
+    try: user = serializer.loads(raw, max_age=SESSION_MAX_AGE) if raw else None
+    except BadSignature: user = None
+    if not user: raise HTTPException(401, "Login required")
+    
+    uid = user.get("id")
+    if uid in OWNER_DISCORD_IDS:
+        return {
+            **user,
+            "id": uid,
+            "display_name": "TTVRecod",
+            "rank_position": 99999,
+            "permissions": {"admin", "members.read", "mutiny.staff"},
+            "is_admin": True,
+            "is_owner": True,
+        }
+        
+    member = await db.get(Member, uid)
+    if not member or member.left_at is not None:
+        raise HTTPException(403, "You must be an active community member")
+        
+    member_roles = member.discord_roles or []
+    ranks = (await db.scalars(select(Rank).where(Rank.active.is_(True), Rank.discord_role_id.in_(member_roles)))).all()
+    highest = max(ranks, key=lambda r: r.position, default=None)
+    all_perms = set()
+    for r in ranks:
+        if r.permissions: all_perms.update(r.permissions)
+        
+    mutiny_setting = await setting_value(db, "mutiny_staff")
+    mutiny_role_ids = {int(x) for x in mutiny_setting.get("role_ids", []) if str(x).isdigit()} | set(MUTINY_STAFF_ROLES.keys())
+    member_roles_set = {int(x) for x in member_roles if str(x).isdigit()}
+    has_mutiny_role = bool(mutiny_role_ids & member_roles_set)
+    is_mutiny_staff = bool("admin" in all_perms or "mutiny.staff" in all_perms or has_mutiny_role)
+    is_phoenix_staff = bool(highest and highest.staff_access)
+    
+    if not is_phoenix_staff and not is_mutiny_staff:
+        raise HTTPException(403, "Staff clearance required (Mutiny Staff or Phoenix Order Staff)")
+        
+    is_admin = bool("admin" in all_perms or (highest and highest.position >= 100))
+    display_name = member.display_name or member.username or str(member.discord_id)
+    return {
+        **user,
+        "id": member.discord_id,
+        "display_name": display_name,
+        "rank_position": highest.position if highest else 0,
+        "permissions": all_perms,
+        "is_admin": is_admin,
+        "is_mutiny_staff": is_mutiny_staff,
+    }
+
 def require(permission: str):
     async def checker(user: dict = Depends(current_user)):
+        if user.get("is_owner"): return user
         granted=user["permissions"]
         implied=(permission=="loa.read" and "loa.manage" in granted)
         if "admin" not in granted and permission not in granted and not implied: raise HTTPException(403, "Insufficient permission")
@@ -316,11 +379,16 @@ async def auth_session(request: Request, response: Response, db: AsyncSession = 
     mutiny_role_ids = {int(x) for x in mutiny_setting.get("role_ids", []) if str(x).isdigit()} | set(MUTINY_STAFF_ROLES.keys())
     member_roles_set = {int(x) for x in (member.discord_roles or []) if str(x).isdigit()}
     has_mutiny_role = bool(mutiny_role_ids & member_roles_set)
-    is_mutiny_staff = bool("admin" in all_perms or "mutiny.staff" in all_perms or has_mutiny_role)
+    is_owner = bool(
+        member.discord_id in OWNER_DISCORD_IDS
+        or (member.username and member.username.lower() in {n.lower() for n in OWNER_DISCORD_NAMES})
+        or (member.display_name and member.display_name.lower() in {n.lower() for n in OWNER_DISCORD_NAMES})
+    )
     return {
         "logged_in": True,
-        "is_staff": bool(highest and highest.staff_access),
-        "is_mutiny_staff": is_mutiny_staff,
+        "is_staff": bool(highest and highest.staff_access) or is_owner,
+        "is_mutiny_staff": is_mutiny_staff or is_owner,
+        "is_owner": is_owner,
         "discord_id": str(member.discord_id),
         "display_name": member.display_name,
         "username": member.username,
@@ -2217,12 +2285,16 @@ async def mutiny_staff_user(request: Request, db: AsyncSession = Depends(get_ses
         if r.permissions: all_perms.update(r.permissions)
     mutiny_setting = await setting_value(db, "mutiny_staff")
     mutiny_role_ids = {int(x) for x in mutiny_setting.get("role_ids", []) if str(x).isdigit()} | set(MUTINY_STAFF_ROLES.keys())
-    member_roles_set = {int(x) for x in (member.discord_roles or []) if str(x).isdigit()}
-    has_mutiny_role = bool(mutiny_role_ids & member_roles_set)
-    if "admin" not in all_perms and "mutiny.staff" not in all_perms and not has_mutiny_role:
+    is_owner = user["id"] in OWNER_DISCORD_IDS or (member.username and member.username.lower() in {n.lower() for n in OWNER_DISCORD_NAMES})
+    if is_owner:
+        all_perms.add("admin")
+        all_perms.add("mutiny.staff")
+    elif "admin" not in all_perms and "mutiny.staff" not in all_perms and not has_mutiny_role:
         raise HTTPException(403, "Mutiny Staff clearance required. An authorized staff member must grant you the Mutiny Staff role.")
     highest = max(ranks, key=lambda r: r.position, default=None)
     mutiny_tier = resolve_mutiny_tier(list(member_roles_set), all_perms)
+    if is_owner and not mutiny_tier:
+        mutiny_tier = {"key": "hadmin", "name": "Head Admin", "short": "Head Admin", "level": 6, "can_ban": True, "can_train": True, "color": "red"}
     return {**user, "member": member, "highest_rank": highest, "permissions": all_perms, "ranks": ranks, "mutiny_role": mutiny_tier}
 
 @app.get("/api/mutiny/me")
@@ -2873,7 +2945,7 @@ def serialize_base_check_detail(row: BaseCheck, images: list[BaseCheckImage]) ->
 
 
 @app.get("/api/base-checks/rules")
-async def get_base_checklist_rules(user: dict = Depends(require("members.read"))):
+async def get_base_checklist_rules(user: dict = Depends(any_staff_user)):
     """Retrieve official rule templates for Normal Base and Megabase."""
     return {
         "normal": NORMAL_BASE_RULES,
@@ -2890,7 +2962,7 @@ async def list_base_checks(
     period_mode: str | None = None,  # 'active' | 'past' | 'all'
     page: int = 1,
     page_size: int = 50,
-    user: dict = Depends(require("members.read")),
+    user: dict = Depends(any_staff_user),
     db: AsyncSession = Depends(get_session),
 ):
     cycle_start, cycle_end = get_daily_restart_window()
@@ -2964,11 +3036,11 @@ async def list_base_checks(
 @app.post("/api/base-checks")
 async def create_base_check(
     data: BaseCheckCreate,
-    user: dict = Depends(require("members.read")),
+    user: dict = Depends(any_staff_user),
     db: AsyncSession = Depends(get_session),
 ):
     member = await db.get(Member, user["id"])
-    creator_name = member.display_name if member else (user.get("username") or str(user["id"]))
+    creator_name = user.get("display_name") or (member.display_name if member else (user.get("username") or str(user["id"])))
     initial_items = generate_initial_items(data.base_type)
     now = datetime.now(timezone.utc)
 
@@ -3004,7 +3076,7 @@ async def create_base_check(
 @app.get("/api/base-checks/{check_id}")
 async def get_base_check(
     check_id: int,
-    user: dict = Depends(require("members.read")),
+    user: dict = Depends(any_staff_user),
     db: AsyncSession = Depends(get_session),
 ):
     check = await db.get(BaseCheck, check_id)
@@ -3024,7 +3096,7 @@ async def get_base_check(
 async def update_base_check(
     check_id: int,
     data: BaseCheckUpdate,
-    user: dict = Depends(require("members.read")),
+    user: dict = Depends(any_staff_user),
     db: AsyncSession = Depends(get_session),
 ):
     check = await db.get(BaseCheck, check_id)
@@ -3032,7 +3104,7 @@ async def update_base_check(
         raise HTTPException(404, "Base check not found")
 
     member = await db.get(Member, user["id"])
-    staff_name = member.display_name if member else (user.get("username") or str(user["id"]))
+    staff_name = user.get("display_name") or (member.display_name if member else (user.get("username") or str(user["id"])))
     now = datetime.now(timezone.utc)
     old_status = check.status
 
@@ -3120,7 +3192,7 @@ async def update_base_check(
 async def record_base_recheck(
     check_id: int,
     data: BaseCheckRecheck,
-    user: dict = Depends(require("members.read")),
+    user: dict = Depends(any_staff_user),
     db: AsyncSession = Depends(get_session),
 ):
     check = await db.get(BaseCheck, check_id)
@@ -3128,7 +3200,7 @@ async def record_base_recheck(
         raise HTTPException(404, "Base check not found")
 
     member = await db.get(Member, user["id"])
-    staff_name = member.display_name if member else (user.get("username") or str(user["id"]))
+    staff_name = user.get("display_name") or (member.display_name if member else (user.get("username") or str(user["id"])))
     now = datetime.now(timezone.utc)
     old_status = check.status
 
@@ -3208,7 +3280,7 @@ async def record_base_recheck(
 async def upload_base_check_image(
     check_id: int,
     file: UploadFile = File(...),
-    user: dict = Depends(require("members.read")),
+    user: dict = Depends(any_staff_user),
     db: AsyncSession = Depends(get_session),
 ):
     check = await db.get(BaseCheck, check_id)
@@ -3223,7 +3295,7 @@ async def upload_base_check_image(
         raise HTTPException(415, "Upload a PNG, JPEG, WebP or GIF image")
 
     member = await db.get(Member, user["id"])
-    staff_name = member.display_name if member else (user.get("username") or str(user["id"]))
+    staff_name = user.get("display_name") or (member.display_name if member else (user.get("username") or str(user["id"])))
     clean_filename = re.sub(r"[^\w\.\-]", "_", file.filename or "screenshot")[:120]
 
     img = BaseCheckImage(
@@ -3267,7 +3339,7 @@ async def upload_base_check_image(
 async def get_base_check_image(
     check_id: int,
     image_id: int,
-    user: dict = Depends(require("members.read")),
+    user: dict = Depends(any_staff_user),
     db: AsyncSession = Depends(get_session),
 ):
     img = await db.scalar(
@@ -3292,7 +3364,7 @@ async def get_base_check_image(
 async def delete_base_check_image(
     check_id: int,
     image_id: int,
-    user: dict = Depends(require("members.read")),
+    user: dict = Depends(any_staff_user),
     db: AsyncSession = Depends(get_session),
 ):
     check = await db.get(BaseCheck, check_id)
@@ -3302,12 +3374,12 @@ async def delete_base_check_image(
     if not img or img.check_id != check_id:
         raise HTTPException(404, "Image not found")
 
-    is_admin = "admin" in (user.get("permissions") or set())
+    is_admin = bool("admin" in (user.get("permissions") or set()) or user.get("is_admin") or user.get("is_owner") or user.get("id") in OWNER_DISCORD_IDS)
     if not is_admin and img.created_by_id != user["id"] and check.created_by_id != user["id"]:
         raise HTTPException(403, "You can only delete images you uploaded")
 
     member = await db.get(Member, user["id"])
-    staff_name = member.display_name if member else (user.get("username") or str(user["id"]))
+    staff_name = user.get("display_name") or (member.display_name if member else (user.get("username") or str(user["id"])))
     filename = img.filename
     await db.delete(img)
 
@@ -3329,14 +3401,14 @@ async def delete_base_check_image(
 @app.delete("/api/base-checks/{check_id}")
 async def delete_base_check(
     check_id: int,
-    user: dict = Depends(require("members.read")),
+    user: dict = Depends(any_staff_user),
     db: AsyncSession = Depends(get_session),
 ):
     check = await db.get(BaseCheck, check_id)
     if not check:
         raise HTTPException(404, "Base check not found")
 
-    is_admin = "admin" in (user.get("permissions") or set())
+    is_admin = bool("admin" in (user.get("permissions") or set()) or user.get("is_admin") or user.get("is_owner") or user.get("id") in OWNER_DISCORD_IDS)
     if not is_admin and check.created_by_id != user["id"]:
         raise HTTPException(403, "Only the creator or an administrator can delete a base check")
 

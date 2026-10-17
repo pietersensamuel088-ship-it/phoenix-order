@@ -7,6 +7,7 @@ import {
   Button,
   Card,
   Center,
+  Collapse,
   CopyButton,
   Divider,
   Drawer,
@@ -64,11 +65,67 @@ export interface ChecklistItem {
   title: string;
   description: string;
   rule_url: string;
+  category?: string;
   status: 'compliant' | 'issue' | 'pending';
   note?: string;
   needs_fixing?: boolean;
   verified_at?: string | null;
   verified_by?: string | null;
+}
+
+export const CATEGORY_MAP: Record<
+  string,
+  { label: string; icon: string; color: string; description: string }
+> = {
+  entrance: {
+    label: 'Entrance & Walkway',
+    icon: '🚪',
+    color: 'cyan',
+    description: 'Pathways, one walkway to loot, real-world doors, and spacing',
+  },
+  fading_doors: {
+    label: 'Fading Doors & Keypads',
+    icon: '🔢',
+    color: 'blue',
+    description: 'Max fading doors limit, visible keypad placement, and open timers',
+  },
+  defenses: {
+    label: 'Defenses & Visibility',
+    icon: '🛡️',
+    color: 'orange',
+    description: 'Shooting windows, crop circles, material opacity, and headshot rules',
+  },
+  location: {
+    label: 'Location & Territory',
+    icon: '📍',
+    color: 'yellow',
+    description: 'Territory flag accessibility, non-owned build bounds, and entity locks',
+  },
+  megabase: {
+    label: 'Megabase Rules',
+    icon: '🏰',
+    color: 'violet',
+    description: 'Party player limits (6-15), 3 max buildings, Mod+ approval, and gang area',
+  },
+  general: {
+    label: 'General Base Rules',
+    icon: '📋',
+    color: 'gray',
+    description: 'Standard DarkRP building and inspection requirements',
+  },
+};
+
+export const CATEGORY_ORDER = ['entrance', 'fading_doors', 'defenses', 'location', 'megabase', 'general'];
+
+export function getItemCategory(item: ChecklistItem): string {
+  if (item.category && CATEGORY_MAP[item.category]) return item.category;
+  const num = item.rule_number || '';
+  if (num.includes('4.1') || num.includes('4.2') || num.includes('4.3') || num.includes('4.6')) return 'entrance';
+  if (num.includes('4.4') || num.includes('4.5') || num.includes('4.7') || num.includes('4.8') || num.includes('4.9') || num.includes('4.10')) return 'fading_doors';
+  if (num.includes('4.11') || num.includes('4.13') || num.includes('4.14') || num.includes('4.15') || num.includes('4.16') || num.includes('4.17') || num.includes('4.18')) return 'defenses';
+  if (num.includes('4.12') || num.includes('4.19')) return 'location';
+  if (num.includes('Megabase') || item.id.includes('megabase')) return 'megabase';
+  return 'general';
 }
 
 export interface BaseCheckImage {
@@ -210,6 +267,143 @@ const formatRelativeTime = (isoString?: string | null) => {
   if (diffDay < 30) return `${diffDay}d ago`;
   return date.toLocaleDateString();
 };
+
+function ChecklistRow({
+  item,
+  onChange,
+}: {
+  item: ChecklistItem;
+  onChange: (status: 'compliant' | 'issue' | 'pending', note?: string) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const isIssue = item.status === 'issue' || item.needs_fixing;
+  const isCompliant = item.status === 'compliant';
+
+  return (
+    <Paper
+      p="xs"
+      radius="sm"
+      withBorder
+      style={{
+        backgroundColor: isIssue
+          ? 'rgba(250, 82, 82, 0.08)'
+          : isCompliant
+          ? 'rgba(64, 192, 87, 0.05)'
+          : 'rgba(28, 23, 22, 0.45)',
+        borderColor: isIssue
+          ? 'rgba(250, 82, 82, 0.4)'
+          : isCompliant
+          ? 'rgba(64, 192, 87, 0.3)'
+          : 'rgba(255, 255, 255, 0.07)',
+        transition: 'border-color 0.15s ease, background-color 0.15s ease',
+      }}
+    >
+      <Group justify="space-between" align="center" wrap="nowrap" gap="sm">
+        {/* Left: Rule info */}
+        <Box style={{ flex: 1, minWidth: 0 }}>
+          <Group gap={6} align="center" wrap="nowrap">
+            <Badge size="xs" color={isIssue ? 'red' : isCompliant ? 'green' : 'gray'} variant="light">
+              {item.rule_number}
+            </Badge>
+            <Text fw={600} fz="xs" c="#f4e9e2" truncate>
+              {item.title}
+            </Text>
+            <Tooltip label="Toggle full rule text" withArrow>
+              <ActionIcon
+                size="xs"
+                variant="subtle"
+                color={expanded ? 'ember' : 'gray'}
+                onClick={() => setExpanded(p => !p)}
+              >
+                <LuInfo size={13} />
+              </ActionIcon>
+            </Tooltip>
+            {item.rule_url && (
+              <Tooltip label="Open rule at rules.mty.gg" withArrow>
+                <ActionIcon
+                  size="xs"
+                  variant="subtle"
+                  color="gray"
+                  component="a"
+                  href={item.rule_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <LuExternalLink size={12} />
+                </ActionIcon>
+              </Tooltip>
+            )}
+          </Group>
+        </Box>
+
+        {/* Right: Compact 3-state Segmented Toggle */}
+        <SegmentedControl
+          size="xs"
+          value={item.status}
+          onChange={(val: any) => onChange(val)}
+          data={[
+            {
+              label: (
+                <Group gap={4} px={2}>
+                  <LuCheck size={12} color={item.status === 'compliant' ? '#51cf66' : undefined} />
+                  <span>Pass</span>
+                </Group>
+              ),
+              value: 'compliant',
+            },
+            {
+              label: (
+                <Group gap={4} px={2}>
+                  <LuTriangleAlert size={12} color={item.status === 'issue' ? '#ff6b6b' : undefined} />
+                  <span>Issue</span>
+                </Group>
+              ),
+              value: 'issue',
+            },
+            {
+              label: <span style={{ opacity: item.status === 'pending' ? 1 : 0.6 }}>Pending</span>,
+              value: 'pending',
+            },
+          ]}
+        />
+      </Group>
+
+      {/* Expandable description */}
+      <Collapse in={expanded}>
+        <Box pt={6} pb={2} px={2}>
+          <Text fz="xs" c="dimmed" style={{ lineHeight: 1.4 }}>
+            {item.description}
+          </Text>
+          {item.verified_at && (
+            <Text fz={10} c="dimmed" mt={4}>
+              Verified by {item.verified_by || 'Staff'} ({formatRelativeTime(item.verified_at)})
+            </Text>
+          )}
+        </Box>
+      </Collapse>
+
+      {/* Inline Issue Note Editor (when marked Issue) */}
+      {isIssue && (
+        <Box mt={6} pt={6} style={{ borderTop: '1px solid rgba(250, 82, 82, 0.25)' }}>
+          <TextInput
+            size="xs"
+            placeholder="Describe what rule violation exists & how player must fix it..."
+            value={item.note || ''}
+            onChange={e => onChange('issue', e.currentTarget.value)}
+            error={!item.note ? 'Please specify what needs fixing' : false}
+            rightSection={
+              item.note ? (
+                <ActionIcon size="xs" variant="subtle" color="gray" onClick={() => onChange('issue', '')}>
+                  <LuX size={12} />
+                </ActionIcon>
+              ) : null
+            }
+          />
+        </Box>
+      )}
+    </Paper>
+  );
+}
 
 export function BaseChecklistsPage({ me, canAdmin }: { me?: Row; canAdmin: boolean }) {
   const [checks, setChecks] = useState<BaseCheckSummary[]>([]);
@@ -442,6 +636,26 @@ export function BaseChecklistsPage({ me, canAdmin }: { me?: Row; canAdmin: boole
     notify.info('All pending rules marked as compliant. Click "Save Checklist Changes" to save.');
   };
 
+  // Quick mark an entire category of rules as compliant
+  const handlePassCategory = (categoryKey: string) => {
+    const catLabel = CATEGORY_MAP[categoryKey]?.label || categoryKey;
+    setDraftItems(prev =>
+      prev.map(it => {
+        const cat = getItemCategory(it);
+        if (cat === categoryKey && it.status !== 'issue') {
+          return {
+            ...it,
+            status: 'compliant',
+            verified_at: new Date().toISOString(),
+            verified_by: me?.display_name || me?.username || 'Staff',
+          };
+        }
+        return it;
+      })
+    );
+    notify.info(`All pending rules in "${catLabel}" marked as Pass.`);
+  };
+
   // Save Checklist Updates
   const handleSaveChecklist = async () => {
     if (!detail) return;
@@ -648,6 +862,17 @@ export function BaseChecklistsPage({ me, canAdmin }: { me?: Row; canAdmin: boole
     if (itemFilter === 'compliant') return draftItems.filter(it => it.status === 'compliant');
     return draftItems.filter(it => it.status === 'pending');
   }, [draftItems, itemFilter]);
+
+  // Group visible items by category
+  const groupedVisibleItems = useMemo(() => {
+    const groups: Record<string, ChecklistItem[]> = {};
+    visibleItems.forEach(item => {
+      const cat = getItemCategory(item);
+      if (!groups[cat]) groups[cat] = [];
+      groups[cat].push(item);
+    });
+    return groups;
+  }, [visibleItems]);
 
   // Derived counts for draft items
   const draftCompliantCount = draftItems.filter(it => it.status === 'compliant').length;
@@ -1313,13 +1538,17 @@ export function BaseChecklistsPage({ me, canAdmin }: { me?: Row; canAdmin: boole
             {/* Top Quick Status Banner */}
             <Paper p="sm" radius="md" withBorder style={{ backgroundColor: 'rgba(0,0,0,0.3)' }}>
               <Grid align="center" gap="xs">
-                <Grid.Col span={{ base: 12, sm: 8 }}>
+                <Grid.Col span={{ base: 12, sm: 7 }}>
                   <Group justify="space-between" mb={2}>
                     <Text fz="xs" fw={700} c="#f4e9e2">
                       Checklist Progress: {draftCompliantCount} / {draftTotal} Verified
                     </Text>
-                    <Text fz="xs" fw={700} c={draftIssuesCount > 0 ? 'red' : 'green'}>
-                      {draftIssuesCount > 0 ? `⚠️ ${draftIssuesCount} Issue(s) Found` : '✓ All Rules Compliant'}
+                    <Text fz="xs" fw={700} c={draftIssuesCount > 0 ? 'red' : draftIsFullyCompliant ? 'green' : 'blue'}>
+                      {draftIssuesCount > 0
+                        ? `⚠️ ${draftIssuesCount} Issue(s) Found`
+                        : draftIsFullyCompliant
+                        ? '✓ All Rules Compliant'
+                        : `${draftTotal - draftCompliantCount} Remaining`}
                     </Text>
                   </Group>
                   <Progress
@@ -1329,8 +1558,23 @@ export function BaseChecklistsPage({ me, canAdmin }: { me?: Row; canAdmin: boole
                     radius="xl"
                   />
                 </Grid.Col>
-                <Grid.Col span={{ base: 12, sm: 4 }}>
+                <Grid.Col span={{ base: 12, sm: 5 }}>
                   <Group justify="flex-end" gap="xs">
+                    {draftIsFullyCompliant && draftStatus !== 'passed' && (
+                      <Button
+                        size="xs"
+                        color="green"
+                        variant="filled"
+                        leftSection={<LuCircleCheck size={14} />}
+                        loading={savingDetail}
+                        onClick={() => {
+                          setDraftStatus('passed');
+                          setTimeout(handleSaveChecklist, 50);
+                        }}
+                      >
+                        Pass Base
+                      </Button>
+                    )}
                     <Button
                       size="xs"
                       color="ember"
@@ -1379,8 +1623,8 @@ export function BaseChecklistsPage({ me, canAdmin }: { me?: Row; canAdmin: boole
 
               {/* TAB 1: CHECKLIST */}
               <Tabs.Panel value="checklist" pt="sm" style={{ flex: 1, overflowY: 'auto' }}>
-                <Stack gap="sm">
-                  {/* Filter and Quick Actions */}
+                <Stack gap="md">
+                  {/* Filter and Quick Actions Bar */}
                   <Group justify="space-between" wrap="wrap" gap="xs">
                     <SegmentedControl
                       size="xs"
@@ -1390,13 +1634,13 @@ export function BaseChecklistsPage({ me, canAdmin }: { me?: Row; canAdmin: boole
                         { label: `All (${draftTotal})`, value: 'all' },
                         { label: `Issues (${draftIssuesCount})`, value: 'issue' },
                         { label: `Pending (${draftTotal - draftCompliantCount - draftIssuesCount})`, value: 'pending' },
-                        { label: `Compliant (${draftCompliantCount})`, value: 'compliant' },
+                        { label: `Passed (${draftCompliantCount})`, value: 'compliant' },
                       ]}
                     />
                     <Group gap="xs">
                       <Button
                         size="xs"
-                        variant="subtle"
+                        variant="light"
                         color="green"
                         leftSection={<LuCheck size={14} />}
                         onClick={handleQuickMarkAllCompliant}
@@ -1406,113 +1650,60 @@ export function BaseChecklistsPage({ me, canAdmin }: { me?: Row; canAdmin: boole
                     </Group>
                   </Group>
 
-                  {/* Items List */}
-                  {visibleItems.map(item => {
-                    const isIssue = item.status === 'issue' || item.needs_fixing;
-                    const isCompliant = item.status === 'compliant';
+                  {/* Categorized Rules List */}
+                  {CATEGORY_ORDER.map(catKey => {
+                    const items = groupedVisibleItems[catKey];
+                    if (!items || items.length === 0) return null;
+                    const catCfg = CATEGORY_MAP[catKey] || CATEGORY_MAP.general;
+                    const catTotal = items.length;
+                    const catCompliant = items.filter(it => it.status === 'compliant').length;
+                    const catIssues = items.filter(it => it.status === 'issue' || it.needs_fixing).length;
+                    const isSectionComplete = catCompliant === catTotal;
 
                     return (
-                      <Card
-                        key={item.id}
-                        p="sm"
-                        radius="sm"
-                        withBorder
-                        style={{
-                          backgroundColor: isIssue
-                            ? 'rgba(250, 82, 82, 0.08)'
-                            : isCompliant
-                            ? 'rgba(64, 192, 87, 0.05)'
-                            : 'rgba(28, 23, 22, 0.4)',
-                          borderColor: isIssue
-                            ? 'rgba(250, 82, 82, 0.4)'
-                            : isCompliant
-                            ? 'rgba(64, 192, 87, 0.3)'
-                            : undefined,
-                        }}
-                      >
-                        <Group justify="space-between" align="flex-start" wrap="nowrap" mb={4}>
-                          <Box style={{ flex: 1 }}>
-                            <Group gap={6} align="center">
-                              <Badge size="xs" color="gray" variant="outline">
-                                {item.rule_number}
-                              </Badge>
-                              <Text fw={700} fz="sm" c="#f4e9e2">
-                                {item.title}
-                              </Text>
-                              {item.rule_url && (
-                                <Tooltip label="View rule on official rules.mty.gg">
-                                  <ActionIcon
-                                    size="xs"
-                                    variant="subtle"
-                                    color="gray"
-                                    component="a"
-                                    href={item.rule_url}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                  >
-                                    <LuExternalLink size={12} />
-                                  </ActionIcon>
-                                </Tooltip>
-                              )}
-                            </Group>
-                            <Text fz="xs" c="dimmed" mt={2}>
-                              {item.description}
+                      <Box key={catKey}>
+                        <Group justify="space-between" align="center" mb={6} px={4}>
+                          <Group gap={8} align="center">
+                            <Text fz="xs" fw={700} c="#f4e9e2">
+                              {catCfg.icon} {catCfg.label}
                             </Text>
-                          </Box>
+                            <Badge
+                              size="xs"
+                              variant={isSectionComplete ? 'filled' : catIssues > 0 ? 'filled' : 'light'}
+                              color={isSectionComplete ? 'green' : catIssues > 0 ? 'red' : 'gray'}
+                            >
+                              {catCompliant}/{catTotal} Passed
+                            </Badge>
+                            {catIssues > 0 && (
+                              <Badge size="xs" color="red" variant="light">
+                                {catIssues} issue{catIssues === 1 ? '' : 's'}
+                              </Badge>
+                            )}
+                          </Group>
 
-                          {/* 3-way status picker */}
-                          <SegmentedControl
-                            size="xs"
-                            value={item.status}
-                            onChange={(val: any) => handleItemStatusChange(item.id, val)}
-                            data={[
-                              {
-                                label: (
-                                  <Group gap={4} px={2}>
-                                    <LuCheck size={12} />
-                                    <span>Pass</span>
-                                  </Group>
-                                ),
-                                value: 'compliant',
-                              },
-                              {
-                                label: (
-                                  <Group gap={4} px={2}>
-                                    <LuTriangleAlert size={12} />
-                                    <span>Issue</span>
-                                  </Group>
-                                ),
-                                value: 'issue',
-                              },
-                              {
-                                label: <span>Pending</span>,
-                                value: 'pending',
-                              },
-                            ]}
-                          />
+                          {!isSectionComplete && (
+                            <Button
+                              size="compact-xs"
+                              variant="subtle"
+                              color="green"
+                              leftSection={<LuCheck size={12} />}
+                              onClick={() => handlePassCategory(catKey)}
+                            >
+                              Pass Section
+                            </Button>
+                          )}
                         </Group>
 
-                        {/* Issue note editor */}
-                        {isIssue && (
-                          <Box mt="xs" pt="xs" style={{ borderTop: '1px solid rgba(250, 82, 82, 0.2)' }}>
-                            <TextInput
-                              size="xs"
-                              label="Describe Problem / Fix Needed"
-                              placeholder="e.g. Fading doors are spaced 1 player box instead of required 2x2. Move door 2 back."
-                              value={item.note || ''}
-                              onChange={e => handleItemStatusChange(item.id, 'issue', e.currentTarget.value)}
-                              error={!item.note ? 'Please add a note describing what is wrong' : false}
+                        <Stack gap={6}>
+                          {items.map(item => (
+                            <ChecklistRow
+                              key={item.id}
+                              item={item}
+                              onChange={(status, note) => handleItemStatusChange(item.id, status, note)}
                             />
-                          </Box>
-                        )}
-
-                        {/* Verification timestamp if verified */}
-                        {item.verified_at && (
-                          <Text fz={10} c="dimmed" mt={4}>
-                            Verified by {item.verified_by || 'Staff'} {formatRelativeTime(item.verified_at)}
-                          </Text>
-                        )}
-                      </Card>
+                          ))}
+                        </Stack>
+                      </Box>
                     );
                   })}
                 </Stack>

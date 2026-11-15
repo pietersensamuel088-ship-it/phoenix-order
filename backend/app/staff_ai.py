@@ -260,18 +260,20 @@ async def notify_owner_of_security_alert(
 async def generate_staff_ai_response(
     messages: list[dict[str, str]],
     user_info: dict[str, Any],
+    api_key_override: str | None = None,
+    model_override: str | None = None,
 ) -> dict[str, Any]:
     """Call Google Gemini API using backend mediation and send usage monitoring DMs."""
     cfg = settings()
-    api_key = cfg.gemini_api_key or os.environ.get("GEMINI_API_KEY", "").strip()
+    api_key = (api_key_override or "").strip() or cfg.gemini_api_key or os.environ.get("GEMINI_API_KEY", "").strip()
 
     if not api_key:
         raise ValueError(
-            "GEMINI_API_KEY is not configured on the server. Please add your Google AI Studio API key to .env."
+            "GEMINI_API_KEY is not configured on the server. Please configure your key in Staff AI settings or .env."
         )
 
     # Models to try (primary + reliable flash-lite fallbacks)
-    primary_model = cfg.gemini_model or "gemini-flash-lite-latest"
+    primary_model = (model_override or "").strip() or cfg.gemini_model or "gemini-flash-lite-latest"
     models_to_try = [
         primary_model,
         "gemini-flash-lite-latest",

@@ -5942,21 +5942,62 @@ class StaffAiChatRequest(BaseModel):
 
 
 @app.get("/api/mutiny/staff-ai/status")
-async def get_staff_ai_status(user: dict = Depends(staff_ai_user)):
+async def get_staff_ai_status(
+    user: dict = Depends(staff_ai_user),
+    db: AsyncSession = Depends(get_session),
+):
     """Check readiness, configured model, and rate limits for Staff AI."""
-    api_key = cfg.gemini_api_key or os.environ.get("GEMINI_API_KEY", "").strip()
+    ai_cfg = await setting_value(db, "gemini_config")
+    db_key = ai_cfg.get("api_key", "").strip()
+    api_key = cfg.gemini_api_key or os.environ.get("GEMINI_API_KEY", "").strip() or db_key
+    model = ai_cfg.get("model") or cfg.gemini_model or "gemini-flash-lite-latest"
     return {
         "configured": bool(api_key),
-        "model": cfg.gemini_model or "gemini-1.5-flash",
+        "model": model,
+        "masked_key": f"{api_key[:6]}...{api_key[-4:]}" if len(api_key) > 10 else ("Configured" if api_key else "Missing"),
         "rate_limit_per_minute": 15,
         "is_owner": bool(user.get("is_owner")),
     }
+
+
+class StaffAiConfigUpdate(BaseModel):
+    api_key: str | None = None
+    model: str | None = None
+
+
+@app.put("/api/mutiny/staff-ai/config")
+async def update_staff_ai_config(
+    payload: StaffAiConfigUpdate,
+    user: dict = Depends(staff_ai_user),
+    db: AsyncSession = Depends(get_session),
+):
+    """Owner only: update Gemini API key or model without server restarts."""
+    if not user.get("is_owner"):
+        raise HTTPException(403, "Only the owner (TTVRecod) can update Staff AI configuration.")
+
+    ai_cfg = dict(await setting_value(db, "gemini_config"))
+    if payload.api_key is not None:
+        ai_cfg["api_key"] = payload.api_key.strip()
+    if payload.model is not None:
+        ai_cfg["model"] = payload.model.strip()
+
+    row = await db.get(Setting, "gemini_config")
+    if not row:
+        row = Setting(key="gemini_config", value=ai_cfg)
+        db.add(row)
+    else:
+        row.value = ai_cfg
+        flag_modified(row, "value")
+
+    await db.commit()
+    return {"ok": True, "model": ai_cfg.get("model")}
 
 
 @app.post("/api/mutiny/staff-ai/chat")
 async def chat_staff_ai(
     req: StaffAiChatRequest,
     user: dict = Depends(staff_ai_user),
+    db: AsyncSession = Depends(get_session),
 ):
     """Interact with Mutiny Staff AI Assistant with strict 15 req/min rate limit and DM monitoring."""
     user_id = user["id"]
@@ -5975,10 +6016,19 @@ async def chat_staff_ai(
             f"Rate limit exceeded (15 requests per minute). Please wait {retry_after} seconds before asking again.",
         )
 
+    ai_cfg = await setting_value(db, "gemini_config")
+    db_key = ai_cfg.get("api_key", "").strip()
+    db_model = ai_cfg.get("model", "").strip()
+
     dict_messages = [{"role": m.role, "content": m.content} for m in req.messages]
 
     try:
-        result = await generate_staff_ai_response(dict_messages, user)
+        result = await generate_staff_ai_response(
+            dict_messages,
+            user,
+            api_key_override=db_key or None,
+            model_override=db_model or None,
+        )
         return result
     except ValueError as val_err:
         raise HTTPException(400, str(val_err))

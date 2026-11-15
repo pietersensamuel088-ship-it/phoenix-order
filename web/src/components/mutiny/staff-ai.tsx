@@ -11,11 +11,14 @@ import {
   Divider,
   Group,
   Loader,
+  Modal,
   Paper,
+  PasswordInput,
   ScrollArea,
   SimpleGrid,
   Stack,
   Text,
+  TextInput,
   Textarea,
   ThemeIcon,
   Title,
@@ -28,9 +31,11 @@ import {
   LuCircleAlert,
   LuCopy,
   LuCornerDownLeft,
+  LuKey,
   LuLock,
   LuRefreshCw,
   LuSend,
+  LuSettings,
   LuShieldAlert,
   LuShieldCheck,
   LuSparkles,
@@ -91,6 +96,7 @@ export function StaffAiTab({
   const [status, setStatus] = useState<{
     configured: boolean;
     model: string;
+    masked_key?: string;
     rate_limit_per_minute: number;
     is_owner: boolean;
   } | null>(null);
@@ -98,6 +104,12 @@ export function StaffAiTab({
   const [accessDenied, setAccessDenied] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [rateLimitTimer, setRateLimitTimer] = useState<number | null>(null);
+
+  // Owner Configuration Modal State
+  const [configModalOpened, setConfigModalOpened] = useState(false);
+  const [configKey, setConfigKey] = useState('');
+  const [configModel, setConfigModel] = useState('gemini-flash-lite-latest');
+  const [savingConfig, setSavingConfig] = useState(false);
 
   const scrollViewportRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -148,6 +160,9 @@ export function StaffAiTab({
     try {
       const res = await api('/mutiny/staff-ai/status');
       setStatus(res);
+      if (res.model) {
+        setConfigModel(res.model);
+      }
     } catch (e: any) {
       if (e.status === 403 || e.message?.includes('restricted')) {
         setAccessDenied(e.message || 'Access to Mutiny Staff AI is currently restricted to TTVRecod.');
@@ -158,6 +173,27 @@ export function StaffAiTab({
       setStatusLoading(false);
     }
   }, []);
+
+  const handleSaveConfig = async () => {
+    setSavingConfig(true);
+    try {
+      await api('/mutiny/staff-ai/config', {
+        method: 'PUT',
+        body: JSON.stringify({
+          api_key: configKey.trim() || undefined,
+          model: configModel.trim() || undefined,
+        }),
+      });
+      notify.success('Staff AI configuration updated successfully!');
+      setConfigModalOpened(false);
+      setConfigKey('');
+      await checkStatus();
+    } catch (e: any) {
+      notify.error(e.message || 'Failed to update Staff AI configuration');
+    } finally {
+      setSavingConfig(false);
+    }
+  };
 
   useEffect(() => {
     checkStatus();
@@ -449,8 +485,8 @@ export function StaffAiTab({
                 <Text fw={700} fz="md">
                   Mutiny Staff AI Assistant
                 </Text>
-                <Badge size="xs" color="teal" variant="light">
-                  ● Online • Gemini
+                <Badge size="xs" color={status?.configured ? 'teal' : 'red'} variant="light">
+                  {status?.configured ? '● Online • Gemini' : '● Missing Key'}
                 </Badge>
               </Group>
               <Text size="11px" c="dimmed">
@@ -468,6 +504,18 @@ export function StaffAiTab({
             <Badge color="gray" variant="outline" size="sm" visibleFrom="sm">
               15 req/min
             </Badge>
+            {status?.is_owner && (
+              <Tooltip label="Configure Gemini Key & Model">
+                <ActionIcon
+                  variant="subtle"
+                  color="ember"
+                  onClick={() => setConfigModalOpened(true)}
+                  aria-label="Staff AI Settings"
+                >
+                  <LuSettings size={16} />
+                </ActionIcon>
+              </Tooltip>
+            )}
             <Tooltip label="Clear Chat History">
               <ActionIcon variant="subtle" color="gray" onClick={handleClearChat} disabled={messages.length === 0}>
                 <LuTrash2 size={16} />
@@ -476,6 +524,35 @@ export function StaffAiTab({
           </Group>
         </Group>
       </Paper>
+
+      {/* API Key Missing Alert (Owner Actionable) */}
+      {status && !status.configured && (
+        <Alert
+          color="orange"
+          title="Gemini API Key Required"
+          icon={<LuTriangleAlert size={18} />}
+          mb="sm"
+          radius="md"
+        >
+          <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+            <Text size="xs">
+              Staff AI requires a Google AI Studio API key to respond to questions.
+              {status.is_owner ? ' As the owner, you can set the key directly from here.' : ''}
+            </Text>
+            {status.is_owner && (
+              <Button
+                size="xs"
+                variant="filled"
+                color="orange"
+                leftSection={<LuKey size={14} />}
+                onClick={() => setConfigModalOpened(true)}
+              >
+                Configure Key
+              </Button>
+            )}
+          </Group>
+        </Alert>
+      )}
 
       {/* Main Chat Message Area */}
       <Paper
@@ -681,6 +758,86 @@ export function StaffAiTab({
           </Group>
         </Box>
       </Paper>
+
+      {/* Owner Configuration Modal */}
+      <Modal
+        opened={configModalOpened}
+        onClose={() => setConfigModalOpened(false)}
+        title={
+          <Group gap="xs">
+            <ThemeIcon size={28} radius="md" color="ember" variant="light">
+              <LuKey size={16} />
+            </ThemeIcon>
+            <Text fw={700}>Staff AI Configuration (Owner Only)</Text>
+          </Group>
+        }
+        centered
+        radius="md"
+      >
+        <Stack gap="md">
+          <Text size="xs" c="dimmed">
+            Configure your Google AI Studio (Gemini) API key and model. This saves directly to the database and takes effect immediately without needing server reboots or manual .env editing.
+          </Text>
+
+          <Paper p="xs" radius="sm" withBorder className="u-background-transparent-white-02">
+            <Group justify="space-between">
+              <Text size="xs" c="dimmed">
+                Status:
+              </Text>
+              <Badge size="xs" color={status?.configured ? 'teal' : 'red'} variant="light">
+                {status?.configured ? 'Configured' : 'Missing Key'}
+              </Badge>
+            </Group>
+            {status?.masked_key && (
+              <Group justify="space-between" mt={4}>
+                <Text size="xs" c="dimmed">
+                  Current Key:
+                </Text>
+                <Text size="xs" ff="monospace">
+                  {status.masked_key}
+                </Text>
+              </Group>
+            )}
+            <Group justify="space-between" mt={4}>
+              <Text size="xs" c="dimmed">
+                Current Model:
+              </Text>
+              <Text size="xs" ff="monospace" c="ember">
+                {status?.model || 'gemini-flash-lite-latest'}
+              </Text>
+            </Group>
+          </Paper>
+
+          <PasswordInput
+            label="Gemini API Key"
+            description="Enter your Google AI Studio API key (starts with AQ... or AIza...)"
+            placeholder={status?.configured ? 'Enter new key to replace, or leave blank to keep' : 'Enter Gemini API key'}
+            value={configKey}
+            onChange={e => setConfigKey(e.target.value)}
+          />
+
+          <TextInput
+            label="Model Identifier"
+            description="Recommended: gemini-flash-lite-latest (fastest & free tier compatible)"
+            value={configModel}
+            onChange={e => setConfigModel(e.target.value)}
+          />
+
+          <Group justify="flex-end" gap="xs" mt="sm">
+            <Button variant="default" onClick={() => setConfigModalOpened(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="gradient"
+              gradient={BRAND_GRADIENT}
+              loading={savingConfig}
+              onClick={handleSaveConfig}
+            >
+              Save Configuration
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
     </Box>
   );
 }

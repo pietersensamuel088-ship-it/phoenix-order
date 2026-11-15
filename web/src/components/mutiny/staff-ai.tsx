@@ -59,11 +59,11 @@ interface ChatMessage {
 }
 
 const QUICK_STARTER_PROMPTS = [
+  'How do I use bLogs to check if a raid advert was legal?',
+  'How do I check active warnings in YAWS under 48 hours?',
   'What should I do if a player has 5 fading doors (fail base)?',
-  'What should I do if a player is Mass RDMing?',
-  'How should staff handle an accidental FailRP incident?',
-  'What is the correct ban format and time system for a 1-week ban?',
-  'How does warning escalation work with active warnings under 48 hours?',
+  'What should I do if a player is Mass RDMing (5+ kills)?',
+  'How do I investigate LTAP with bLogs connection logs?',
   'Can staff offer or suggest compensation to players during a sit?',
 ];
 

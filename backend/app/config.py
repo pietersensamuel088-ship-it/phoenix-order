@@ -17,7 +17,7 @@ class Settings(BaseSettings):
     steam_api_key: str = ""
     discord_token: str = ""
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-1.5-flash"
+    gemini_model: str = "gemini-flash-lite-latest"
     staff_ai_monitor_discord_id: int = 1162838607220965377
     rate_limit_storage_uri: str = "memory://"
     member_login_log_channel_id: int = 1556189585946579076

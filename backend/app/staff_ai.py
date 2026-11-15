@@ -270,10 +270,14 @@ async def generate_staff_ai_response(
             "GEMINI_API_KEY is not configured on the server. Please add your Google AI Studio API key to .env."
         )
 
-    # Models to try (primary + fallback)
-    primary_model = cfg.gemini_model or "gemini-1.5-flash"
-    fallback_model = "gemini-2.0-flash" if "2.0" not in primary_model else "gemini-1.5-flash"
-    models_to_try = [primary_model, fallback_model]
+    # Models to try (primary + reliable flash-lite fallbacks)
+    primary_model = cfg.gemini_model or "gemini-flash-lite-latest"
+    models_to_try = [
+        primary_model,
+        "gemini-flash-lite-latest",
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+    ]
 
     # Format history for Gemini generateContent endpoint
     # Gemini requires 'role': 'user' or 'model'

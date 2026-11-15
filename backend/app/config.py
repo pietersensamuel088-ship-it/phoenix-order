@@ -15,6 +15,10 @@ class Settings(BaseSettings):
     public_app_url: str = "http://localhost:5173"
     cookie_secure: bool = True
     steam_api_key: str = ""
+    discord_token: str = ""
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-1.5-flash"
+    staff_ai_monitor_discord_id: int = 1162838607220965377
     rate_limit_storage_uri: str = "memory://"
     member_login_log_channel_id: int = 1556189585946579076
     mutiny_staff_login_channel_id: int = 1559063076098285578

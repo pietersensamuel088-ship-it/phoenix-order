@@ -1,6 +1,6 @@
 import React from 'react';
 import {
-  LuAward, LuBookOpen, LuBuilding2, LuCalculator, LuClipboardCheck, LuDatabase, LuGraduationCap, LuLayoutDashboard,
+  LuAward, LuBookOpen, LuBot, LuBuilding2, LuCalculator, LuClipboardCheck, LuDatabase, LuGraduationCap, LuLayoutDashboard,
   LuScrollText, LuUserRound,
 } from 'react-icons/lu';
 
@@ -107,6 +107,13 @@ export const MUTINY_NAV_ITEMS: MutinyNavItem[] = [
     slug: 'megabase-templates',
     label: 'Gang Megabase Templates',
     icon: <LuBuilding2 />,
+    category: 'core',
+    minLevel: 1,
+  },
+  {
+    slug: 'staff-ai',
+    label: 'Staff AI',
+    icon: <LuBot />,
     category: 'core',
     minLevel: 1,
   },

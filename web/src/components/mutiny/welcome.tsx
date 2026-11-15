@@ -3,7 +3,7 @@ import {
   Avatar, Badge, Box, Button, CopyButton, Container, Group, Loader, Paper, SimpleGrid, Stack, Text, TextInput, ThemeIcon, Title,
 } from '@mantine/core';
 import {
-  LuAward, LuBuilding2, LuCalculator, LuCheck, LuChevronRight, LuClipboardCheck, LuCopy, LuDatabase, LuGamepad2,
+  LuAward, LuBot, LuBuilding2, LuCalculator, LuCheck, LuChevronRight, LuClipboardCheck, LuCopy, LuDatabase, LuGamepad2,
   LuMinus, LuPlus, LuRotateCcw, LuScrollText, LuShieldCheck, LuTerminal,
 } from 'react-icons/lu';
 import { api } from '../../lib/api';
@@ -471,6 +471,33 @@ export function WelcomeTab({ me, onNavigate }: { me: MutinyMe; onNavigate: (slug
               fullWidth
             >
               Open Gang Templates
+            </Button>
+          </Paper>
+
+          <Paper
+            p="xl"
+            className="welcome-2"
+          >
+            <Box>
+              <ThemeIcon color="teal" variant="light" size={46} radius="lg" mb="md">
+                <LuBot size={22} />
+              </ThemeIcon>
+              <Text fw={700} size="lg" c="white" mb={6}>
+                Staff AI Assistant
+              </Text>
+              <Text size="sm" c="dimmed">
+                Instant answers on Mutiny DarkRP server rules, fading door spacing, raid dispute handling, and warn formats.
+              </Text>
+            </Box>
+            <Button
+              mt="lg"
+              radius="xl"
+              variant="default"
+              rightSection={<LuChevronRight size={16} />}
+              onClick={() => onNavigate('staff-ai')}
+              fullWidth
+            >
+              Open Staff AI
             </Button>
           </Paper>
 

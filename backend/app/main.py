@@ -36,6 +36,11 @@ from .permissions import granted_by_discord
 from . import game_alerts, meetings
 from .changelog import read_version
 from .channels import ANNOUNCEMENT_KEYS, CHANNEL_KEYS, CHANNEL_SETTINGS
+from .staff_ai import (
+    check_rate_limit,
+    generate_staff_ai_response,
+    notify_owner_of_security_alert,
+)
 from .discord_tickets import (
     ALL_PRIORITIES,
     CLOSE_DELAY_MAP,
@@ -5881,6 +5886,106 @@ async def import_gang_templates_backup(
         "restored_megabases": len(megabase_id_map),
         "restored_photos": restored_photos_count,
     }
+
+
+# ---------------------------------------------------------------------------
+# Mutiny DarkRP — Staff AI Assistant (Gemini API Bridge & Security)
+# ---------------------------------------------------------------------------
+
+async def staff_ai_user(request: Request, db: AsyncSession = Depends(get_session)) -> dict:
+    """Authorize Owner (1162838607220965377) for Mutiny Staff AI Assistant."""
+    raw = request.cookies.get("phoenix_session")
+    try:
+        user = serializer.loads(raw, max_age=SESSION_MAX_AGE) if raw else None
+    except BadSignature:
+        user = None
+    if not user:
+        raise HTTPException(401, "Login required")
+
+    uid = user.get("id")
+    is_owner = bool(uid in OWNER_DISCORD_IDS)
+    member = await db.get(Member, uid)
+    if member:
+        if member.username and member.username.lower() in {n.lower() for n in OWNER_DISCORD_NAMES}:
+            is_owner = True
+        if member.display_name and member.display_name.lower() in {n.lower() for n in OWNER_DISCORD_NAMES}:
+            is_owner = True
+
+    if not is_owner:
+        # Check delegated access setting if configured
+        ai_access = await setting_value(db, "staff_ai_access")
+        allowed_dids = {str(x) for x in ai_access.get("allowed_discord_ids", [])}
+        if str(uid) in allowed_dids:
+            return {
+                **user,
+                "id": uid,
+                "display_name": member.display_name or member.username or str(uid),
+                "is_owner": False,
+            }
+        raise HTTPException(403, "Access to Mutiny Staff AI is currently restricted to TTVRecod.")
+
+    return {
+        **user,
+        "id": uid,
+        "display_name": member.display_name if member else "TTVRecod",
+        "is_owner": True,
+    }
+
+
+class StaffAiMessage(BaseModel):
+    role: Literal["user", "model", "assistant"]
+    content: str = Field(min_length=1, max_length=4000)
+
+
+class StaffAiChatRequest(BaseModel):
+    messages: list[StaffAiMessage] = Field(min_length=1, max_length=40)
+
+
+@app.get("/api/mutiny/staff-ai/status")
+async def get_staff_ai_status(user: dict = Depends(staff_ai_user)):
+    """Check readiness, configured model, and rate limits for Staff AI."""
+    api_key = cfg.gemini_api_key or os.environ.get("GEMINI_API_KEY", "").strip()
+    return {
+        "configured": bool(api_key),
+        "model": cfg.gemini_model or "gemini-1.5-flash",
+        "rate_limit_per_minute": 15,
+        "is_owner": bool(user.get("is_owner")),
+    }
+
+
+@app.post("/api/mutiny/staff-ai/chat")
+async def chat_staff_ai(
+    req: StaffAiChatRequest,
+    user: dict = Depends(staff_ai_user),
+):
+    """Interact with Mutiny Staff AI Assistant with strict 15 req/min rate limit and DM monitoring."""
+    user_id = user["id"]
+    is_allowed, retry_after = check_rate_limit(user_id)
+    if not is_allowed:
+        # Trigger security alert DM to owner
+        asyncio.create_task(
+            notify_owner_of_security_alert(
+                user,
+                alert_type="Rate Limit Violation (15 req/min)",
+                details=f"User exceeded 15 requests per minute.\nRetry delay enforced: **{retry_after}s**.",
+            )
+        )
+        raise HTTPException(
+            429,
+            f"Rate limit exceeded (15 requests per minute). Please wait {retry_after} seconds before asking again.",
+        )
+
+    dict_messages = [{"role": m.role, "content": m.content} for m in req.messages]
+
+    try:
+        result = await generate_staff_ai_response(dict_messages, user)
+        return result
+    except ValueError as val_err:
+        raise HTTPException(400, str(val_err))
+    except Exception as exc:
+        logger.exception("Staff AI Generation error: %s", exc)
+        raise HTTPException(500, f"Staff AI generation failed: {exc}")
+
 
 
 

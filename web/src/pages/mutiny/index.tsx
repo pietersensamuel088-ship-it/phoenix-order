@@ -24,6 +24,7 @@ import { StaffTrainingTab } from '../../components/mutiny/staff-training';
 import { PlayerDbPage } from '../player-db';
 import { BaseChecklistsPage } from '../base-checklists';
 import { GangMegabaseTemplatesPage } from '../gang-megabase-templates';
+import { StaffAiTab } from '../../components/mutiny/staff-ai';
 import '../../styles/mutiny.css';
 
 const SAVED_PROFILE_KEY = 'mutiny_saved_profile_v1';
@@ -393,6 +394,9 @@ export function MutinyStaffHub({ path }: { path: string }) {
             )}
             {activeItem.slug === 'megabase-templates' && (
               <GangMegabaseTemplatesPage me={{ ...me, discord_id: me.discord?.id ? Number(me.discord.id) : undefined }} />
+            )}
+            {activeItem.slug === 'staff-ai' && (
+              <StaffAiTab me={me} onReturnHome={() => handleNav('welcome')} />
             )}
             {activeItem.slug === 'sits' && (
               <SitCreditsTab me={me} />

@@ -12,6 +12,12 @@ export function errorMessage(text: string, status: number) {
     if (Array.isArray(detail)) return detail.map((d: Row) => d.msg).join(', ');
     if (detail != null) return String(detail);
   } catch {}
+  if (text.includes('<!DOCTYPE') || text.includes('<html') || text.includes('cloudflare') || text.includes('502 Bad Gateway') || text.includes('<a href=')) {
+    if (status === 502) return 'Server is currently restarting or updating. Please retry in a few seconds.';
+    if (status === 503) return 'Server is temporarily unavailable. Please retry in a moment.';
+    if (status === 504) return 'Server response timed out. Please retry in a moment.';
+    return `Server communication error (${status}). Please retry shortly.`;
+  }
   return text.trim() || `Request failed (${status})`;
 }
 

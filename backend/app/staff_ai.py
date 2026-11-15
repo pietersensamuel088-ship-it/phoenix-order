@@ -312,6 +312,37 @@ When advising a staff member, structure your response as follows:
    - Actively ask 2-3 specific probing questions about the sit to help the staff member ensure they didn't miss something (e.g., *"Did you verify the combat damage timeline in `!blogs`?", "In YAWS, did you verify that previous warnings are active and under 48 hours?", "In `!blogs` connection logs, did their disconnect state 'Disconnect by user' (LTAP) or 'Timed out'?"*).
 """
 
+SIMPLE_MODE_PROMPT_ADDITION = """
+================================================================================
+CRITICAL DIRECTIVE: SIMPLE MODE ACTIVE (FAST ACTION STEPS)
+================================================================================
+The staff member explicitly selected SIMPLE MODE.
+DO NOT provide long explanations, deep background essays, or lengthy text.
+Summarize everything strictly into direct, actionable steps for a staff member who is tabbed into a live sit right now:
+
+### ⚡ Simple Mode Action Plan
+1. **Verdict**: [State Legal / Illegal / Fail Base + Rule # in 1 short line]
+2. **Step 1 (Check Logs)**: [1 short sentence: exact module in !blogs or YAWS to check]
+3. **Step 2 (Action to Take)**: [1-2 short sentences: what to tell player or do in sit. Leniency: instruct to fix if fail base, verbal warn if FailRP/accident, avoid warning unless refusing/repeating]
+4. **Step 3 (Command)**: [Exact command e.g. `!warn Target 1 [Rule X] Reason` or `!ban Target 1w Reason | 1st Offence | Appeal @ discord.gg/mutiny`, or "No command needed (verbal instruction)"]
+5. **Quick Check**: [1 brief follow-up question to verify before closing sit]
+
+Keep your entire response under 120 words! Short, punchy, step-by-step.
+"""
+
+EXPLANATION_MODE_PROMPT_ADDITION = """
+================================================================================
+DIRECTIVE: EXPLANATION MODE ACTIVE (FULL IN-DEPTH ANALYSIS)
+================================================================================
+The staff member selected EXPLANATION MODE. Provide a comprehensive, in-depth breakdown covering:
+1. Verdict & Legal Classification (with exact rule citation)
+2. Detailed Rule Analysis & Server Mechanics
+3. Investigation with Billy's Logs (!blogs) — breakdown of modules, filters, and timestamps
+4. Recommended Staff Actions (leniency check, fail bases, verbal warns, active warnings under 48h in YAWS)
+5. Commands & Templates (clean time expressions like 1w/1d, YAWS point assignments)
+6. ❓ Follow-up Questions & Edge Cases for this Sit (2-3 probing questions)
+"""
+
 
 def check_rate_limit(user_id: int) -> tuple[bool, int]:
     """Check if the user is within the 15 req/min rate limit.
@@ -389,6 +420,7 @@ async def notify_owner_of_ai_chat(
     prompt: str,
     response_text: str,
     model_used: str,
+    mode: str = "simple",
 ) -> None:
     """Asynchronously notify owner via Discord DM of every question asked and AI answer generated."""
     cfg = settings()
@@ -400,10 +432,11 @@ async def notify_owner_of_ai_chat(
 
     user_mention = f"<@{user_info.get('id')}>"
     user_name = user_info.get("display_name") or user_info.get("username") or str(user_info.get("id"))
+    mode_label = "⚡ Simple Mode (Fast Steps)" if mode == "simple" else "📖 Explanation Mode"
 
     embed = {
         "title": "🤖 Staff AI Query Log",
-        "description": f"**Staff Member:** {user_mention} (`{user_name}` | ID: `{user_info.get('id')}`)\n**Model:** `{model_used}`",
+        "description": f"**Staff Member:** {user_mention} (`{user_name}` | ID: `{user_info.get('id')}`)\n**Model:** `{model_used}` • **Mode:** `{mode_label}`",
         "color": 0xFF5A1F,  # Phoenix ember
         "fields": [
             {
@@ -457,6 +490,7 @@ async def generate_staff_ai_response(
     user_info: dict[str, Any],
     api_key_override: str | None = None,
     model_override: str | None = None,
+    mode: str = "simple",
 ) -> dict[str, Any]:
     """Call Google Gemini API using backend mediation and send usage monitoring DMs."""
     cfg = settings()
@@ -488,14 +522,18 @@ async def generate_staff_ai_response(
     if not gemini_contents:
         raise ValueError("No message content provided to AI.")
 
+    # Select Mode Directive (Simple vs Explanation)
+    chosen_directive = SIMPLE_MODE_PROMPT_ADDITION if mode == "simple" else EXPLANATION_MODE_PROMPT_ADDITION
+    full_system_instruction = MUTINY_STAFF_AI_SYSTEM_PROMPT + "\n\n" + chosen_directive
+
     payload = {
         "system_instruction": {
-            "parts": [{"text": MUTINY_STAFF_AI_SYSTEM_PROMPT}]
+            "parts": [{"text": full_system_instruction}]
         },
         "contents": gemini_contents,
         "generationConfig": {
-            "temperature": 0.35,
-            "maxOutputTokens": 2048,
+            "temperature": 0.25 if mode == "simple" else 0.35,
+            "maxOutputTokens": 1024 if mode == "simple" else 2048,
             "topP": 0.95,
         },
     }
@@ -518,10 +556,11 @@ async def generate_staff_ai_response(
                             model_used = model
                             # Notify owner via Discord DM in background
                             latest_user_prompt = messages[-1].get("content", "")
-                            await notify_owner_of_ai_chat(user_info, latest_user_prompt, generated_text, model_used)
+                            await notify_owner_of_ai_chat(user_info, latest_user_prompt, generated_text, model_used, mode=mode)
                             return {
                                 "response": generated_text,
                                 "model": model_used,
+                                "mode": mode,
                                 "created_at": datetime.now(timezone.utc).isoformat(),
                             }
                 # Handle error

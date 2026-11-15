@@ -5939,6 +5939,7 @@ class StaffAiMessage(BaseModel):
 
 class StaffAiChatRequest(BaseModel):
     messages: list[StaffAiMessage] = Field(min_length=1, max_length=40)
+    mode: Literal["simple", "explanation"] = "simple"
 
 
 @app.get("/api/mutiny/staff-ai/status")
@@ -6028,6 +6029,7 @@ async def chat_staff_ai(
             user,
             api_key_override=db_key or None,
             model_override=db_model or None,
+            mode=req.mode,
         )
         return result
     except ValueError as val_err:

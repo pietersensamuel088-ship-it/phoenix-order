@@ -15,6 +15,7 @@ import {
   Paper,
   PasswordInput,
   ScrollArea,
+  SegmentedControl,
   SimpleGrid,
   Stack,
   Text,
@@ -104,6 +105,15 @@ export function StaffAiTab({
   const [accessDenied, setAccessDenied] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [rateLimitTimer, setRateLimitTimer] = useState<number | null>(null);
+
+  // Chat Mode: 'simple' (Fast step-by-step checklist) vs 'explanation' (In-depth analysis)
+  const [chatMode, setChatMode] = useState<'simple' | 'explanation'>(() => {
+    try {
+      return (localStorage.getItem('mutiny_staff_ai_mode_v1') as 'simple' | 'explanation') || 'simple';
+    } catch {
+      return 'simple';
+    }
+  });
 
   // Owner Configuration Modal State
   const [configModalOpened, setConfigModalOpened] = useState(false);
@@ -262,7 +272,10 @@ export function StaffAiTab({
 
       const res = await api('/mutiny/staff-ai/chat', {
         method: 'POST',
-        body: JSON.stringify({ messages: contextMessages }),
+        body: JSON.stringify({
+          messages: contextMessages,
+          mode: chatMode,
+        }),
       });
 
       const aiMsg: ChatMessage = {
@@ -490,12 +503,38 @@ export function StaffAiTab({
                 </Badge>
               </Group>
               <Text size="11px" c="dimmed">
-                Trained on Mutiny Rules, Base Checklists & Sit Protocols • Monitored
+                Trained on Mutiny Rules & bLogs •{' '}
+                <strong style={{ color: chatMode === 'simple' ? '#ff6826' : '#fab005' }}>
+                  {chatMode === 'simple' ? '⚡ Simple Action Steps' : '📖 Full Explanation Guide'}
+                </strong>
               </Text>
             </Box>
           </Group>
 
-          <Group gap="xs">
+          <Group gap="xs" wrap="wrap">
+            <SegmentedControl
+              size="xs"
+              radius="md"
+              value={chatMode}
+              onChange={val => {
+                const newMode = val as 'simple' | 'explanation';
+                setChatMode(newMode);
+                try {
+                  localStorage.setItem('mutiny_staff_ai_mode_v1', newMode);
+                } catch {}
+              }}
+              data={[
+                { label: '⚡ Simple Mode', value: 'simple' },
+                { label: '📖 Explanation Mode', value: 'explanation' },
+              ]}
+              color="ember"
+              styles={{
+                root: {
+                  backgroundColor: 'rgba(255, 255, 255, 0.05)',
+                  border: '1px solid rgba(255, 255, 255, 0.1)',
+                },
+              }}
+            />
             {rateLimitTimer !== null && (
               <Badge color="orange" variant="filled" size="sm">
                 Cooldown: {rateLimitTimer}s
@@ -710,7 +749,11 @@ export function StaffAiTab({
         <Box pt="xs" style={{ borderTop: '1px solid rgba(255, 255, 255, 0.08)' }}>
           <Group gap="xs" align="flex-end">
             <Textarea
-              placeholder="Ask about a rule, fading door legality, raid dispute, or warn format..."
+              placeholder={
+                chatMode === 'simple'
+                  ? 'Ask for quick steps (e.g. Can a base have 5 fading doors? What to do for RDM?)...'
+                  : 'Ask for full explanation, lore, & bLogs investigation steps...'
+              }
               value={input}
               onChange={e => setInput(e.target.value)}
               onKeyDown={e => {
@@ -753,7 +796,7 @@ export function StaffAiTab({
               Press <kbd>Enter</kbd> to send, <kbd>Shift + Enter</kbd> for newline
             </Text>
             <Text size="10px" c="dimmed">
-              Rate Limit: 15 req/min • Direct Discord DM Monitoring Active
+              Mode: <strong style={{ color: chatMode === 'simple' ? '#ff6826' : '#fab005' }}>{chatMode === 'simple' ? '⚡ Simple (Action Steps)' : '📖 Explanation (Full Sit Guide)'}</strong> • 15 req/min • Direct Discord DM Monitoring Active
             </Text>
           </Group>
         </Box>

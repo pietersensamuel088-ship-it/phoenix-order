@@ -59,12 +59,12 @@ interface ChatMessage {
 }
 
 const QUICK_STARTER_PROMPTS = [
-  'Can a base have 5 fading doors?',
-  'What is the standard warn format for RDM?',
-  'Explain Rule 3.2 on fading door spacing and delay',
-  'What are the legal rules for KOS signs at a base entrance?',
-  'How long is NLR and where does it apply?',
-  'How should staff handle a false advert raid dispute?',
+  'What should I do if a player has 5 fading doors (fail base)?',
+  'What should I do if a player is Mass RDMing?',
+  'How should staff handle an accidental FailRP incident?',
+  'What is the correct ban format and time system for a 1-week ban?',
+  'How does warning escalation work with active warnings under 48 hours?',
+  'Can staff offer or suggest compensation to players during a sit?',
 ];
 
 export function StaffAiTab({
